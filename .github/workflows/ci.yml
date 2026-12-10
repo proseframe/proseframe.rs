@@ -1,0 +1,78 @@
+name: CI
+
+# On every push to main and every pull request: three Linux jobs in
+# parallel, one group of ci/checks.sh each. Only when asked (Actions > CI >
+# Run workflow): the published package's checks on Linux, and the whole
+# default run on macOS, which is the only runner that reaches the macOS-only
+# code (the GPUI front end's platform text system and accessibility).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'push' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  linux:
+    name: ${{ matrix.group }} (ubuntu-latest)
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [linux-lint, linux-docs, linux-stores]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-build-env
+        with:
+          cache-key: ${{ matrix.group }}
+
+      - name: ci/checks.sh ${{ matrix.group }}
+        run: ci/checks.sh ${{ matrix.group }}
+
+  release:
+    name: release (ubuntu-latest)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-build-env
+        with:
+          cache-key: release
+          save-cache: "false"
+
+      - name: ci/checks.sh release
+        run: ci/checks.sh release
+
+  macos:
+    name: checks (macos-latest)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-build-env
+        with:
+          cache-key: macos
+          save-cache: "false"
+
+      - name: ci/checks.sh
+        run: ci/checks.sh

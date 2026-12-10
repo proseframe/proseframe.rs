@@ -1,0 +1,53 @@
+name: Set up the build environment
+description: >-
+  Installs the pinned toolchain, fetches the dependencies (GPUI from Zed at
+  the pinned revision), installs GPUI's system dependencies, and restores
+  the compiled dependencies main saved.
+
+inputs:
+  cache-key:
+    description: >-
+      Name for this job's cache entry, so jobs that build different
+      dependencies do not overwrite one another's entry.
+    required: false
+    default: default
+  save-cache:
+    description: >-
+      "true" lets a push to main save the entry at the end of the job.
+    required: false
+    default: "true"
+  system-deps:
+    description: >-
+      Install the system libraries GPUI needs. Set to "false" for jobs that
+      build only the headless crates.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned toolchain
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustup show active-toolchain
+        cargo --version
+
+    - name: Fetch dependencies and install system dependencies
+      shell: bash
+      env:
+        SYSTEM_DEPS: ${{ inputs.system-deps }}
+      run: |
+        if [ "$SYSTEM_DEPS" = "true" ]; then
+          ci/setup.sh --system-deps
+        else
+          ci/setup.sh
+        fi
+
+    - name: Restore compiled dependencies
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save-cache == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        cache-on-failure: "true"
+        cache-bin: "false"

@@ -1,0 +1,98 @@
+name: Fuzz
+
+# The long random sweeps (ci/fuzz.sh), a job of their own. Pull requests run
+# every property suite on a fixed seed, so they draw the same cases each
+# time; this runs them all with a fresh seed at a higher case count, on every
+# store, and the store sweeps from a fresh first seed, on a schedule and on
+# demand. The log starts with the seed, so a run's cases can be drawn again
+# (`PROPTEST_RNG_SEED=<seed> ci/fuzz.sh <cases>`). A property failure shrinks
+# to a case that proptest writes into the suite's tests/*.proptest-regressions
+# file; the run uploads those files, so they can be committed as they are,
+# and from then on every run replays the case first.
+on:
+  schedule:
+    # Mondays, 06:17 UTC.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: proptest cases per property
+        required: false
+        default: "1000"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  props:
+    name: property tests (${{ github.event.inputs.cases || 1000 }} cases)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      seed: ${{ steps.seed.outputs.seed }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Draw the seed
+        id: seed
+        run: echo "seed=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')" >> "$GITHUB_OUTPUT"
+
+      # Only the headless crates are built, so GPUI's system libraries are not
+      # needed.
+      - uses: ./.github/actions/setup-build-env
+        with:
+          cache-key: fuzz
+          system-deps: "false"
+
+      - name: ci/fuzz.sh
+        env:
+          CASES: ${{ github.event.inputs.cases || '1000' }}
+          PROPTEST_RNG_SEED: ${{ steps.seed.outputs.seed }}
+        run: ci/fuzz.sh "$CASES"
+
+      # proptest records the shrunk failing case in the crate's regressions
+      # file; keep it, or a scheduled failure is only reproducible by luck.
+      - name: Keep the proptest regressions
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proptest-regressions
+          path: crates/proseframe/**/*.proptest-regressions
+          if-no-files-found: ignore
+
+  # A scheduled run that fails or runs out of time opens an issue, or adds to
+  # the one still open, so a find doesn't wait for someone to look.
+  report:
+    name: open an issue for a failed scheduled run
+    needs: props
+    if: always() && github.event_name == 'schedule' && needs.props.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.props.result }}
+          SEED: ${{ needs.props.outputs.seed }}
+          SHA: ${{ github.sha }}
+        run: |
+          title="Weekly fuzz run failed"
+          body="The scheduled fuzz run on \`${SHA:0:8}\` ended with **${RESULT}**: ${RUN}
+
+          - Seed: \`${SEED:-unknown}\`. Draw the same cases again with \`PROPTEST_RNG_SEED=${SEED:-<seed>} ci/fuzz.sh 1000\`.
+          - A property failure's shrunk case is in the run's \`proptest-regressions\` artifact. Commit those files as they are, and every run replays the case first.
+          - To fix: a test for the find first, then the fix."
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
