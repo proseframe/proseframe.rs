@@ -1,0 +1,3 @@
+# The examples' manifest keeps its comments too.
+[package]
+name = "proseframe-examples"

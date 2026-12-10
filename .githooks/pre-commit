@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)" || exit 1
+cd "$root" || exit 1
+
+failed=0
+fail() {
+  printf '\033[31mpre-commit: %s\033[0m\n' "$1" >&2
+  failed=1
+}
+
+merge_parents=""
+merge_head_file="$(git rev-parse --git-path MERGE_HEAD)"
+if [ -f "$merge_head_file" ]; then
+  merge_parents="HEAD $(tr '\n' ' ' <"$merge_head_file")"
+fi
+
+staged() {
+  if [ -z "$merge_parents" ]; then
+    git diff --cached "$@"
+    return
+  fi
+  local first=1 acc="" out parent
+  for parent in $merge_parents; do
+    out="$(git diff --cached "$parent" "$@" | LC_ALL=C sort -u)"
+    if [ "$first" -eq 1 ]; then
+      acc="$out"
+      first=0
+    else
+      acc="$(LC_ALL=C comm -12 <(printf '%s\n' "$acc") <(printf '%s\n' "$out"))"
+    fi
+  done
+  if [ -n "$acc" ]; then printf '%s\n' "$acc"; fi
+}
+
+steering="$(staged --name-status -M100% --diff-filter=ACDMRT |
+  awk -F '\t' '$1 !~ /^R/ { print $2 }' |
+  grep -iE '(^|/)(CLAUDE|AGENTS)\.md$')"
+if [ -n "$steering" ] && [ "${ALLOW_STEERING_EDIT-}" != "1" ]; then
+  fail "this commit changes a steering file, which only Dawson edits:"
+  printf '  %s\n' $steering >&2
+  echo "  Unstage it (git restore --staged <file>) and propose the change in your report instead." >&2
+  echo "  If Dawson asked for this edit, commit with ALLOW_STEERING_EDIT=1 in the environment." >&2
+fi
+
+ws_failed=0
+if [ -n "$merge_parents" ]; then
+  ws="$(staged --check -- . ':(exclude)*.patch' ':(exclude)*.diff' | grep -E ':[0-9]+: ')"
+  [ -n "$ws" ] && ws_failed=1
+else
+  ws="$(git diff --cached --check -- . ':(exclude)*.patch' ':(exclude)*.diff' 2>&1)" || ws_failed=1
+fi
+if [ "$ws_failed" -eq 1 ]; then
+  fail "the staged changes have whitespace errors:"
+  printf '%s\n' "$ws" | sed 's/^/  /' >&2
+  echo "  Remove the trailing whitespace (or the leftover conflict markers) on those lines and stage again." >&2
+fi
+
+new_rs="$(staged --name-only -M --diff-filter=A -- '*.rs')"
+if [ -n "$new_rs" ]; then
+  if ! command -v rustfmt >/dev/null 2>&1; then
+    fail "rustfmt is not on PATH, so the new .rs files were not checked. Install it: rustup component add rustfmt"
+  else
+    unformatted=""
+    for f in $new_rs; do
+      out="$(git show ":$f" | rustfmt --edition 2024 --check 2>&1)"
+      status=$?
+      if [ "$status" -ne 0 ] || [ -n "$out" ]; then
+        unformatted="$unformatted $f"
+        printf '%s\n' "$out" | sed "s#<stdin>#$f#g" | head -40 | sed 's/^/  /' >&2
+      fi
+    done
+    if [ -n "$unformatted" ]; then
+      fail "these new files are not rustfmt-clean (diffs above):"
+      printf '  %s\n' $unformatted >&2
+      echo "  Run rustfmt --edition 2024 on each of them (never cargo fmt on a whole crate), then stage them again." >&2
+    fi
+  fi
+fi
+
+if ! scripts/check-no-private-data.sh --staged; then
+  fail "the private-data guard failed on the staged changes; its messages above say what to do."
+fi
+
+if [ -f scripts/strip-comments.py ] && ! python3 -I scripts/strip-comments.py --staged; then
+  fail "the staged changes add code comments (listed above). Remove them with scripts/strip-comments.py <paths>, put the reasons in the commit message, and stage again."
+fi
+
+[ "$failed" -eq 0 ] || exit 1
+exit 0

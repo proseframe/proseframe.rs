@@ -1,0 +1,14 @@
+[package]
+name = "sample"
+description = "has a # in it"
+notes = """
+# inside a multi-line string
+"""
+literal = '# in a literal string'
+paths = []
+
+# Tested with Zed 0123456789abcdef0123456789abcdef01234567. (read by a script)
+
+[dependencies]
+# Ported from Example Crate (MIT): its manifest's dependency list.
+serde = "1"
