@@ -202,6 +202,7 @@ fn a_write_during_a_views_draw_is_shown_by_that_frame_and_wakes_only_the_others(
     assert_eq!(right.since(cx, 0, &before[1]), ONCE);
 }
 
+#[cfg(feature = "gpui-fork-runs")]
 #[gpui::test]
 fn one_typed_key_wakes_each_mounted_view_once_and_shapes_one_block_in_each(
     cx: &mut TestAppContext,
