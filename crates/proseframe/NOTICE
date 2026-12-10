@@ -133,4 +133,4 @@ the feature alone, only the American English patterns are embedded:
 
 A host that turns on more of hypher's languages embeds their patterns too,
 each under the license its file states (LPPL, MIT, MPL or BSD-3-Clause;
-docs/proseframe/hyphenation.md lists the common ones).
+docs/design/hyphenation.md lists the common ones).
