@@ -90,7 +90,7 @@ impl PlatformTextSystem for VisualOrderTextSystem {
             .collect();
         if let Some(mut run) = template.filter(|_| !glyphs.is_empty()) {
             run.font_id = FontId(0);
-            run.glyphs = glyphs;
+            run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
             line.runs.push(run);
         }
         line

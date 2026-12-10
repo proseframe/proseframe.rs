@@ -27,8 +27,8 @@ reflow = ["proseframe/reflow"]
 proseframe = { path = "../proseframe", features = ["automerge"] }
 # The GPUI front end on this repository's GPUI (Zed's, through the root
 # manifest's patches).
-gpui = { version = "0.2", optional = true }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "0a514d7ef59c6357878a244fdf8365d03c504767", features = ["font-kit"], optional = true }
+gpui = { version = "0.3", optional = true }
+gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }
 # The egui window. `accesskit` is the platform side of the accessibility
 # tree: egui builds the tree unconditionally (AccessKit is not optional in
 # egui 0.36), but nothing pushes it at VoiceOver, Narrator or Orca without
@@ -55,7 +55,7 @@ unused_dependencies = "allow"
 [dev-dependencies]
 # GPUI's headless window (`HeadlessAppContext`), for the test that shapes
 # right-to-left text on the platform's real text system.
-gpui = { version = "0.2", features = ["test-support"] }
+gpui = { version = "0.3", features = ["test-support"] }
 
 [[example]]
 name = "document_view"

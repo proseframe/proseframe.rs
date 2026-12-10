@@ -7,9 +7,9 @@ target="${CARGO_TARGET_DIR:-$repo/target}"
 case "$target" in /*) ;; *) target="$repo/$target" ;; esac
 work="$target/gpui-versions"
 
-ZED_REV="$(sed -n 's/^# Tested with Zed \([0-9a-f]\{40\}\)\..*/\1/p' "$here/proseframe/Cargo.toml")"
-[ -n "$ZED_REV" ] || {
-  echo "error: no '# Tested with Zed <rev>.' line in crates/proseframe/Cargo.toml" >&2
+GPUI_REV="$(sed -n 's/^# Tested with GPUI \([0-9a-f]\{40\}\)\..*/\1/p' "$here/proseframe/Cargo.toml")"
+[ -n "$GPUI_REV" ] || {
+  echo "error: no '# Tested with GPUI <rev>.' line in crates/proseframe/Cargo.toml" >&2
   exit 1
 }
 
@@ -46,7 +46,7 @@ run_mode() {
       ;;
     git)
       features="gpui,reflow,testing"
-      patch=$'[patch.crates-io]\ngpui = { git = "https://github.com/zed-industries/zed", rev = "'"$ZED_REV"$'", version = "0.2" }\n'
+      patch=$'[patch.crates-io]\ngpui = { git = "https://github.com/zed-industries/gpui", rev = "'"$GPUI_REV"$'", version = "0.3" }\n'
       ;;
     *)
       echo "error: unknown mode $mode (crates-io or git)" >&2

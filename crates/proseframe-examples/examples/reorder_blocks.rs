@@ -76,7 +76,7 @@ fn main() {
             },
             move |_, cx| cx.new(|cx| Page::new(dim, cx)),
         )
-        .unwrap();
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

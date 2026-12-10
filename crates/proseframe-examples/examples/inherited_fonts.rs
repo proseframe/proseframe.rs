@@ -56,7 +56,7 @@ fn main() {
                 cx.new(|_| SideBySide { plain, georgia })
             },
         )
-        .unwrap();
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

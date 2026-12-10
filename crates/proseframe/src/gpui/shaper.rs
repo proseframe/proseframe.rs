@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Font, FontFeatures, Hsla, LineLayout, Pixels, SharedString, TextRun, Window, WindowTextSystem,
-    WrapBoundary, WrappedLine, WrappedLineLayout, font, px,
+    Font, FontFeatures, Hsla, LineLayout, Pixels, ShapedGlyphs, SharedString, TextRun, Window,
+    WindowTextSystem, WrapBoundary, WrappedLine, WrappedLineLayout, font, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -66,8 +66,13 @@ impl GpuiLine {
         let shaped = &line.unwrapped_layout;
         let mut runs = shaped.runs.clone();
         for run in &mut runs {
-            run.glyphs
-                .retain(|glyph| glyph.index >= RTL_MARK.len_utf8());
+            let glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            run.glyphs = ShapedGlyphs::from_vec(
+                glyphs
+                    .into_iter()
+                    .filter(|glyph| glyph.index >= RTL_MARK.len_utf8())
+                    .collect(),
+            );
         }
         runs.retain(|run| !run.glyphs.is_empty());
         let layout = LineLayout {
