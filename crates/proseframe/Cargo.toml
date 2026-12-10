@@ -95,7 +95,7 @@ required-features = ["gpui-crates"]
 [[test]]
 name = "fork_corner_shape"
 path = "tests/fork_corner_shape.rs"
-required-features = ["gpui"]
+required-features = ["gpui-fork-runs"]
 
 [[test]]
 name = "gpui_font_builder"

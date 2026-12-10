@@ -53,5 +53,5 @@ mod egui_common;
 #[cfg(all(feature = "egui", feature = "reflow"))]
 mod egui_reflow;
 
-#[cfg(feature = "gpui")]
+#[cfg(feature = "gpui-fork-runs")]
 mod a11y_tree;
