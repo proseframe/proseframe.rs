@@ -1,0 +1,11 @@
+# Denylist for scripts/check-no-private-data.sh. Hashes only: see that
+# script's header for the format, the salt, and how to add an entry from
+# stdin without writing anything in the clear.
+#
+# Seeded from the base names of every file ever committed under
+# fixtures/transcripts/, minus .gitignore and the old synthetic fixtures,
+# piped straight from `git log` into `--hash`. Nobody read them.
+2 5fa76437c394300b44362dff9a38d28021ed2b89d48f43cf6b7e8788ce74c08e 1e1c87b62a686ac9849c318dc1f2ede98c822cad36fd433c50eb0012e66224b2
+2 5fa76437c394300b44362dff9a38d28021ed2b89d48f43cf6b7e8788ce74c08e 611805cd7278eec1ffeb8c814e8eda34f48f8676af4a216653fa9cfeb0a19ff7
+5 63f80d7662bebf2fe0ad74710a557a410a130d6903c82e63a2b59d37e60eb718 be55fa98e5ad93d0ff0bc9ac032da05c17ad1525178ae2181410ddd9c20e81eb
+5 63f80d7662bebf2fe0ad74710a557a410a130d6903c82e63a2b59d37e60eb718 c588dedeca4c691f30d44ba84c12cc99494f8c792a7ea111f6af473b8741a845

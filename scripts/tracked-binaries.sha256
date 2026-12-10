@@ -1,0 +1,39 @@
+# Every tracked file outside the app crates that is not plain text,
+# and every one in a case folder except a .docx whose parts are all
+# read, with its SHA-256. Checked by scripts/check-no-private-data.sh; see
+# that script's header. A binary cannot be scanned for private text:
+# no automated check can read words that have been turned into pixels
+# or into a compressed stream this repository has no reader for. The
+# list is therefore a record of a human decision, and the check turns
+# adding or changing a binary into a deliberate act rather than a
+# silent one.
+#
+# Regenerate with --bless-binaries, ONLY after opening and looking at
+# every new or changed file in the diff it produces.
+6c4b3a8594957b0ec2c67fa801a7945eed708b524cc0d933927816f5d9b8e47a  crates/proseframe-cosmic/tests/golden/article-dark.png
+a09a0386bfc3d852aca66aba011bdd7176f064e5729cbf0980040a49722a866c  crates/proseframe-cosmic/tests/golden/article-light.png
+8fdd7ea970ed6a8bbf2596d800499222b63213dd8e73462717ee1ed29d02eb18  crates/proseframe-cosmic/tests/golden/atom-row-edge-light.png
+510372ed77353742a8431918482d87fba54f8ab02495ea31c8761c1b1a78bc16  crates/proseframe-cosmic/tests/golden/block-atoms-light.png
+d36a802930647bdaecd7274c01df4e7f0237644e4e441503983eff2a31f4c807  crates/proseframe-cosmic/tests/golden/composition-light.png
+caed1ce868c64b7b363e2f2429ebb0100db460dbec00435bfbb975ce6bb2e307  crates/proseframe-cosmic/tests/golden/marks-2x.png
+aca5eb467480885693f33dce867aedcd2c4352c9cc80b10a64aab4ba4e5d14f2  crates/proseframe-cosmic/tests/golden/marks-dark.png
+7d6d1cef12fd696d8869f39c4a8b13c41e00cd95626a2b008f252d3147fd4ed9  crates/proseframe-cosmic/tests/golden/marks-light.png
+ed08bbf080e51d373574bbdef2aa882f2da58796e98c102aa967fa6c7e48a055  crates/proseframe-cosmic/tests/golden/review-2x.png
+d045a4cacf90c3acc87675c68ab0e8dd22f1a0efab500864b9ba9079e1f71cd9  crates/proseframe-cosmic/tests/golden/review-light.png
+877cedf3d58283a7f44390adc717b395a207918985b3277d73d704fd658cc41f  crates/proseframe-cosmic/tests/golden/table-dark.png
+8aa7677c89d5eb832e81725a6cee3d11fce34ce05651ee3a1723efdf917c98d4  crates/proseframe-cosmic/tests/golden/table-light.png
+24ad531e6b05ddad8c3d89572d2c93eb86a6b74e652ce7ee3c3e171de68e84c3  crates/proseframe/fonts/NotoSerif-Bold.ttf
+1bc4f86502eaa368718f6192bee022ea9a703d5af1c18b7d291212657b63074a  crates/proseframe/fonts/NotoSerif-BoldItalic.ttf
+c4b3c971741ecdb40f5a443bce754e8fe91efe761b6ea10c92be7c3597cdadc4  crates/proseframe/fonts/NotoSerif-Italic.ttf
+a15cfbbc1539d707115111d672d590a3d70d4f74b4c0a315956da20ae19a14e1  crates/proseframe/fonts/NotoSerif-Regular.ttf
+3cb38d1424012d2411ba56d966e10f77c18d8641aefd882c10e3af2e3243ec34  fixtures/documents/article.automerge
+380ac34b249d336e1a43c21053df440594e1e3db8f75fabd4d85b649ca1ea4c6  fixtures/fonts/NotoNaskhArabic-Bold.ttf
+c34fdbd98af4dbc45ca192a23d2eeb77032add83086f5fe32957d23b3f36b221  fixtures/fonts/NotoNaskhArabic-Regular.ttf
+1100772b2f79c102402a1011df5e2226517d0f40ac553a25fb12fdbad8c11b85  fixtures/fonts/NotoSansMono-Bold.ttf
+87f8ce0522a6c99b743ee5fc75b4073cfdd575639119672828b7b9944b65b4f4  fixtures/fonts/NotoSansMono-Regular.ttf
+24ad531e6b05ddad8c3d89572d2c93eb86a6b74e652ce7ee3c3e171de68e84c3  fixtures/fonts/NotoSerif-Bold.ttf
+1bc4f86502eaa368718f6192bee022ea9a703d5af1c18b7d291212657b63074a  fixtures/fonts/NotoSerif-BoldItalic.ttf
+c4b3c971741ecdb40f5a443bce754e8fe91efe761b6ea10c92be7c3597cdadc4  fixtures/fonts/NotoSerif-Italic.ttf
+a15cfbbc1539d707115111d672d590a3d70d4f74b4c0a315956da20ae19a14e1  fixtures/fonts/NotoSerif-Regular.ttf
+17d5d36e529ff991b99a90439b0d6b2e1a24ad3b125393063265f4acd5b545e7  fixtures/fonts/NotoSerifHebrew-Bold.ttf
+193c639291b424c66c9074d2dfa21c985b5fbceda545603f8745ca1a9f8951cc  fixtures/fonts/NotoSerifHebrew-Regular.ttf
