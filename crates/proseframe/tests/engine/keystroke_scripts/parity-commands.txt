@@ -1,0 +1,105 @@
+# The ProseMirror / TipTap parity commands added in phase 4b: block-type
+# toggles, lift, join up and down, hard breaks, links and case transforms.
+
+type: Alpha
+key: enter
+type: Beta
+cmd: MoveTo 2
+
+# `mod-alt-2` is a toggle: pressing it twice comes back to a paragraph.
+cmd: ToggleBlockType heading 2
+= ## A|lpha
+= Beta
+
+cmd: ToggleBlockType heading 2
+= A|lpha
+= Beta
+
+# `mod->` toggles the blockquote; shift-tab (Lift) takes it back out.
+cmd: ToggleBlockType blockquote
+= > A|lpha
+= Beta
+
+cmd: Lift
+= A|lpha
+= Beta
+
+# Lift also outdents a list item, then makes it a paragraph.
+cmd: ToggleList bullet
+= - A|lpha
+= Beta
+
+key: shift-tab
+= A|lpha
+= Beta
+
+key: shift-tab
+= ! rejected: nothing to lift
+= A|lpha
+= Beta
+
+# JoinDown has nothing below the last block. JoinUp is ProseMirror's: it
+# joins the nearest wrapper that can be joined to the one before it (two
+# list items, two lists), never two paragraphs.
+cmd: MoveTo 8
+cmd: JoinDown
+= ! rejected: nothing to join
+= Alpha
+= B|eta
+
+cmd: JoinUp
+= ! rejected: nothing to join
+= Alpha
+= B|eta
+
+# Shift-Enter is a hard break inside the block, not a split.
+cmd: MoveTo 4
+key: shift-enter
+= Alp⏎|ha
+= Beta
+
+# Links: `mod-k` with no target infers one from the selected text, a
+# second press unlinks, and the caret inside a link acts on all of it.
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+type: See example.com now
+cmd: SelectUnit 5 word
+key: cmd-k
+= See ⟨[example.com](https://example.com)⟩ now
+
+cmd: MoveTo 7
+key: cmd-k
+= See ex|ample.com now
+
+cmd: SelectUnit 5 word
+cmd: SetLink https://a.test/
+= See ⟨[example.com](https://a.test/)⟩ now
+
+cmd: UnsetLink
+= See ⟨example.com⟩ now
+
+# Without a usable target the command is rejected so the view can prompt.
+cmd: SelectUnit 17 word
+key: cmd-k
+= ! rejected: no link target
+= See example.com ⟨now⟩
+
+# Case transforms keep the formatting.
+cmd: SelectAll
+cmd: TransformCase upper
+= ⟨SEE EXAMPLE.COM NOW⟩
+
+cmd: TransformCase title
+= ⟨See Example.Com Now⟩
+
+cmd: TransformCase lower
+= ⟨see example.com now⟩
+
+# A mark boundary inside a word does not start a new word: title case
+# capitalizes the word once, not once per run.
+cmd: MoveTo 1
+cmd: MoveTo 3 extend
+key: cmd-b
+cmd: SelectAll
+cmd: TransformCase title
+= ⟨**Se**e Example.Com Now⟩

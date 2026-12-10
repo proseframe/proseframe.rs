@@ -1,0 +1,98 @@
+# A list inside a quotation — `<blockquote><ul><li>` from any web page.
+# A list item's innermost container is its own list, which the parent
+# chain does not spell out, so leaving the list means becoming a
+# paragraph *where the item stands*, still inside the quotation. Only a
+# second Backspace (or Shift-Tab) leaves the quotation itself.
+
+type: Quoted
+cmd: ToggleBlockType blockquote
+= > Quoted|
+
+cmd: ToggleList bullet
+= > - Quoted|
+
+# Backspace at the start of a quoted bullet gives a quoted paragraph,
+# not a top-level one.
+cmd: MoveTo 1
+key: backspace
+= > |Quoted
+
+# A second Backspace would join into the block before (`joinBackward`);
+# `Lift` is what leaves the quotation.
+cmd: Lift
+= |Quoted
+
+# The same through Shift-Tab, and the item keeps the quotation while it
+# is still an item.
+cmd: ToggleBlockType blockquote
+cmd: ToggleList bullet
+= > - |Quoted
+
+key: shift-tab
+= > |Quoted
+
+# ToggleList off does it too: the containers stay, the list levels go.
+cmd: ToggleList bullet
+cmd: ToggleList bullet
+= > |Quoted
+
+# Enter on an *empty* quoted bullet leaves the list the same way.
+cmd: ToggleList bullet
+cmd: MoveBy block forward
+key: enter
+= > - Quoted
+= > - |
+
+key: enter
+= > - Quoted
+= > |
+
+# SetBlockType only sets the type: a block keeps the containers it is
+# in, so a heading asked for inside the quotation is a quoted heading.
+cmd: SetBlockType heading 2
+= > - Quoted
+= > ## |
+
+# ToggleBlockType with the same type takes it back off, still quoted.
+cmd: ToggleBlockType heading 2
+= > - Quoted
+= > |
+
+# A second bullet inside the quotation: Tab nests it under its sibling,
+# because the item above stands in the same containers.
+cmd: ToggleList bullet
+type: Sibling
+key: tab
+= > - Quoted
+= >   - Sibling|
+
+# But Tab never drags an item into a container it was *not* in: an item
+# outside the quotation stays outside it.
+key: shift-tab
+cmd: Lift
+cmd: Lift
+cmd: ToggleList bullet
+= > - Quoted
+= - Sibling|
+
+key: tab
+= ! rejected: nothing to indent
+= > - Quoted
+= - Sibling|
+
+# `mod-shift-9` is TipTap's `toggleWrap`: it is keyed on the quotation
+# alone and keeps what it wraps. A bare heading wraps into a *quoted
+# heading* rather than being flattened to a quoted paragraph...
+cmd: Lift
+cmd: SetBlockType heading 3
+= > - Quoted
+= ### Sibling|
+
+cmd: ToggleBlockType blockquote
+= > - Quoted
+= > ### Sibling|
+
+# ...and toggling it again unwraps the quotation and leaves the heading.
+cmd: ToggleBlockType blockquote
+= > - Quoted
+= ### Sibling|

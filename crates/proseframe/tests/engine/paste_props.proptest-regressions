@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 967e72bc4c653d745d9908507109993132d34b608ded41d9b1df6bcb1551b80d # shrinks to entries = [Item { numbered: false, depth: 0, start: None, continued: false, marker: Some(Circle) }, Item { numbered: false, depth: 0, start: None, continued: false, marker: None }]
+cc c4f30102fdf7ca6c313d105d511edee1610f07e0f3823d11ee80ab5b786b0222 # shrinks to entries = [Item { numbered: true, depth: 0, start: Some(0), continued: false, marker: None }]
+cc ce0d8a51c2abe42a003a86d80be0d39c21b2b96ba7213d5061c24d753629ad5d # shrinks to entries = [Item { numbered: true, depth: 0, start: None, continued: false, marker: None }, Item { numbered: true, depth: 0, start: Some(0), continued: false, marker: None }]
+cc ff151a44f86e40f4e1f7a9e5b1b90ef816564d4b4a4b3d11dde8ea52afac0b17 # shrinks to entries = [Item { numbered: false, depth: 0, start: None, continued: false, marker: None }, Item { numbered: false, depth: 1, start: None, continued: false, marker: Some(Circle) }]

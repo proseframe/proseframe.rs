@@ -1,0 +1,77 @@
+# Formatting over a selection and as stored marks on a collapsed selection.
+
+type: plain bold plain
+= plain bold plain|
+
+# Bold over a selection.
+move: 7
+move: 11 extend
+= plain ⟨bold⟩ plain
+
+key: cmd-b
+= plain ⟨**bold**⟩ plain
+
+# Toggle again removes it when every character has it.
+key: cmd-b
+= plain ⟨bold⟩ plain
+
+key: cmd-b
+key: cmd-i
+= plain ⟨***bold***⟩ plain
+
+# Partly-formatted selection: toggling applies to all of it.
+move: 4
+move: 9 extend
+= pla⟨in ***bo⟩ld*** plain
+
+key: cmd-b
+= pla⟨**in *bo⟩ld*** plain
+
+# Stored marks: toggling on a caret formats the next typed text only.
+move: 17
+= pla**in *bold*** plain|
+
+key: cmd-u
+= pla**in *bold*** plain|«underline»
+
+type: under
+= pla**in *bold*** plain__under__|
+
+# The typed text inherits the underline; toggling it off stores "no marks".
+key: cmd-u
+= pla**in *bold*** plain__under__|«»
+
+# Each piece of typing a second after the last, so each is an undo step
+# of its own (the Undos below take them back one by one).
+clock: 1000
+type: x
+= pla**in *bold*** plain__under__x|
+
+# Movement clears stored marks.
+key: cmd-b
+= pla**in *bold*** plain__under__x|«bold»
+
+key: left
+= pla**in *bold*** plain__under__|x
+
+# Typing after an underlined run inherits the underline (the marks at the caret).
+clock: 2000
+type: y
+= pla**in *bold*** plain__undery__|x
+
+# Clear formatting over a selection is one undo entry.
+key: cmd-a
+key: cmd-\
+= ⟨plain bold plainunderyx⟩
+
+key: cmd-z
+= ⟨pla**in *bold*** plain__undery__x⟩
+
+# Undo of the stored-mark typing removes the text and its format together
+# (stored marks themselves are not restored).
+move: 23
+key: cmd-z
+= pla**in *bold*** plain__under__|x
+
+key: cmd-z
+= pla**in *bold*** plain__under__|

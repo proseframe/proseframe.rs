@@ -1,0 +1,275 @@
+# Content expressions: prosemirror-model 1.25.11 ContentMatch, inline subset (slice M2)
+
+## 1. Parsing: each expression as the content of a probe inline node in the schema above
+#  ok, or the SyntaxError message (the content expression part trimmed)
+  ""                               ok
+  "text*"                          ok
+  "text+"                          error: Only non-generatable nodes (text) in a required position (see https://prosemirror.net/docs/guide/#generatable)
+  "text"                           error: Only non-generatable nodes (text) in a required position (see https://prosemirror.net/docs/guide/#generatable)
+  "text?"                          ok
+  "image"                          ok
+  "image+"                         ok
+  "image*"                         ok
+  "(text | image)+"                ok
+  "text* image"                    ok
+  "text image"                     error: Only non-generatable nodes (text) in a required position (see https://prosemirror.net/docs/guide/#generatable)
+  "req"                            error: Only non-generatable nodes (req) in a required position (see https://prosemirror.net/docs/guide/#generatable)
+  "req+"                           error: Only non-generatable nodes (req) in a required position (see https://prosemirror.net/docs/guide/#generatable)
+  "req?"                           ok
+  "req*"                           ok
+  "(text | req)+"                  error: Only non-generatable nodes (text, req) in a required position (see https://prosemirror.net/docs/guide/#generatable)
+  "(text | image)+ req"            ok
+  "(text* member)+"                ok
+  "image text*"                    ok
+  "inline*"                        ok
+  "inline+"                        ok
+  "(text image)*"                  ok
+  "hard_break{2}"                  ok
+  "hard_break{2,}"                 ok
+  "hard_break{2, 4}"               ok
+  "text**"                         ok
+  "text*+"                         ok
+  "text?+"                         ok
+  "text+?"                         ok
+  "(text)"                         error: Only non-generatable nodes (text) in a required position (see https://prosemirror.net/docs/guide/#generatable)
+  "((text))*"                      ok
+  "text | image"                   ok
+  "(text | image) | hard_break"    ok
+  "probe*"                         ok
+  "(text"                          error: Missing closing paren
+  "text)"                          error: Unexpected trailing text
+  "text |"                         error: No node type or group 'undefined' found
+  "| text"                         error: Unexpected token '|'
+  "text | | image"                 error: Unexpected token '|'
+  "()"                             error: Unexpected token ')'
+  "nope"                           error: No node type or group 'nope' found
+  "nope*"                          error: No node type or group 'nope' found
+  "text nope"                      error: No node type or group 'nope' found
+  "paragraph"                      ok
+  "text paragraph"                 error: Mixing inline and block content
+  "hard_break{x}"                  error: Expected number, got 'x'
+  "hard_break{2"                   error: Unclosed braced range
+  "text* ?"                        ok
+  "*"                              error: Unexpected token '*'
+  "text , image"                   error: Unexpected token ','
+  "text-image"                     error: Unexpected token '-'
+  "foo-bar*"                       error: No node type or group 'foo' found (with a type named foo-bar)
+
+## 2. Matching: matchType over each sequence of child types from the start; validEnd at the end
+#  "-" = matchType returned null part way (no match)
+  text*
+      ()=valid
+      text=valid
+      image=-
+      member=-
+      hard_break=-
+      text text=valid
+      text member=-
+      member text=-
+      member member=-
+      text member text member=-
+      member text member=-
+      text member text=-
+      image text=-
+      text image=-
+      image image=-
+      image text image=-
+      ig=-
+      text ig text=-
+      req=-
+      group=-
+  inline*
+      ()=valid
+      text=valid
+      image=valid
+      member=-
+      hard_break=valid
+      text text=valid
+      text member=-
+      member text=-
+      member member=-
+      text member text member=-
+      member text member=-
+      text member text=-
+      image text=valid
+      text image=valid
+      image image=valid
+      image text image=valid
+      ig=valid
+      text ig text=valid
+      req=valid
+      group=valid
+  (text* member)+
+      ()=open
+      text=open
+      image=-
+      member=valid
+      hard_break=-
+      text text=open
+      text member=valid
+      member text=open
+      member member=valid
+      text member text member=valid
+      member text member=valid
+      text member text=open
+      image text=-
+      text image=-
+      image image=-
+      image text image=-
+      ig=-
+      text ig text=-
+      req=-
+      group=-
+  image text*
+      ()=open
+      text=-
+      image=valid
+      member=-
+      hard_break=-
+      text text=-
+      text member=-
+      member text=-
+      member member=-
+      text member text member=-
+      member text member=-
+      text member text=-
+      image text=valid
+      text image=-
+      image image=-
+      image text image=-
+      ig=-
+      text ig text=-
+      req=-
+      group=-
+  (text | image)+
+      ()=open
+      text=valid
+      image=valid
+      member=-
+      hard_break=-
+      text text=valid
+      text member=-
+      member text=-
+      member member=-
+      text member text member=-
+      member text member=-
+      text member text=-
+      image text=valid
+      text image=valid
+      image image=valid
+      image text image=valid
+      ig=-
+      text ig text=-
+      req=-
+      group=-
+  text? image
+      ()=open
+      text=open
+      image=valid
+      member=-
+      hard_break=-
+      text text=-
+      text member=-
+      member text=-
+      member member=-
+      text member text member=-
+      member text member=-
+      text member text=-
+      image text=-
+      text image=valid
+      image image=-
+      image text image=-
+      ig=-
+      text ig text=-
+      req=-
+      group=-
+  (text image)*
+      ()=valid
+      text=open
+      image=-
+      member=-
+      hard_break=-
+      text text=-
+      text member=-
+      member text=-
+      member member=-
+      text member text member=-
+      member text member=-
+      text member text=-
+      image text=-
+      text image=valid
+      image image=-
+      image text image=-
+      ig=-
+      text ig text=-
+      req=-
+      group=-
+  hard_break{2}
+      ()=open
+      text=-
+      image=-
+      member=-
+      hard_break=open
+      text text=-
+      text member=-
+      member text=-
+      member member=-
+      text member text member=-
+      member text member=-
+      text member text=-
+      image text=-
+      text image=-
+      image image=-
+      image text image=-
+      ig=-
+      text ig text=-
+      req=-
+      group=-
+
+## 3. canReplaceWith(from, to, type) and canReplace(from, to) (the empty replacement, a deletion) on real nodes
+### g("s", m(img, "x"), m(img)): 3 children ["text","member","member"]
+  0..0  canReplace(empty)=true  text=true image=false member=true ig=false hard_break=false
+  0..1  canReplace(empty)=true  text=true image=false member=true ig=false hard_break=false
+  0..2  canReplace(empty)=true  text=true image=false member=true ig=false hard_break=false
+  0..3  canReplace(empty)=false  text=false image=false member=true ig=false hard_break=false
+  1..1  canReplace(empty)=true  text=true image=false member=true ig=false hard_break=false
+  1..2  canReplace(empty)=true  text=true image=false member=true ig=false hard_break=false
+  1..3  canReplace(empty)=false  text=false image=false member=true ig=false hard_break=false
+  2..2  canReplace(empty)=true  text=true image=false member=true ig=false hard_break=false
+  2..3  canReplace(empty)=true  text=false image=false member=true ig=false hard_break=false
+  3..3  canReplace(empty)=true  text=false image=false member=true ig=false hard_break=false
+### m(img, "x"): 2 children ["image","text"]
+  0..0  canReplace(empty)=true  text=false image=false member=false ig=false hard_break=false
+  0..1  canReplace(empty)=false  text=false image=true member=false ig=false hard_break=false
+  0..2  canReplace(empty)=false  text=false image=true member=false ig=false hard_break=false
+  1..1  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+  1..2  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+  2..2  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+### m(img): 1 children ["image"]
+  0..0  canReplace(empty)=true  text=false image=false member=false ig=false hard_break=false
+  0..1  canReplace(empty)=false  text=false image=true member=false ig=false hard_break=false
+  1..1  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+### ig("xy"): 1 children ["text"]
+  0..0  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+  0..1  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+  1..1  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+### ig(): 0 children []
+  0..0  canReplace(empty)=true  text=true image=false member=false ig=false hard_break=false
+### g() (made unchecked): 0 children []
+  0..0  canReplace(empty)=false  text=false image=false member=true ig=false hard_break=false
+
+## 4. canReplace(from, to, fragment): a fragment of several children
+### g("s", m(img, "x"), m(img))
+  at 0: [text]=true [image]=false [image, text]=false [text, image]=false [member]=true [text, member]=true
+  at 1: [text]=true [image]=false [image, text]=false [text, image]=false [member]=true [text, member]=true
+  at 2: [text]=true [image]=false [image, text]=false [text, image]=false [member]=true [text, member]=true
+  at 3: [text]=false [image]=false [image, text]=false [text, image]=false [member]=true [text, member]=true
+### m(img, "x")
+  at 0: [text]=false [image]=false [image, text]=false [text, image]=false [member]=false [text, member]=false
+  at 1: [text]=true [image]=false [image, text]=false [text, image]=false [member]=false [text, member]=false
+  at 2: [text]=true [image]=false [image, text]=false [text, image]=false [member]=false [text, member]=false
+### m(img)
+  at 0: [text]=false [image]=false [image, text]=false [text, image]=false [member]=false [text, member]=false
+  at 1: [text]=true [image]=false [image, text]=false [text, image]=false [member]=false [text, member]=false
+
+# end

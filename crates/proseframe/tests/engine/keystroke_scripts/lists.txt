@@ -1,0 +1,102 @@
+# List indent / outdent with Tab and Shift-Tab, ToggleList, nesting cap.
+
+type: One
+key: cmd-shift-8
+= - One|
+
+key: enter
+type: Two
+= - One
+= - Two|
+
+# Tab nests one level under the item above.
+key: tab
+= - One
+=   - Two|
+
+# But never deeper than one level below the item above: with nothing to
+# nest under, Tab is refused (`sinkListItem` returns false) and the host
+# may let the key through.
+key: tab
+= ! rejected: nothing to indent
+= - One
+=   - Two|
+
+key: enter
+type: Three
+key: tab
+= - One
+=   - Two
+=     - Three|
+
+key: shift-tab
+= - One
+=   - Two
+=   - Three|
+
+key: shift-tab
+= - One
+=   - Two
+= - Three|
+
+# Shift-Tab on a top-level item makes it a paragraph.
+key: shift-tab
+= - One
+=   - Two
+= Three|
+
+# Tab outside a list is rejected, nothing changes.
+key: tab
+= ! rejected: the selection is not in a list item
+= - One
+=   - Two
+= Three|
+
+# ToggleList over a selection that starts with a list and ends outside it
+# is TipTap's `toggleList`: not inside one list, so `wrapInList`, which
+# cannot wrap a range that opens with a list; `clearNodes` runs first and
+# lifts what it can, and the wrap still fails (TipTap's command answers
+# false and keeps what `clearNodes` did). Two is out of the list; One,
+# which a sublist of its own no longer follows, stays.
+key: cmd-a
+key: cmd-shift-7
+= - ⟨One
+= Two
+= Three⟩
+
+# Again: `clearNodes` takes One out too, and the three paragraphs are
+# wrapped in one ordered list.
+key: cmd-shift-7
+= 1. ⟨One
+= 1. Two
+= 1. Three⟩
+
+# The whole document is that one list: `liftListItem`, and every item
+# leaves it.
+key: cmd-shift-7
+= ⟨One
+= Two
+= Three⟩
+
+# The first item of a list cannot be indented: Tab is refused.
+move: 2
+key: cmd-shift-8
+key: tab
+= ! rejected: nothing to indent
+= - O|ne
+= Two
+= Three
+
+# Undo of a multi-block toggle is one entry (a second later, so it does
+# not join the toggle before it, which it touches).
+clock: 1000
+key: cmd-a
+key: cmd-shift-8
+= - ⟨One
+= - Two
+= - Three⟩
+
+key: cmd-z
+= - ⟨One
+= Two
+= Three⟩

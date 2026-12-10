@@ -1,0 +1,46 @@
+This module contains a port of prosemirror-tables.
+
+    https://github.com/ProseMirror/prosemirror-tables
+
+    Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com>
+    and others
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+    BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+    ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+What was ported, and where:
+
+  src/model/tablemap.rs    src/tablemap.ts and src/fixtables.ts -- the table
+                           map, its queries (findCell, colCount, nextCell,
+                           rectBetween, cellsInRect, the row and column
+                           selection hulls, rowIsHeader and columnIsHeader from
+                           src/util.ts and src/commands.ts) and the
+                           normalization of overlapping and overlong spans. The
+                           normalization is a derivation here rather than a
+                           written repair; SCHEMA.md section 10e says why.
+  src/model/tables.rs      src/commands.ts -- addRow, addColumn, removeRow,
+                           removeColumn, mergeCells, splitCell and refRow /
+                           refColumn -- at the document level. addColSpan and
+                           removeColSpan are *not* ported: a colspan is one
+                           integer attribute here and not an array of column
+                           widths to splice, so growing or shrinking one is a
+                           write of that integer.
+  tests/model/tablemap.rs  test/tablemap.test.ts and test/fixtable.test.ts,
+                           every case, each naming its original.

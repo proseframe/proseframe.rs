@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b181b2ab3db1afb51ffe6954d168ac85fea7f4acc74dc6c20efb8e9a968e66f4 # shrinks to texts = ["“"], width = 140.0, indent = 0.0, rtl = false, which = 1, hanging = HangingPunctuation { first: false, last: true, end: Never }
+cc 39d6c8ffbdcfe7cc6eca6e98e898aea391c90678125fa0e384bd136d04bbf9fd # shrinks to texts = ["a, aa, hlysjvnz, bwutk. xcihhwi. qmdjtt,"], width = 384.38675, indent = 0.0, rtl = true, which = 0, hanging = HangingPunctuation { first: true, last: true, end: Force }
+cc 71051f0a7b839d32554f3c3266ed1e8b844fb39f4186435e0773505cdb7651a1 # shrinks to texts = ["acp, xzwwvnu dbho mxsk mhh רסכך ח y. snhuablr,"], width = 355.6283, indent = 0.0, rtl = true, which = 3, hanging = HangingPunctuation { first: true, last: false, end: Allow }

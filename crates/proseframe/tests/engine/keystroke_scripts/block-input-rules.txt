@@ -1,0 +1,80 @@
+# The block input rules added for TipTap parity: headings 4 to 6 and the
+# code-block fence. (Headings 1 to 3, bullets, ordered items and the
+# blockquote are covered by input-rules.txt.)
+
+type: #### Four
+= #### Four|
+
+# The renderer writes a heading's level as `#`s, so the line above looks
+# the same whether the rule fired or the hashes are text. Making the
+# block a paragraph tells them apart: a heading gives up the prefix the
+# renderer was drawing, a paragraph has nothing to give up.
+cmd: SetBlockType paragraph
+= Four|
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+cmd: SetBlockType paragraph
+
+type: ###### Six
+= ###### Six|
+
+cmd: SetBlockType paragraph
+= Six|
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+cmd: SetBlockType paragraph
+
+# Seven hashes are not a heading, so nothing fires.
+type: ####### Seven
+= ####### Seven|
+
+# The contrast: seven hashes are text, so the same command changes
+# nothing.
+cmd: SetBlockType paragraph
+= ####### Seven|
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+cmd: SetBlockType paragraph
+
+# A fence opens a code block; inside it Enter is a newline, not a split,
+# and a third Enter at the end, after two empty lines, leaves the block
+# and takes the two line breaks with it (TipTap's exitOnTripleEnter).
+type: ``` code
+= ``` code|
+
+key: enter
+= ``` code⏎|
+
+type: two
+= ``` code⏎two|
+
+key: enter
+= ``` code⏎two⏎|
+
+key: enter
+= ``` code⏎two⏎⏎|
+
+key: enter
+= ``` code⏎two
+= |
+
+type: after
+= ``` code⏎two
+= after|
+
+# Select-parent takes the caret's block; a block that stands directly in
+# the document has nothing above it to select (the document never is).
+cmd: MoveTo 2
+= ``` c|ode⏎two
+= after
+
+cmd: SelectParentBlock
+= ``` ⟨code⏎two⟩
+= after
+
+cmd: SelectParentBlock
+= ``` ⟨code⏎two⟩
+= after

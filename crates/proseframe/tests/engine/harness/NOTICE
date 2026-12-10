@@ -1,0 +1,39 @@
+The harness in this directory mirrors the notation of
+prosemirror-test-builder (src/build.ts, src/index.ts, at commit
+629d8242e14794a4697ce28f9f6a2cc71c940c50) and the `apply` helper of
+prosemirror-commands (test/test-commands.ts, at commit
+52a84a842774fadec3b167bcdbd56085ec6c85df). The files under ../oracle are
+the recorded output of running ProseMirror and TipTap (at commit
+8623fbe8478132aa0af7c8448a18b9a6ad080d8c). All of them are MIT licensed.
+
+Copyright lines, verbatim from each repository's license file:
+
+  prosemirror-tables
+    Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com> and others
+
+  every other prosemirror-* repository above
+    Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+  tiptap (LICENSE.md)
+    Copyright (c) 2025, Tiptap GmbH
+
+The license under which all of them are distributed (the text below is
+the ProseMirror repositories'; TipTap's LICENSE.md is the same MIT grant):
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+    
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+    
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.

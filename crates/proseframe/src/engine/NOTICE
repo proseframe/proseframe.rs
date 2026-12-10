@@ -1,0 +1,95 @@
+This module contains a port of prosemirror-tables.
+
+    https://github.com/ProseMirror/prosemirror-tables
+
+    Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com>
+    and others
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+    BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+    ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+What was ported, and where:
+
+  src/engine/tables.rs    src/commands.ts, src/cellselection.ts and
+                          src/util.ts -- the cell selection, selectedRect,
+                          isInTable, selectionCell, goToNextCell,
+                          setCellAttr, toggleHeader and the row, column,
+                          merge and split commands.
+  src/engine/paste.rs     CellSelection.content, as the clipboard's copy
+                          of a cell selection.
+  src/engine/html.rs      computeMap from src/copypaste.ts, as the way a
+                          parse recovers which column a <td> is in and
+                          the way the writer walks a fragment's grid.
+  tests/engine/tables.rs  test/commands.test.ts, test/cellselection.test.ts
+                          and test/input.test.ts, each case naming its
+                          original.
+
+The grid algebra these run on is the model's port; see src/model/NOTICE.
+
+----------------------------------------------------------------------
+
+This module also contains a port of prosemirror-search.
+
+    https://github.com/ProseMirror/prosemirror-search
+    (at 647a36feff0178671f39b08e1ed844460fdfd18f)
+
+    Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
+    and others
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+    BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+    ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+What was ported, and where:
+
+  src/engine/search.rs    src/query.ts and src/search.ts -- SearchQuery
+                          (search, caseSensitive, literal, regexp,
+                          replace, wholeWord, filter, unquote),
+                          findNext / findPrev, nextMatch / prevMatch,
+                          the decoration loop as find_all, getReplacements
+                          and parseReplacement, replaceNext /
+                          replaceCurrent / replaceAll.
+  src/view/search.rs      the plugin's decorations: every match and the
+                          active one, as an extension that paints them.
+  tests/engine/search.rs  test/test-search.ts.
+
+What differs: matching is per block of the flat model, not per
+textblock node; a regular expression is the application's (a Pattern),
+not JavaScript's; an empty match matches nothing; whole words count
+letters and digits (ProseMirror: letters); `$&` with a plain-text query
+copies the match (ProseMirror copies from the textblock's start); copied
+group text drops inline atoms (ProseMirror copies the slice with them);
+the search state lives with the application, not in a plugin.

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6f938f2ef271135ca8f0830f07c8bb16ad43be3e97e7906be9b33a2e98bdd66c # shrinks to steps = [Edit { at: 0, caught_up: true, edit: Backspace { at: 6564 } }, Edit { at: 1, caught_up: true, edit: Delete { at: 4783, len: 91 } }, Edit { at: 0, caught_up: true, edit: Join { block: 0 } }, Edit { at: 0, caught_up: true, edit: TypeOver { at: 0, len: 5, n: 1 } }, Undo { at: 1, caught_up: true }, Edit { at: 0, caught_up: true, edit: Type { at: 480, n: 3 } }, Edit { at: 1, caught_up: true, edit: TypeOver { at: 55678, len: 112, n: 1 } }, Undo { at: 1, caught_up: true }]
+cc d51b67c5003574e914226f530e904946b2db028a80e590645cc2f160e3dc59dc # shrinks to steps = [Edit { at: 0, caught_up: true, edit: Recase { at: 0, len: 0, case: 0 } }, Edit { at: 0, caught_up: true, edit: Join { block: 0 } }, Undo { at: 0, caught_up: true }, Edit { at: 0, caught_up: true, edit: Resize { which: 0, at: 3, len: 0 } }, Undo { at: 0, caught_up: true }, Edit { at: 0, caught_up: true, edit: Level { block: 0, level: 1 } }, Edit { at: 0, caught_up: true, edit: TypeOver { at: 63936, len: 63, n: 1 } }, Edit { at: 1, caught_up: true, edit: Resize { which: 0, at: 0, len: 0 } }, Edit { at: 0, caught_up: false, edit: TypeOver { at: 30114, len: 2, n: 1 } }, Undo { at: 0, caught_up: true }]

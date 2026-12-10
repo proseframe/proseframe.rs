@@ -1,0 +1,100 @@
+[package]
+name = "proseframe-examples"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "proseframe's repository-only examples: the GPUI and egui windows, the scripted session, and the document_text tool the private-data guard uses. Not published: they need gpui_platform (not on crates.io), the repository's fixtures and its test crates, none of which the published crate can depend on."
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["gpui", "egui", "reflow"]
+# The GPUI windows (`document_view`, `inherited_fonts`, `note_boxes`), the Noto loader
+# they share (`src/lib.rs`) and the right-to-left test on the platform's
+# text system.
+gpui = ["proseframe/gpui", "dep:gpui", "dep:gpui_platform"]
+# The egui window (`egui_view`), which renders proseframe-cosmic's documents and
+# hosts the sample review extension.
+egui = ["proseframe/egui", "dep:eframe", "dep:proseframe-cosmic", "dep:proseframe-review"]
+# Smooth reflow when what is hidden changes and after an edit, for
+# `reflow_motion` and `edit_motion`.
+reflow = ["proseframe/reflow"]
+
+[dependencies]
+# With the Automerge store, which every example and the `document_text`
+# binary open documents on. The binary needs nothing else, so
+# `scripts/check-no-private-data.sh` builds it with `--no-default-features`
+# and pays for no GUI.
+proseframe = { path = "../proseframe", features = ["automerge"] }
+# The GPUI front end on this repository's GPUI (Zed's, through the root
+# manifest's patches).
+gpui = { version = "0.2", optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "0a514d7ef59c6357878a244fdf8365d03c504767", features = ["font-kit"], optional = true }
+# The egui window. `accesskit` is the platform side of the accessibility
+# tree: egui builds the tree unconditionally (AccessKit is not optional in
+# egui 0.36), but nothing pushes it at VoiceOver, Narrator or Orca without
+# this.
+eframe = { version = "0.36", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+], optional = true }
+# The constructed documents proseframe-cosmic's pages render and the sample
+# review extension, for `egui_view --marks|--tables|--review`.
+proseframe-cosmic = { path = "../proseframe-cosmic", optional = true }
+proseframe-review = { path = "../proseframe-review", optional = true }
+
+[lints.cargo]
+# Cargo 1.100 counts only the library's uses of a dependency. gpui_platform,
+# eframe and proseframe-cosmic are used by the examples alone, behind the
+# features that turn them on, and an optional dependency cannot move to
+# dev-dependencies as the lint suggests.
+unused_dependencies = "allow"
+
+[dev-dependencies]
+# GPUI's headless window (`HeadlessAppContext`), for the test that shapes
+# right-to-left text on the platform's real text system.
+gpui = { version = "0.2", features = ["test-support"] }
+
+[[example]]
+name = "document_view"
+required-features = ["gpui"]
+
+[[example]]
+name = "inherited_fonts"
+required-features = ["gpui"]
+
+[[example]]
+name = "hidden_text"
+required-features = ["gpui"]
+
+[[example]]
+name = "note_boxes"
+required-features = ["gpui"]
+
+[[example]]
+name = "reflow_motion"
+required-features = ["gpui", "reflow"]
+
+[[example]]
+name = "edit_motion"
+required-features = ["gpui", "reflow"]
+
+[[example]]
+name = "reorder_blocks"
+required-features = ["gpui", "reflow"]
+
+[[example]]
+name = "block_drag"
+required-features = ["gpui", "reflow"]
+
+[[example]]
+name = "egui_view"
+required-features = ["egui"]
+
+# The platform's text system has to be made on the process main thread.
+[[test]]
+name = "right_to_left_real_text_system"
+harness = false
+required-features = ["gpui"]

@@ -1,0 +1,45 @@
+# Typing, Enter and Backspace in paragraphs, with grapheme-aware deletion.
+
+type: Hello world
+= Hello world|
+
+key: enter
+= Hello world
+= |
+
+type: Second
+= Hello world
+= Second|
+
+key: backspace
+= Hello world
+= Secon|
+
+cmd: MoveBy block backward
+= Hello world
+= |Secon
+
+key: backspace
+= Hello world|Secon
+
+type: é
+= Hello worldé|Secon
+
+key: backspace
+= Hello world|Secon
+
+key: alt-backspace
+= Hello |Secon
+
+# A second later, so the deletion is an undo step of its own (it touches
+# the deletions before it, which it would otherwise join).
+clock: 1000
+key: alt-delete
+= Hello |
+
+# Undo restores the caret recorded before the deletion.
+key: cmd-z
+= Hello |Secon
+
+key: cmd-shift-z
+= Hello |

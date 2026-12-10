@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1329af83fa3f2dee43b9db31e34f913318d16b0e0a7032de47e16eb127ba6043 # shrinks to ops = [InsertAtom { pos: 3, family: false, key: 0 }, Split { pos: 5, kind: 0 }, Undo, InsertAtom { pos: 8, family: false, key: 0 }, InsertAtom { pos: 0, family: false, key: 0 }, InsertAtom { pos: 0, family: false, key: 0 }, Delete { start: 30, len: 2 }, Insert { pos: 0, len: 3 }, SetBlockType { which: 49, kind: 0 }, Split { pos: 166, kind: 0 }]

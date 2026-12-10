@@ -1,0 +1,137 @@
+# Input rules. A rule's change takes the place of the character that
+# completed it (TipTap's `run` dispatches it instead of the insertion) and
+# is an undo step like any other change: it joins the typing it touches
+# when it comes soon enough, and stands alone after a pause.
+
+type: #
+= #|
+
+# The space completes the heading rule, a second later.
+clock: 1000
+key: space
+= # |
+
+# The renderer writes a heading's level as `#`s, so "# " on its own says
+# nothing about whether the rule fired. Making the block a paragraph does:
+# a heading loses the prefix the renderer was drawing, so the line goes
+# empty. (Undo puts the heading back, leaving the rule the next undo's.)
+clock: 2000
+cmd: SetBlockType paragraph
+= |
+
+key: cmd-z
+= # |
+
+# Undo reverts just the rule: the typed "#" stays, in a paragraph. The
+# space that completed the rule was never in the document.
+key: cmd-z
+= #|
+
+# And this "#" really is typed text: the same command that emptied the
+# heading above leaves it alone, because there is no prefix to drop.
+cmd: SetBlockType paragraph
+= #|
+
+type: x
+= #x|
+
+key: cmd-a
+key: backspace
+= |
+
+type: - item
+= - item|
+
+# A list item's own text block *is* the item, so nothing retypes or
+# wraps it: `1. ` and `> ` at the start of one stay text, exactly as
+# TipTap's findWrapping / canReplaceWith refuse there.
+key: enter
+type: 1. first
+= - item
+= - 1. first|
+
+# The split and the typing after it each a second after the last, so
+# each is an undo step of its own.
+clock: 3000
+key: enter
+clock: 4000
+type: > quoted
+= - item
+= - 1. first
+= - > quoted|
+
+# Undo, step by step: the typed word and the split. No rule fired, so
+# there is no rule step in between.
+key: cmd-z
+= - item
+= - 1. first
+= - |
+
+key: cmd-z
+= - item
+= - 1. first|
+
+# Block rules fire inside a container and keep it: `- ` at the start of
+# a quoted paragraph gives a *quoted* bullet, which is what TipTap does.
+# A container can turn that off (`BlockSpec::rules_inside`); the
+# built-in quotation leaves it on. They still never fire in a code
+# block, whose spec does not take them.
+key: enter
+cmd: SetBlockType blockquote
+type: - sub
+= - item
+= - 1. first
+= > - sub|
+
+# `> ` in a quoted paragraph nests a second quotation (wrappingInputRule
+# wraps whatever is there, and two adjacent quotations are one here).
+key: enter
+key: cmd-alt-0
+type: > deeper
+= - item
+= - 1. first
+= > - sub
+= > > deeper|
+
+# No rule fires in a code block.
+key: enter
+cmd: SetBlockType code
+type: ## x
+= - item
+= - 1. first
+= > - sub
+= > > deeper
+= > > ``` ## x|
+
+# A block prefix inside a quotation keeps the quotation, and a heading is
+# no exception: `## ` in a quoted paragraph gives a *quoted* heading (the
+# container survives; a list level would not).
+cmd: ExitCode
+cmd: ToggleBlockType blockquote
+type: ##
+key: space
+= - item
+= - 1. first
+= > - sub
+= > > deeper
+= > > ``` ## x
+= > ## |
+
+# And a prefix at the start of a heading fires as well, where the old
+# engine refused block rules in headings altogether: `### ` in an h2
+# makes it an h3 and eats the prefix (`input-rules:11051`).
+type: ###
+key: space
+= - item
+= - 1. first
+= > - sub
+= > > deeper
+= > > ``` ## x
+= > ### |
+type: Quoted heading
+= - item
+= - 1. first
+= > - sub
+= > > deeper
+= > > ``` ## x
+= > ### Quoted heading|

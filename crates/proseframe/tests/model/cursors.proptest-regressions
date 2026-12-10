@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5a67f0d1e58387f80dc1932006a2738cf33f6a5337ec6de0e951ce26288c6225 # shrinks to start = 0, ops = [Type { pos: 0, len: 1 }, Undo, Delete { start: 0, len: 3 }, Delete { start: 9, len: 1 }, Delete { start: 229, len: 1 }, Undo, Type { pos: 0, len: 1 }, Type { pos: 0, len: 1 }, Type { pos: 0, len: 1 }]
+cc f8f14ca87082868fae1d7944a6139c2fa8bf0dad4658f9db83598e78a13d3791 # shrinks to start = 1, ops = [Undo, Redo]
+cc 6885d3dd9d2af1aae585d779084c9cb893059cc08fd729de65b0decfe5e2eab3 # shrinks to start = 0, ops = [Type { pos: 1, len: 4 }, Split { pos: 11 }, Type { pos: 1, len: 1 }, Type { pos: 0, len: 1 }, Undo, Undo, Respell { start: 0, len: 1, recorded: false }, Delete { start: 19, len: 2 }, Delete { start: 10, len: 1 }, Type { pos: 0, len: 1 }, Type { pos: 2, len: 1 }, Undo, Undo, Delete { start: 1, len: 1 }, Respell { start: 192, len: 1, recorded: true }, Undo]

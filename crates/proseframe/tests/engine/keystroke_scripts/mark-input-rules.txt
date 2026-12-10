@@ -1,0 +1,75 @@
+# Markdown mark input rules (TipTap's `markInputRule`): the closing
+# delimiter removes both delimiters and marks the text between them. The
+# mark is not left stored, which the `«»` after the caret shows: the next
+# character typed carries nothing.
+#
+# The rendering uses markdown too, so `__bold__` -> `**bold**` and
+# `_it_` -> `*it*` are the unambiguous cases; for the rest the proof is
+# `ClearFormatting`, which turns a real mark back into plain text.
+
+type: __bold__
+= **bold**|«»
+
+cmd: SelectAll
+cmd: ClearFormatting
+= ⟨bold⟩
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+= |
+
+type: _it_
+= *it*|«»
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+
+type: `fn` ~~no~~
+= `fn` ~~no~~|«»
+
+cmd: SelectAll
+cmd: ClearFormatting
+= ⟨fn no⟩
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+
+# Bold with asterisks, proved the same way.
+type: **bold**
+= **bold**|«»
+
+cmd: SelectAll
+cmd: ClearFormatting
+= ⟨bold⟩
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+
+# Nothing fires on empty content, on spaces at the edges, or inside a word.
+type: ** ** * a * snake_case_ x
+= ** ** * a * snake_case_ x|
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+
+# The first `*` of a closing `**` must not fire italic on the way through.
+type: **b*
+= **b*|
+
+type: *
+= **b**|«»
+
+cmd: SelectAll
+cmd: DeleteBackward grapheme
+
+# The Backspace right after a rule undoes the rule (ProseMirror's
+# `undoInputRule`): the delimiters come back and nothing is deleted. The
+# next Backspace deletes normally.
+type: `x`
+= `x`|«»
+
+key: backspace
+= `x`|
+
+key: backspace
+= `x|

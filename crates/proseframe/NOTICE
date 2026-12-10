@@ -1,0 +1,136 @@
+Proseframe contains code ported from the projects below. None of them is
+a dependency: their algorithms and rules were read and rewritten in Rust,
+and each ported function or rule names the original it came from.
+
+────────────────────────────────────────────────────────────────────────
+
+1. ProseMirror (MIT)  https://github.com/ProseMirror
+
+   prosemirror-tables
+     Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com> and others
+
+     The table map and its normalization, the table commands, the cell
+     selection, the arrow keys in a table and the column-width rule:
+     src/model/tablemap.rs, src/model/tables.rs, src/engine/tables.rs,
+     src/engine/table_arrows.rs, src/engine/selection.rs,
+     src/engine/paste.rs, src/engine/html.rs, src/view/tables.rs and
+     src/view/editing.rs. The NOTICE files in src/model, src/engine and
+     src/view list what was ported, file by file.
+
+   prosemirror-commands, prosemirror-gapcursor, prosemirror-history,
+   prosemirror-inputrules, prosemirror-keymap, prosemirror-model,
+   prosemirror-schema-list, prosemirror-state, prosemirror-transform and
+   prosemirror-view
+     Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+     prosemirror-view       src/engine/capture_keys.rs (`captureKeyDown`)
+                            and the plain-text and HTML paste rules of
+                            src/engine/paste.rs and src/engine/html.rs
+                            (`src/clipboard.ts`)
+     prosemirror-state      src/engine/selection.rs (the selection kinds,
+                            `findFrom`, `near`, the bookmarks)
+     prosemirror-commands   src/engine/joining.rs (`joinBackward`,
+                            `joinForward`, `deleteBarrier`, `lift`,
+                            `liftEmptyBlock` and their helpers) and
+                            src/engine/tree.rs
+     prosemirror-transform  src/engine/tree.rs (`liftTarget`,
+                            `deleteRange`), src/engine/fitter.rs and
+                            src/engine/paste.rs (the `Fitter`),
+                            src/engine/list_keymap.rs (`joinPoint`, `join`)
+     prosemirror-gapcursor  src/engine/gap_cursor.rs
+     prosemirror-history    src/model/undo.rs (event grouping)
+     prosemirror-model      src/engine/editor.rs (`ResolvedPos.marks`,
+                            `marksAcross`) and src/engine/html.rs
+                            (`DOMParser`'s whitespace)
+     prosemirror-schema-list
+                            src/engine/editing.rs and
+                            src/engine/list_keymap.rs (`wrapInList`,
+                            `liftListItem`, `sinkListItem`)
+     prosemirror-keymap     src/engine/keymap.rs (key names and fallbacks)
+     prosemirror-inputrules src/model/undo.rs (`undoInputRule`)
+
+2. TipTap (MIT)  https://github.com/ueberdosis/tiptap
+     Copyright (c) 2025, Tiptap GmbH
+
+     core                   src/engine/input_rules.rs (`InputRule` and
+                            its helpers), src/engine/paste_rules.rs
+                            (`PasteRule`), src/engine/joining.rs and
+                            src/engine/list_keymap.rs (the core keymap's
+                            chains and commands)
+     extension-list         src/engine/list_keymap.rs (`ListKeymap`, the
+                            list item's branching-list Delete) and
+                            src/engine/joining.rs
+     extension-link         src/engine/paste_rules.rs (`isAllowedUri`,
+                            `findPlainUrls`), src/engine/editing.rs
+                            (autolink) and src/engine/structure.rs
+                            (`setLink`, `toggleLink`)
+     extension-blockquote, extension-code-block, extension-hard-break,
+     extension-heading, extension-horizontal-rule, extension-table
+                            their keyboard handlers, input rules and
+                            commands, in src/engine/joining.rs,
+                            src/engine/keymap.rs, src/engine/input_rules.rs,
+                            src/engine/command.rs and src/engine/html.rs
+
+3. gpui-kit (Apache-2.0)  https://github.com/longbridge/gpui-kit
+     Copyright 2024 - 2026 Longbridge <https://longbridge.com>
+
+     The table resize handle's geometry (src/view/tables.rs) and the
+     AccessKit role and property mapping for a table (src/view/a11y.rs,
+     src/accesskit_runs.rs, src/gpui/a11y.rs, src/egui/a11y.rs). The
+     NOTICE files in src/view, src/gpui and src/egui list what was copied.
+     The Apache License 2.0 is in LICENSE-APACHE.
+
+────────────────────────────────────────────────────────────────────────
+
+ProseMirror's and TipTap's code is distributed under the MIT license,
+whose text, with each project's copyright line above, is:
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+────────────────────────────────────────────────────────────────────────
+
+The `egui` feature embeds four font files from the Noto project, under the
+SIL Open Font License 1.1, whose text is fonts/OFL.txt:
+
+  fonts/NotoSerif-Regular.ttf       Noto Serif, release NotoSerif-v2.015
+  fonts/NotoSerif-Bold.ttf
+  fonts/NotoSerif-Italic.ttf
+  fonts/NotoSerif-BoldItalic.ttf
+
+They are the official builds from
+https://github.com/notofonts/latin-greek-cyrillic, the static unhinted
+TrueType instances, unmodified.
+
+────────────────────────────────────────────────────────────────────────
+
+The `hyphenation` feature embeds hyphenation patterns through the hypher
+crate (MIT OR Apache-2.0, https://github.com/typst/hypher), which builds
+them from the hyph-utf8 package (https://www.hyphenation.org/tex). With
+the feature alone, only the American English patterns are embedded:
+
+  hyph-en-us.tex    Hyphenation patterns for American English
+    Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken
+
+    Copying and distribution of this file, with or without modification,
+    are permitted in any medium without royalty provided the copyright
+    notice and this notice are preserved.
+
+A host that turns on more of hypher's languages embeds their patterns too,
+each under the license its file states (LPPL, MIT, MPL or BSD-3-Clause;
+docs/proseframe/hyphenation.md lists the common ones).

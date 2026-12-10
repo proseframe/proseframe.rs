@@ -1,0 +1,20 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+# The sessions below were found before these tests moved onto the shared
+# generator in tests/props/, which reads a seed differently, so their seeds
+# were dropped and each session is replayed by name in the test file instead.
+# sessions_it_once_failed_on_keep_documents_whole: ops = [InsertTable, Paste(2), Paste(0), Compose { updates: [0], finish: 0 }]
+# sessions_it_once_failed_on_keep_documents_whole: ops = [SelectAll, InsertRule, RemoveAnnotation, Table(0), Backspace, Annotate]
+# a_column_added_before_a_table_that_opens_the_document_undoes_and_redoes: ops = [InsertTable, Table(2), Undo, Redo]
+# Found by a run whose random seed was not kept, so they are replayed by name in
+# a_rule_put_before_the_first_block_undone_and_redone_leaves_the_older_entries_undoable:
+# ops = [InsertTable, SelectAll, Type(0), MoveTo { pos: 43280, extend: false }, InsertRule, Undo, Redo]
+# ops = [InsertTable, Type(0), Table(6), InsertRule, Undo, Redo]
+# ops = [Paste(2), SelectAll, Type(0), Enter, Type(0), MoveTo { pos: 45996, extend: false }, InsertRule, Undo, Redo]
+# The seed ce69036c (ops = [InsertTable, Table(2), Undo, Redo]) is also replayed
+# by name in a_column_added_before_a_table_that_opens_the_document_undoes_and_redoes.
+# a_letter_typed_over_an_annotated_letter_redoes_without_the_annotation: ops = [Type(2), Enter, Type(0), Undo, Paste(0), MoveTo { pos: 4836, extend: true }, Annotate, Type(2)]

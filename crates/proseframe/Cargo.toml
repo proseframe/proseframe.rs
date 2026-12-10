@@ -1,0 +1,130 @@
+[package]
+name = "proseframe"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.90"
+description = "A pluggable rich text editor for native Rust apps: bring your own document store (Automerge, in-memory, Yrs) and GUI framework (GPUI, egui). Pre-release; the API is unstable."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/proseframe/proseframe.rs"
+homepage = "https://proseframe.rs"
+documentation = "https://docs.rs/proseframe"
+readme = "README.md"
+keywords = ["editor", "rich-text", "crdt", "text", "gui"]
+categories = ["text-editors", "gui"]
+include = ["/src/**", "/fonts/**", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/NOTICE"]
+
+[package.metadata.docs.rs]
+features = ["automerge", "gpui-crates", "egui", "yrs", "reflow", "skip-ink"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = []
+automerge = ["dep:automerge"]
+yrs = ["dep:yrs"]
+gpui = ["gpui-crates", "dep:accesskit_macos"]
+gpui-crates = ["dep:gpui", "dep:objc2", "dep:objc2-foundation", "dep:accesskit"]
+egui = ["dep:egui", "dep:accesskit"]
+reflow = []
+hyphenation = ["dep:hypher"]
+skip-ink = ["dep:skrifa"]
+gpui-fork-runs = ["gpui"]
+testing = ["gpui?/test-support"]
+internals = ["testing"]
+
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+cast_sign_loss = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+return_self_not_must_use = "warn"
+
+[dependencies]
+automerge = { version = "0.12", optional = true }
+yrs = { version = "0.28", optional = true }
+uuid = { version = "1", features = ["v4"] }
+hypher = { version = "0.1.8", optional = true, default-features = false, features = ["alloc", "english"] }
+unicode-segmentation = "1.13"
+skrifa = { version = "0.40", optional = true }
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["std", "hardcoded-data"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+# Tested with Zed 0a514d7ef59c6357878a244fdf8365d03c504767. This
+gpui = { version = "0.2", optional = true }
+egui = { version = "0.36", optional = true }
+accesskit = { version = "0.24", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accesskit_macos = { version = "0.26.3", optional = true }
+objc2 = { version = "0.5", optional = true }
+objc2-foundation = { version = "0.2", features = ["NSData", "NSString"], optional = true }
+
+[dev-dependencies]
+proseframe = { path = ".", default-features = false, features = ["internals"] }
+automerge = "0.12"
+proptest = "1"
+hypher = { version = "0.1.8", default-features = false, features = ["alloc", "english"] }
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["std", "hardcoded-data"] }
+regex = "1.13"
+libc = "0.2"
+proseframe-cosmic = { path = "../proseframe-cosmic", default-features = false }
+serde_json = "1"
+accesskit_consumer = "0.38"
+
+proseframe-review = { path = "../proseframe-review", default-features = false }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "store"
+path = "tests/store/main.rs"
+
+[[test]]
+name = "store_automerge_fast_lookups"
+required-features = ["automerge"]
+
+[[test]]
+name = "gpui_front_end"
+path = "tests/gpui_front_end/main.rs"
+required-features = ["gpui-crates"]
+
+[[test]]
+name = "fork_corner_shape"
+path = "tests/fork_corner_shape.rs"
+required-features = ["gpui"]
+
+[[test]]
+name = "gpui_font_builder"
+required-features = ["gpui-crates"]
+
+[[bench]]
+name = "whole_text"
+harness = false
+required-features = ["egui"]
+
+[[bench]]
+name = "saved_typing"
+harness = false
+required-features = ["automerge"]
+
+[[bench]]
+name = "side_object_write"
+harness = false
+
+[[bench]]
+name = "shown_runs"
+harness = false
+
+[[bench]]
+name = "automerge_apply"
+harness = false
+required-features = ["automerge"]
+
+[[bench]]
+name = "open_in_memory"
+harness = false
+required-features = ["automerge"]

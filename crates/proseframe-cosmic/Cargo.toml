@@ -1,0 +1,38 @@
+[package]
+name = "proseframe-cosmic"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "A cosmic-text shaper and PNG renderer for proseframe's view: a proof that the shaping seam is not GPUI's, and the repository's test infrastructure (goldens, headless checks). Not published."
+
+[features]
+default = ["automerge"]
+automerge = ["proseframe/automerge", "proseframe-review/automerge"]
+render-png = ["automerge"]
+skip-ink = ["proseframe/skip-ink"]
+
+[dependencies]
+proseframe = { path = "../proseframe", default-features = false, features = ["internals"] }
+proseframe-review = { path = "../proseframe-review", default-features = false }
+tiny-skia = "=0.12.0"
+cosmic-text = { version = "=0.19.0", default-features = false, features = [
+    "std",
+    "swash",
+] }
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["std", "hardcoded-data"] }
+swash = { version = "0.2.6", default-features = false, features = ["scale"] }
+
+[dev-dependencies]
+proptest = "1"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[example]]
+name = "render_png"
+required-features = ["render-png"]
+
+[lib]
+test = false

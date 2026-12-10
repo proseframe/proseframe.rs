@@ -1,0 +1,21 @@
+[package]
+name = "proseframe-review"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Review comments as a proseframe extension: a proof that the extension API can be written once and run on any front end, not a supported plugin"
+
+[features]
+default = ["automerge"]
+automerge = ["proseframe/automerge"]
+
+[dependencies]
+proseframe = { path = "../proseframe", default-features = false, features = ["internals"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[lib]
+test = false

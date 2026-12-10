@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0046094e110ec346aff62cb396367a183a6df89d3d5a31f1707385b2e18b3399 # shrinks to texts = [""], levels = [0], width = 30.0, body = 0, headings = [0, 0, 0, 0, 0, 0], direction = 0, alignment = 0, letter = 0.0, small = Some((Index(0), Index(0)))
+cc 600d8b9cf11c9c0b1a5c1f4c107e3b3003375ebe1d692c3acc48fe73fc0587d0 # shrinks to texts = [""], levels = [0], width = 30.0, body = 0, headings = [0, 0, 0, 0, 0, 0], direction = 0, alignment = 0, letter = 0.0, small = Some((Index(0), Index(0)))
+cc d395b337a76c74a813744313fdff151d79ee167b1404665cadda8dd92a8f8b0e # shrinks to texts = ["", "ﬁ"], levels = [2], width = 30.0, body = 0, headings = [0, 1, 0, 0, 0, 0], direction = 0, alignment = 0, letter = 0.0, small = None
+cc c18b99bd608c8ca7156fa444217f7fb3f90069d6b75d6c43b2fb9e320bd2e486 # shrinks to texts = ["AaaaaaAAaaaAaİ"], levels = [0], width = 73.888054, body = 2, headings = [0, 0, 0, 0, 0, 0], direction = 0, alignment = 0, letter = 0.0, small = None

@@ -1,0 +1,36 @@
+# Proseframe documentation
+
+- [Getting started](getting-started/README.md) ★
+  - [Try the editor without a window](getting-started/headless.md) ★
+  - [Add Proseframe to a GPUI app](getting-started/gpui.md) ★
+  - [Add Proseframe to an egui app](getting-started/egui.md) ★
+- [Concepts](concepts/README.md) ★
+  - [Documents and positions](concepts/documents.md) ★
+  - [Schema: blocks and marks](concepts/schema.md) ★
+  - [Inline atoms, block atoms and annotations](concepts/atoms-and-annotations.md)
+  - [Tables](concepts/tables.md)
+  - [The editor, selection and commands](concepts/editor-and-commands.md) ★
+  - [Undo, history and merging](concepts/undo-and-merging.md) ★
+  - [Stores](concepts/stores.md)
+  - [The view and front-end adapters](concepts/view-and-front-ends.md)
+- How-to guides
+  - [Build a toolbar](how-to/build-a-toolbar.md)
+  - [Add custom blocks and inline atoms](how-to/custom-blocks-and-atoms.md)
+  - [Add a mark, a shortcut, an input rule and a command](how-to/formatting-and-shortcuts.md)
+  - [Draw comments with a view extension](how-to/annotations-extension.md) ★
+  - [Save, load and merge documents](how-to/save-load-and-merge.md)
+  - [Style the editor](how-to/style.md)
+  - [Align paragraphs](how-to/align-text.md)
+  - [Write right to left](how-to/right-to-left-text.md)
+  - [Number lists](how-to/number-lists.md)
+  - [Fit the editor to its content](how-to/fit-to-content.md)
+  - [Hide text and fold sections](how-to/hide-text.md)
+- Integrations
+  - [Write a front-end adapter](integrations/write-a-front-end.md) ★
+  - [The Automerge store](integrations/automerge.md)
+  - [The Yrs store (experimental)](integrations/yrs.md)
+  - [Write a store adapter](integrations/write-a-store.md)
+- [Reference](reference/README.md)
+  - [Commands](reference/commands.md)
+  - [Keyboard shortcuts and input rules](reference/keymap-and-input-rules.md)
+- [Credits](credits.md)

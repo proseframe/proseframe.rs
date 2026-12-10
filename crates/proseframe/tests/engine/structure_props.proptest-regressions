@@ -1,0 +1,19 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8eaadfc44d952223b3a006b979f9d985eddea519401b8ab375d413361b88a5a0 # shrinks to which = 1, ops = [Delete(false), Enter, MoveTo { pos: 2108, extend: false }, Type(0), Merge([(1, 897, 2), (1, 61874, 5)])]
+cc 62b79f3d1f3ad02b81666996db1b4e632d8276492d4e15f0e60922ead0baccca # shrinks to which = 0, ops = [Delete(true), Type(2), Lift, Merge([(0, 0, 2)]), MoveTo { pos: 4059, extend: true }, Type(0), Merge([(1, 1606, 0), (1, 4936, 2)]), Merge([(1, 0, 9)])]
+cc dde863cb477d7a9bc8f075b17d0af0a66e0482889538f7bf2a0dd03ebdc30dff # shrinks to which = 0, ops = [SelectAll, Paste(2), Merge([(0, 2011, 5)])] (on Yrs)
+# Found by runs whose random seeds were not kept, so they are replayed by name
+# in engine_structure_props.rs, each several times (the order a merge gives
+# two concurrent insertions follows the replicas' random actor ids):
+# undo_after_merges_leaves_no_text_in_a_rule_or_an_image: which = 1, ops = [SelectAll, Type(0), Merge([(0, 0, 2)]), Merge([(0, 0, 0)]), Undo]; which = 0, ops = [MoveTo { pos: 13679, extend: true }, Backspace(false), Delete(false), Arrow { kind: 2, forward: true, extend: false }, Type(0), SelectAll, Type(0), Redo, Merge([(0, 0, 0)]), Undo]
+# undo_after_merges_leaves_no_block_naming_a_table_it_removed: which = 0, ops = [Type(0), SelectAll, Paste(2), Arrow { kind: 0, forward: false, extend: false }, Merge([(0, 0, 2)]), Merge([(0, 11685, 5)]), Undo]
+# undo_after_merges_leaves_no_orphan: which = 1, ops = [Type(7), MoveTo { pos: 25397, extend: false }, SelectNode(4385), Link(1), Type(6), Backspace(true), ClickGap(37431), Link(0), MoveTo { pos: 37613, extend: true }, SetBlock(0), Backspace(false), SetBlock(1), ClickGap(50175), Merge([(0, 62046, 7), (0, 52237, 3)]), Undo, Undo, Type(0), Enter]
+# merges_leave_none_of_the_shapes_only_concurrent_edits_make: which = 1, ops = [Merge([(0, 4631, 2)]), Lift, Merge([(0, 6096, 8)])]; which = 1, ops = [Delete(false), Enter, MoveTo { pos: 2108, extend: true }, Type(0), Merge([(0, 61873, 5)])]; which = 1, ops = [Delete(false), Enter, MoveTo { pos: 2710, extend: false }, Arrow { kind: 0, forward: true, extend: false }, Type(0), Undo, Type(0), Merge([(0, 61874, 5)])]; which = 1, ops = [SelectAll, Type(0), Undo, Lift, Merge([(0, 14958, 5)])]
+# a_merge_cutting_a_table_between_its_cells_leaves_every_cell_a_block: which = 0, ops = [SelectAll, Paste(2), Merge([(0, 2011, 5)])]
+# a_block_a_peer_made_in_a_column_this_replica_removed_leaves_the_table: which = 1, ops = [MoveTo { pos: 1367, extend: false }, Type(2), Paste(3), InsertRule, Undo, MoveTo { pos: 26656, extend: true }, Type(0), Merge([(0, 50723, 1)])]
+# a_table_pasted_where_a_peer_quoted_the_paragraph_keeps_every_cell: which = 1, ops = [SelectAll, Backspace(false), Merge([(1, 48641, 7)]), Paste(2), Merge([(0, 19173, 8)])], shrunk from cc 1411ccd507608a3601d15c052f8df0631021340f5e444dce7dae5bcfb51d4efb (on Yrs), whose case fails only when the peer's client id is the higher

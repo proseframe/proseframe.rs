@@ -1,0 +1,42 @@
+# The same mixed nesting as nested-mixed-lists.txt: an ordered item whose
+# parent is an `unordered-list-item`, and a bulleted item inside that,
+# copied and pasted back. That the paste rebuilds the same chains is
+# pinned in the builder notation by paste.rs
+# (a_copied_mixed_nested_list_pastes_with_its_chain_of_item_kinds).
+
+type: Outer
+key: cmd-shift-8
+key: enter
+type: Numbered
+key: tab
+key: cmd-shift-7
+key: enter
+type: Deep
+key: tab
+key: cmd-shift-8
+= - Outer
+=   1. Numbered
+=     - Deep|
+
+key: cmd-a
+key: cmd-c
+= ! clipboard: • Outer\n\n\n\n\n\na. Numbered\n\n\n\n\n\n▪ Deep
+= - ⟨Outer
+=   1. Numbered
+=     - Deep⟩
+
+# The empty block Enter left is a second paragraph OF the ordered item,
+# so the paste lands inside that item and the rebuilt chains hang off it
+# (replaceRange fits the slice under the node the caret is in, and an
+# empty block does not give up its own context to do it). What is pinned
+# here is that the three chains come back in the same shape, one level in.
+cmd: MoveTo 20
+key: enter
+cmd: SetBlockType paragraph
+cmd: Paste
+= - Outer
+=   1. Numbered
+=     - Deep
+=     - Outer
+=       1. Numbered
+=         - Deep|

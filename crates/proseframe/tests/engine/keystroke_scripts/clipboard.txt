@@ -1,0 +1,79 @@
+# Copy, cut and paste: structured within the app, plain text from outside.
+
+cmd: SetBlockType heading 2
+type: Head
+key: enter
+type: some bold text
+= ## Head
+= some bold text|
+
+move: 11
+move: 15 extend
+key: cmd-b
+= ## Head
+= some ⟨**bold**⟩ text
+
+# Copy a multi-block range with formatting.
+move: 3
+move: 17 extend
+key: cmd-c
+= ! clipboard: ad\n\nsome bold t
+= ## He⟨ad
+= some **bold** t⟩ext
+
+# Paste it at the end: block types and formatting come along.
+cmd: MoveBy block forward
+cmd: MoveBy block forward
+cmd: Paste
+= ## Head
+= some **bold** textad
+= some **bold** t|
+
+# Cut a selection, then paste it over another selection.
+move: 28
+move: 32 extend
+key: cmd-x
+= ! clipboard: bold
+= ## Head
+= some **bold** textad
+= some | t
+
+move: 16
+move: 20 extend
+= ## Head
+= some **bold** ⟨text⟩ad
+= some  t
+
+cmd: Paste
+= ## Head
+= some **bold** **bold**|ad
+= some  t
+
+# Undo of a paste is one entry and restores the replaced selection.
+key: cmd-z
+= ## Head
+= some **bold** ⟨text⟩ad
+= some  t
+
+# Plain text from outside splits on newlines into paragraphs; a RUN of
+# newlines is one break, so the blank line is a separator and not a
+# paragraph of its own (prosemirror-view clipboard.ts:59).
+cmd: MoveBy block forward
+cmd: PasteText line one\nline two\n\nline four
+= ## Head
+= some **bold** textadline one
+= line two
+= line four|
+= some  t
+
+key: cmd-z
+= ## Head
+= some **bold** textad|
+= some  t
+
+# Plain text takes the formatting at the caret, like typing.
+move: 15
+cmd: PasteText plain
+= ## Head
+= some **boldplain**| textad
+= some  t

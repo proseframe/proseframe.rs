@@ -1,0 +1,62 @@
+# Mixed nested lists, typed. The rendering shows only the indentation;
+# the chain of item kinds above each item is pinned in the builder
+# notation by the list suites (lists_undo.rs).
+
+type: Outer
+key: cmd-shift-8
+= - Outer|
+
+# A numbered item nested inside the bullet: its one parent is the
+# `unordered-list-item` above it, not another ordered item.
+key: enter
+type: Numbered
+key: tab
+key: cmd-shift-7
+= - Outer
+=   1. Numbered|
+
+# A third level: bulleted, inside ordered, inside bulleted. Its parents
+# are [unordered-list-item, ordered-list-item].
+key: enter
+type: Deep
+key: tab
+key: cmd-shift-8
+= - Outer
+=   1. Numbered
+=     - Deep|
+
+# Changing an item's kind keeps its chain, so nothing above it moves.
+key: cmd-shift-7
+= - Outer
+=   1. Numbered
+=     1. Deep|
+
+# Shift-Tab drops the innermost parent, and the item joins the list of
+# the item it was under, so it takes that list's kind (the kind lives on
+# the item here, on the list in ProseMirror; reference set lists-nesting,
+# the mixed documents' Shift-Tab and Backspace cases).
+key: shift-tab
+= - Outer
+=   1. Numbered
+=   1. Deep|
+
+key: shift-tab
+= - Outer
+=   1. Numbered
+= - Deep|
+
+# Backspace at the start of a nested item lifts it the same way.
+cmd: MoveTo 7
+= - Outer
+=   1. |Numbered
+= - Deep
+
+key: backspace
+= - Outer
+= - |Numbered
+= - Deep
+
+key: backspace
+= - Outer
+= |Numbered
+= - Deep

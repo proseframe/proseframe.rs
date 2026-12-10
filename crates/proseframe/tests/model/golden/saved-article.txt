@@ -1,0 +1,897 @@
+len 31527
+blocks 300
+block 0 0..15 heading [] {level=1}
+  run 14 [] [] "Drystone Walls"
+block 1 15..55 heading [] {level=1}
+  run 39 [bold] [] "A wall with nothing holding it together"
+block 2 55..429 paragraph [] {}
+  run 25 [] [] "A drystone wall is built "
+  run 14 [bold] [] "without mortar"
+  run 109 [] [] ". Every stone is held by its own weight and by the stones around it, so the wall is less a solid object than "
+  run 37 [italic] [] "a very slow argument that has settled"
+  run 188 [] [] ". Walls built this way have stood on open hillsides for two hundred years, through frost and rain and the shoving of livestock, while mortared walls beside them have cracked and come down."
+block 3 429..698 paragraph [] {}
+  run 268 [] [] "The reason is drainage and movement. Water runs straight through a dry wall instead of sitting in it and freezing, and the ground underneath can heave a little in winter while the wall shrugs and re-seats itself. A rigid wall can do neither: it resists until it fails."
+block 4 698..727 heading [] {level=2}
+  run 28 [bold] [] "What the builder starts with"
+block 5 727..889 paragraph [] {}
+  run 161 [] [] "Almost everything in a drystone wall comes out of the ground within a few hundred metres of it, which is why the walls change colour as you walk across a county."
+block 6 889..959 unordered-list-item [] {}
+  run 69 [] [] "Foundation stones, the largest and flattest, set below the turf line."
+block 7 959..1027 unordered-list-item [unordered-list-item] {}
+  run 67 [] [] "Anything too round to sit still, which is set aside for the middle."
+block 8 1027..1090 unordered-list-item [unordered-list-item] {}
+  run 62 [] [] "Anything with a good square face, which is saved for the ends."
+block 9 1090..1160 unordered-list-item [] {}
+  run 69 [] [] "Building stone, sorted roughly by thickness as it comes off the heap."
+block 10 1160..1224 unordered-list-item [] {}
+  run 63 [] [] "Hearting: small angular pieces, packed into the middle by hand."
+block 11 1224..1289 unordered-list-item [] {}
+  run 64 [] [] "Through stones, long enough to reach from one face to the other."
+block 12 1289..1352 unordered-list-item [] {}
+  run 62 [] [] "Copes, set on edge along the top to weigh the whole wall down."
+block 13 1352..1368 heading [] {level=2}
+  run 15 [bold] [] "Laying a course"
+block 14 1368..1466 ordered-list-item [] {}
+  run 97 [] [] "Strip the turf and dig down to firm subsoil; a wall founded on topsoil will lean within a season."
+block 15 1466..1568 ordered-list-item [] {}
+  run 101 [] [] "Set the foundation stones in two lines, their best faces outward, a hand's width of gap between them."
+block 16 1568..1698 ordered-list-item [] {}
+  run 129 [] [] "Build both faces up together, never one and then the other, with each stone's length pointing into the wall rather than along it."
+block 17 1698..1790 ordered-list-item [] {}
+  run 91 [] [] "Pack the middle with hearting as you go, wedged tight by hand and never shovelled in loose."
+block 18 1790..1866 ordered-list-item [] {}
+  run 75 [] [] "Cross every joint. One stone over two, two stones over one, all the way up."
+block 19 1866..1986 paragraph [blockquote] {}
+  run 119 [italic] [] "One stone over two, two over one: the rule is old, it is short, and a wall that breaks it will say so within ten years."
+block 20 1986..2008 heading [] {level=3}
+  run 21 [] [] "Frost, rain and sheep"
+block 21 2008..2259 paragraph [] {}
+  run 250 [] [] "Frost is patient.\tWater gets into a badly packed middle, freezes, and pushes the two faces apart a fraction of a millimetre at a time.\nA wall that bulges at mid-height has usually been hearted with the wrong stone rather than built to the wrong line."
+block 22 2259..2260 paragraph [] {}
+block 23 2260..2272 heading [] {level=1}
+  run 11 [bold] [] "Field notes"
+block 24 2272..2439 paragraph [] {}
+  run 166 [] [] "What follows is a walking survey of one parish's walls, taken over a single autumn. Each note records a length of wall, what it is made of, and what has become of it."
+block 25 2439..2540 paragraph [] {}
+  run 11 [bold] [] "Section 1: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 26 2540..2680 paragraph [] {}
+  run 11 [bold] [] "Section 2: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 27 2680..2806 paragraph [] {}
+  run 11 [bold] [] "Section 3: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 28 2806..2938 paragraph [] {}
+  run 11 [bold] [] "Section 4: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 29 2938..3057 paragraph [] {}
+  run 11 [bold] [] "Section 5: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 30 3057..3179 paragraph [] {}
+  run 11 [bold] [] "Section 6: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 31 3179..3180 paragraph [] {}
+block 32 3180..3292 paragraph [] {}
+  run 11 [bold] [] "Section 7: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 33 3292..3424 paragraph [] {}
+  run 11 [bold] [] "Section 8: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 34 3424..3524 paragraph [] {}
+  run 11 [bold] [] "Section 9: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 35 3524..3656 paragraph [] {}
+  run 12 [bold] [] "Section 10: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 36 3656..3758 paragraph [] {}
+  run 12 [bold] [] "Section 11: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 37 3758..3899 paragraph [] {}
+  run 12 [bold] [] "Section 12: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 38 3899..3900 paragraph [] {}
+block 39 3900..4027 paragraph [] {}
+  run 12 [bold] [] "Section 13: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 40 4027..4144 paragraph [] {}
+  run 12 [bold] [] "Section 14: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 41 4144..4264 paragraph [] {}
+  run 12 [bold] [] "Section 15: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 42 4264..4387 paragraph [] {}
+  run 12 [bold] [] "Section 16: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 43 4387..4516 paragraph [] {}
+  run 12 [bold] [] "Section 17: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 44 4516..4633 paragraph [] {}
+  run 12 [bold] [] "Section 18: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 45 4633..4634 paragraph [] {}
+block 46 4634..4735 paragraph [] {}
+  run 12 [bold] [] "Section 19: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 47 4735..4867 paragraph [] {}
+  run 12 [bold] [] "Section 20: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 48 4867..4985 paragraph [] {}
+  run 12 [bold] [] "Section 21: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 49 4985..5126 paragraph [] {}
+  run 12 [bold] [] "Section 22: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 50 5126..5253 paragraph [] {}
+  run 12 [bold] [] "Section 23: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 51 5253..5370 paragraph [] {}
+  run 12 [bold] [] "Section 24: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 52 5370..5371 paragraph [] {}
+block 53 5371..5507 paragraph [] {}
+  run 12 [bold] [] "Section 25: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 54 5507..5630 paragraph [] {}
+  run 12 [bold] [] "Section 26: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 55 5630..5743 paragraph [] {}
+  run 12 [bold] [] "Section 27: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 56 5743..5860 paragraph [] {}
+  run 12 [bold] [] "Section 28: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 57 5860..5961 paragraph [] {}
+  run 12 [bold] [] "Section 29: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 58 5961..6109 paragraph [] {}
+  run 12 [bold] [] "Section 30: "
+  run 59 [] [] "At the corner the builder has laid long square-faced stones"
+  run 16 [italic] [] " [since rebuilt]"
+  run 60 [] [] " alternately each way, which is how an end is made to stand."
+block 59 6109..6110 paragraph [] {}
+block 60 6110..6212 paragraph [] {}
+  run 12 [bold] [] "Section 31: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 61 6212..6353 paragraph [] {}
+  run 12 [bold] [] "Section 32: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 62 6353..6480 paragraph [] {}
+  run 12 [bold] [] "Section 33: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 63 6480..6613 paragraph [] {}
+  run 12 [bold] [] "Section 34: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 64 6613..6733 paragraph [] {}
+  run 12 [bold] [] "Section 35: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 65 6733..6856 paragraph [] {}
+  run 12 [bold] [] "Section 36: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 66 6856..6857 paragraph [] {}
+block 67 6857..6970 paragraph [] {}
+  run 12 [bold] [] "Section 37: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 68 6970..7103 paragraph [] {}
+  run 12 [bold] [] "Section 38: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 69 7103..7204 paragraph [] {}
+  run 12 [bold] [] "Section 39: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 70 7204..7336 paragraph [] {}
+  run 12 [bold] [] "Section 40: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 71 7336..7438 paragraph [] {}
+  run 12 [bold] [] "Section 41: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 72 7438..7579 paragraph [] {}
+  run 12 [bold] [] "Section 42: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 73 7579..7580 paragraph [] {}
+block 74 7580..7707 paragraph [] {}
+  run 12 [bold] [] "Section 43: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 75 7707..7824 paragraph [] {}
+  run 12 [bold] [] "Section 44: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 76 7824..7944 paragraph [] {}
+  run 12 [bold] [] "Section 45: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 77 7944..8067 paragraph [] {}
+  run 12 [bold] [] "Section 46: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 78 8067..8196 paragraph [] {}
+  run 12 [bold] [] "Section 47: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 79 8196..8313 paragraph [] {}
+  run 12 [bold] [] "Section 48: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 80 8313..8314 paragraph [] {}
+block 81 8314..8415 paragraph [] {}
+  run 12 [bold] [] "Section 49: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 82 8415..8547 paragraph [] {}
+  run 12 [bold] [] "Section 50: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 83 8547..8665 paragraph [] {}
+  run 12 [bold] [] "Section 51: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 84 8665..8806 paragraph [] {}
+  run 12 [bold] [] "Section 52: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 85 8806..8933 paragraph [] {}
+  run 12 [bold] [] "Section 53: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 86 8933..9050 paragraph [] {}
+  run 12 [bold] [] "Section 54: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 87 9050..9051 paragraph [] {}
+block 88 9051..9187 paragraph [] {}
+  run 12 [bold] [] "Section 55: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 89 9187..9310 paragraph [] {}
+  run 12 [bold] [] "Section 56: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 90 9310..9423 paragraph [] {}
+  run 12 [bold] [] "Section 57: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 91 9423..9540 paragraph [] {}
+  run 12 [bold] [] "Section 58: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 92 9540..9641 paragraph [] {}
+  run 12 [bold] [] "Section 59: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 93 9641..9789 paragraph [] {}
+  run 12 [bold] [] "Section 60: "
+  run 59 [] [] "At the corner the builder has laid long square-faced stones"
+  run 16 [italic] [] " [since rebuilt]"
+  run 60 [] [] " alternately each way, which is how an end is made to stand."
+block 94 9789..9790 paragraph [] {}
+block 95 9790..9892 paragraph [] {}
+  run 12 [bold] [] "Section 61: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 96 9892..10033 paragraph [] {}
+  run 12 [bold] [] "Section 62: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 97 10033..10160 paragraph [] {}
+  run 12 [bold] [] "Section 63: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 98 10160..10293 paragraph [] {}
+  run 12 [bold] [] "Section 64: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 99 10293..10413 paragraph [] {}
+  run 12 [bold] [] "Section 65: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 100 10413..10536 paragraph [] {}
+  run 12 [bold] [] "Section 66: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 101 10536..10537 paragraph [] {}
+block 102 10537..10650 paragraph [] {}
+  run 12 [bold] [] "Section 67: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 103 10650..10783 paragraph [] {}
+  run 12 [bold] [] "Section 68: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 104 10783..10884 paragraph [] {}
+  run 12 [bold] [] "Section 69: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 105 10884..11016 paragraph [] {}
+  run 12 [bold] [] "Section 70: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 106 11016..11118 paragraph [] {}
+  run 12 [bold] [] "Section 71: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 107 11118..11259 paragraph [] {}
+  run 12 [bold] [] "Section 72: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 108 11259..11260 paragraph [] {}
+block 109 11260..11387 paragraph [] {}
+  run 12 [bold] [] "Section 73: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 110 11387..11504 paragraph [] {}
+  run 12 [bold] [] "Section 74: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 111 11504..11624 paragraph [] {}
+  run 12 [bold] [] "Section 75: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 112 11624..11747 paragraph [] {}
+  run 12 [bold] [] "Section 76: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 113 11747..11876 paragraph [] {}
+  run 12 [bold] [] "Section 77: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 114 11876..11993 paragraph [] {}
+  run 12 [bold] [] "Section 78: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 115 11993..11994 paragraph [] {}
+block 116 11994..12095 paragraph [] {}
+  run 12 [bold] [] "Section 79: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 117 12095..12227 paragraph [] {}
+  run 12 [bold] [] "Section 80: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 118 12227..12345 paragraph [] {}
+  run 12 [bold] [] "Section 81: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 119 12345..12486 paragraph [] {}
+  run 12 [bold] [] "Section 82: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 120 12486..12613 paragraph [] {}
+  run 12 [bold] [] "Section 83: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 121 12613..12730 paragraph [] {}
+  run 12 [bold] [] "Section 84: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 122 12730..12731 paragraph [] {}
+block 123 12731..12867 paragraph [] {}
+  run 12 [bold] [] "Section 85: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 124 12867..12990 paragraph [] {}
+  run 12 [bold] [] "Section 86: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 125 12990..13103 paragraph [] {}
+  run 12 [bold] [] "Section 87: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 126 13103..13220 paragraph [] {}
+  run 12 [bold] [] "Section 88: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 127 13220..13321 paragraph [] {}
+  run 12 [bold] [] "Section 89: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 128 13321..13469 paragraph [] {}
+  run 12 [bold] [] "Section 90: "
+  run 59 [] [] "At the corner the builder has laid long square-faced stones"
+  run 16 [italic] [] " [since rebuilt]"
+  run 60 [] [] " alternately each way, which is how an end is made to stand."
+block 129 13469..13470 paragraph [] {}
+block 130 13470..13572 paragraph [] {}
+  run 12 [bold] [] "Section 91: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 131 13572..13713 paragraph [] {}
+  run 12 [bold] [] "Section 92: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 132 13713..13840 paragraph [] {}
+  run 12 [bold] [] "Section 93: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 133 13840..13973 paragraph [] {}
+  run 12 [bold] [] "Section 94: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 134 13973..14093 paragraph [] {}
+  run 12 [bold] [] "Section 95: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 135 14093..14216 paragraph [] {}
+  run 12 [bold] [] "Section 96: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 136 14216..14217 paragraph [] {}
+block 137 14217..14330 paragraph [] {}
+  run 12 [bold] [] "Section 97: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 138 14330..14463 paragraph [] {}
+  run 12 [bold] [] "Section 98: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 139 14463..14564 paragraph [] {}
+  run 12 [bold] [] "Section 99: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 140 14564..14697 paragraph [] {}
+  run 13 [bold] [] "Section 100: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 141 14697..14800 paragraph [] {}
+  run 13 [bold] [] "Section 101: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 142 14800..14942 paragraph [] {}
+  run 13 [bold] [] "Section 102: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 143 14942..14943 paragraph [] {}
+block 144 14943..15071 paragraph [] {}
+  run 13 [bold] [] "Section 103: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 145 15071..15189 paragraph [] {}
+  run 13 [bold] [] "Section 104: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 146 15189..15310 paragraph [] {}
+  run 13 [bold] [] "Section 105: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 147 15310..15434 paragraph [] {}
+  run 13 [bold] [] "Section 106: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 148 15434..15564 paragraph [] {}
+  run 13 [bold] [] "Section 107: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 149 15564..15682 paragraph [] {}
+  run 13 [bold] [] "Section 108: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 150 15682..15683 paragraph [] {}
+block 151 15683..15785 paragraph [] {}
+  run 13 [bold] [] "Section 109: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 152 15785..15918 paragraph [] {}
+  run 13 [bold] [] "Section 110: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 153 15918..16037 paragraph [] {}
+  run 13 [bold] [] "Section 111: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 154 16037..16179 paragraph [] {}
+  run 13 [bold] [] "Section 112: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 155 16179..16307 paragraph [] {}
+  run 13 [bold] [] "Section 113: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 156 16307..16425 paragraph [] {}
+  run 13 [bold] [] "Section 114: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 157 16425..16426 paragraph [] {}
+block 158 16426..16563 paragraph [] {}
+  run 13 [bold] [] "Section 115: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 159 16563..16687 paragraph [] {}
+  run 13 [bold] [] "Section 116: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 160 16687..16801 paragraph [] {}
+  run 13 [bold] [] "Section 117: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 161 16801..16919 paragraph [] {}
+  run 13 [bold] [] "Section 118: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 162 16919..17021 paragraph [] {}
+  run 13 [bold] [] "Section 119: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 163 17021..17170 paragraph [] {}
+  run 13 [bold] [] "Section 120: "
+  run 59 [] [] "At the corner the builder has laid long square-faced stones"
+  run 16 [italic] [] " [since rebuilt]"
+  run 60 [] [] " alternately each way, which is how an end is made to stand."
+block 164 17170..17171 paragraph [] {}
+block 165 17171..17274 paragraph [] {}
+  run 13 [bold] [] "Section 121: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 166 17274..17416 paragraph [] {}
+  run 13 [bold] [] "Section 122: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 167 17416..17544 paragraph [] {}
+  run 13 [bold] [] "Section 123: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 168 17544..17678 paragraph [] {}
+  run 13 [bold] [] "Section 124: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 169 17678..17799 paragraph [] {}
+  run 13 [bold] [] "Section 125: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 170 17799..17923 paragraph [] {}
+  run 13 [bold] [] "Section 126: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 171 17923..17924 paragraph [] {}
+block 172 17924..18038 paragraph [] {}
+  run 13 [bold] [] "Section 127: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 173 18038..18172 paragraph [] {}
+  run 13 [bold] [] "Section 128: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 174 18172..18274 paragraph [] {}
+  run 13 [bold] [] "Section 129: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 175 18274..18407 paragraph [] {}
+  run 13 [bold] [] "Section 130: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 176 18407..18510 paragraph [] {}
+  run 13 [bold] [] "Section 131: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 177 18510..18652 paragraph [] {}
+  run 13 [bold] [] "Section 132: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 178 18652..18653 paragraph [] {}
+block 179 18653..18781 paragraph [] {}
+  run 13 [bold] [] "Section 133: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 180 18781..18899 paragraph [] {}
+  run 13 [bold] [] "Section 134: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 181 18899..19020 paragraph [] {}
+  run 13 [bold] [] "Section 135: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 182 19020..19144 paragraph [] {}
+  run 13 [bold] [] "Section 136: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 183 19144..19274 paragraph [] {}
+  run 13 [bold] [] "Section 137: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 184 19274..19392 paragraph [] {}
+  run 13 [bold] [] "Section 138: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 185 19392..19393 paragraph [] {}
+block 186 19393..19495 paragraph [] {}
+  run 13 [bold] [] "Section 139: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 187 19495..19628 paragraph [] {}
+  run 13 [bold] [] "Section 140: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 188 19628..19747 paragraph [] {}
+  run 13 [bold] [] "Section 141: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 189 19747..19889 paragraph [] {}
+  run 13 [bold] [] "Section 142: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 190 19889..20017 paragraph [] {}
+  run 13 [bold] [] "Section 143: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 191 20017..20135 paragraph [] {}
+  run 13 [bold] [] "Section 144: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 192 20135..20136 paragraph [] {}
+block 193 20136..20273 paragraph [] {}
+  run 13 [bold] [] "Section 145: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 194 20273..20397 paragraph [] {}
+  run 13 [bold] [] "Section 146: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 195 20397..20511 paragraph [] {}
+  run 13 [bold] [] "Section 147: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 196 20511..20629 paragraph [] {}
+  run 13 [bold] [] "Section 148: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 197 20629..20731 paragraph [] {}
+  run 13 [bold] [] "Section 149: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 198 20731..20880 paragraph [] {}
+  run 13 [bold] [] "Section 150: "
+  run 59 [] [] "At the corner the builder has laid long square-faced stones"
+  run 16 [italic] [] " [since rebuilt]"
+  run 60 [] [] " alternately each way, which is how an end is made to stand."
+block 199 20880..20881 paragraph [] {}
+block 200 20881..20984 paragraph [] {}
+  run 13 [bold] [] "Section 151: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 201 20984..21126 paragraph [] {}
+  run 13 [bold] [] "Section 152: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 202 21126..21254 paragraph [] {}
+  run 13 [bold] [] "Section 153: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 203 21254..21388 paragraph [] {}
+  run 13 [bold] [] "Section 154: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 204 21388..21509 paragraph [] {}
+  run 13 [bold] [] "Section 155: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 205 21509..21633 paragraph [] {}
+  run 13 [bold] [] "Section 156: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 206 21633..21634 paragraph [] {}
+block 207 21634..21748 paragraph [] {}
+  run 13 [bold] [] "Section 157: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 208 21748..21882 paragraph [] {}
+  run 13 [bold] [] "Section 158: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 209 21882..21984 paragraph [] {}
+  run 13 [bold] [] "Section 159: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 210 21984..22117 paragraph [] {}
+  run 13 [bold] [] "Section 160: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 211 22117..22220 paragraph [] {}
+  run 13 [bold] [] "Section 161: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 212 22220..22362 paragraph [] {}
+  run 13 [bold] [] "Section 162: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 213 22362..22363 paragraph [] {}
+block 214 22363..22491 paragraph [] {}
+  run 13 [bold] [] "Section 163: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 215 22491..22609 paragraph [] {}
+  run 13 [bold] [] "Section 164: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 216 22609..22730 paragraph [] {}
+  run 13 [bold] [] "Section 165: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 217 22730..22854 paragraph [] {}
+  run 13 [bold] [] "Section 166: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 218 22854..22984 paragraph [] {}
+  run 13 [bold] [] "Section 167: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 219 22984..23102 paragraph [] {}
+  run 13 [bold] [] "Section 168: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 220 23102..23103 paragraph [] {}
+block 221 23103..23205 paragraph [] {}
+  run 13 [bold] [] "Section 169: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 222 23205..23338 paragraph [] {}
+  run 13 [bold] [] "Section 170: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 223 23338..23457 paragraph [] {}
+  run 13 [bold] [] "Section 171: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 224 23457..23599 paragraph [] {}
+  run 13 [bold] [] "Section 172: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 225 23599..23727 paragraph [] {}
+  run 13 [bold] [] "Section 173: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 226 23727..23845 paragraph [] {}
+  run 13 [bold] [] "Section 174: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 227 23845..23846 paragraph [] {}
+block 228 23846..23983 paragraph [] {}
+  run 13 [bold] [] "Section 175: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 229 23983..24107 paragraph [] {}
+  run 13 [bold] [] "Section 176: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 230 24107..24221 paragraph [] {}
+  run 13 [bold] [] "Section 177: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 231 24221..24339 paragraph [] {}
+  run 13 [bold] [] "Section 178: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 232 24339..24441 paragraph [] {}
+  run 13 [bold] [] "Section 179: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 233 24441..24590 paragraph [] {}
+  run 13 [bold] [] "Section 180: "
+  run 59 [] [] "At the corner the builder has laid long square-faced stones"
+  run 16 [italic] [] " [since rebuilt]"
+  run 60 [] [] " alternately each way, which is how an end is made to stand."
+block 234 24590..24591 paragraph [] {}
+block 235 24591..24694 paragraph [] {}
+  run 13 [bold] [] "Section 181: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 236 24694..24836 paragraph [] {}
+  run 13 [bold] [] "Section 182: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 237 24836..24964 paragraph [] {}
+  run 13 [bold] [] "Section 183: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 238 24964..25098 paragraph [] {}
+  run 13 [bold] [] "Section 184: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 239 25098..25219 paragraph [] {}
+  run 13 [bold] [] "Section 185: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 240 25219..25343 paragraph [] {}
+  run 13 [bold] [] "Section 186: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 241 25343..25344 paragraph [] {}
+block 242 25344..25458 paragraph [] {}
+  run 13 [bold] [] "Section 187: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 243 25458..25592 paragraph [] {}
+  run 13 [bold] [] "Section 188: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 244 25592..25694 paragraph [] {}
+  run 13 [bold] [] "Section 189: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 245 25694..25827 paragraph [] {}
+  run 13 [bold] [] "Section 190: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 246 25827..25930 paragraph [] {}
+  run 13 [bold] [] "Section 191: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 247 25930..26072 paragraph [] {}
+  run 13 [bold] [] "Section 192: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 248 26072..26073 paragraph [] {}
+block 249 26073..26201 paragraph [] {}
+  run 13 [bold] [] "Section 193: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 250 26201..26319 paragraph [] {}
+  run 13 [bold] [] "Section 194: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 251 26319..26440 paragraph [] {}
+  run 13 [bold] [] "Section 195: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 252 26440..26564 paragraph [] {}
+  run 13 [bold] [] "Section 196: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 253 26564..26694 paragraph [] {}
+  run 13 [bold] [] "Section 197: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 254 26694..26812 paragraph [] {}
+  run 13 [bold] [] "Section 198: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 255 26812..26813 paragraph [] {}
+block 256 26813..26915 paragraph [] {}
+  run 13 [bold] [] "Section 199: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 257 26915..27048 paragraph [] {}
+  run 13 [bold] [] "Section 200: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 258 27048..27167 paragraph [] {}
+  run 13 [bold] [] "Section 201: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 259 27167..27309 paragraph [] {}
+  run 13 [bold] [] "Section 202: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 260 27309..27437 paragraph [] {}
+  run 13 [bold] [] "Section 203: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 261 27437..27555 paragraph [] {}
+  run 13 [bold] [] "Section 204: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 262 27555..27556 paragraph [] {}
+block 263 27556..27693 paragraph [] {}
+  run 13 [bold] [] "Section 205: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 264 27693..27817 paragraph [] {}
+  run 13 [bold] [] "Section 206: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 265 27817..27931 paragraph [] {}
+  run 13 [bold] [] "Section 207: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 266 27931..28049 paragraph [] {}
+  run 13 [bold] [] "Section 208: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 267 28049..28151 paragraph [] {}
+  run 13 [bold] [] "Section 209: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 268 28151..28300 paragraph [] {}
+  run 13 [bold] [] "Section 210: "
+  run 59 [] [] "At the corner the builder has laid long square-faced stones"
+  run 16 [italic] [] " [since rebuilt]"
+  run 60 [] [] " alternately each way, which is how an end is made to stand."
+block 269 28300..28301 paragraph [] {}
+block 270 28301..28404 paragraph [] {}
+  run 13 [bold] [] "Section 211: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 271 28404..28546 paragraph [] {}
+  run 13 [bold] [] "Section 212: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 272 28546..28674 paragraph [] {}
+  run 13 [bold] [] "Section 213: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 273 28674..28808 paragraph [] {}
+  run 13 [bold] [] "Section 214: "
+  run 49 [] [] "The field-side face bulges about a metre from the"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " ground, the plain sign of hearting packed too loosely."
+block 274 28808..28929 paragraph [] {}
+  run 13 [bold] [] "Section 215: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 275 28929..29053 paragraph [] {}
+  run 13 [bold] [] "Section 216: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 276 29053..29054 paragraph [] {}
+block 277 29054..29168 paragraph [] {}
+  run 13 [bold] [] "Section 217: "
+  run 100 [] [] "Bracken has grown against the base and the foundation course has settled into soft ground behind it."
+block 278 29168..29302 paragraph [] {}
+  run 13 [bold] [] "Section 218: "
+  run 53 [] [] "The stone changes colour at the field boundary, where"
+  run 16 [italic] [] " [since rebuilt]"
+  run 51 [] [] " a different quarry evidently supplied the builder."
+block 279 29302..29404 paragraph [] {}
+  run 13 [bold] [] "Section 219: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 280 29404..29537 paragraph [] {}
+  run 13 [bold] [] "Section 220: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 281 29537..29640 paragraph [] {}
+  run 13 [bold] [] "Section 221: "
+  run 89 [] [] "The wall runs north from the lane end in thin bedded sandstone, four courses to the foot."
+block 282 29640..29782 paragraph [] {}
+  run 13 [bold] [] "Section 222: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 283 29782..29783 paragraph [] {}
+block 284 29783..29911 paragraph [] {}
+  run 13 [bold] [] "Section 223: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 285 29911..30029 paragraph [] {}
+  run 13 [bold] [] "Section 224: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 286 30029..30150 paragraph [] {}
+  run 13 [bold] [] "Section 225: "
+  run 107 [] [] "This length was rebuilt within living memory and can be told by its straighter line and its shorter stones."
+block 287 30150..30274 paragraph [] {}
+  run 13 [bold] [] "Section 226: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+block 288 30274..30404 paragraph [] {}
+  run 13 [bold] [] "Section 227: "
+  run 53 [] [] "Bracken has grown against the base and the foundation"
+  run 16 [italic] [] " [since rebuilt]"
+  run 47 [] [] " course has settled into soft ground behind it."
+block 289 30404..30522 paragraph [] {}
+  run 13 [bold] [] "Section 228: "
+  run 104 [] [] "The stone changes colour at the field boundary, where a different quarry evidently supplied the builder."
+block 290 30522..30523 paragraph [] {}
+block 291 30523..30625 paragraph [] {}
+  run 13 [bold] [] "Section 229: "
+  run 88 [] [] "A badger run passes under the wall and has carried three foundation stones away with it."
+block 292 30625..30758 paragraph [] {}
+  run 13 [bold] [] "Section 230: "
+  run 119 [] [] "At the corner the builder has laid long square-faced stones alternately each way, which is how an end is made to stand."
+block 293 30758..30877 paragraph [] {}
+  run 13 [bold] [] "Section 231: "
+  run 45 [] [] "The wall runs north from the lane end in thin"
+  run 16 [italic] [] " [since rebuilt]"
+  run 44 [] [] " bedded sandstone, four courses to the foot."
+block 294 30877..31019 paragraph [] {}
+  run 13 [bold] [] "Section 232: "
+  run 128 [] [] "The copes have gone from this length, taken for a barn by the look of it, and the two courses beneath them have loosened behind."
+block 295 31019..31147 paragraph [] {}
+  run 13 [bold] [] "Section 233: "
+  run 114 [] [] "A gateway has been filled with a stile of three projecting stones, which is older work than the filling around it."
+block 296 31147..31265 paragraph [] {}
+  run 13 [bold] [] "Section 234: "
+  run 104 [] [] "The field-side face bulges about a metre from the ground, the plain sign of hearting packed too loosely."
+block 297 31265..31266 paragraph [] {}
+block 298 31266..31403 paragraph [] {}
+  run 13 [bold] [] "Section 235: "
+  run 52 [] [] "This length was rebuilt within living memory and can"
+  run 16 [italic] [] " [since rebuilt]"
+  run 55 [] [] " be told by its straighter line and its shorter stones."
+block 299 31403..31527 paragraph [] {}
+  run 13 [bold] [] "Section 236: "
+  run 110 [] [] "Two through stones show in this stretch, a metre or so apart, which is fewer than a wall of this height wants."
+annotations 0

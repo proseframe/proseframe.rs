@@ -1,0 +1,175 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use accesskit::{Node, NodeId, Role, TextPosition, TextSelection};
+
+use crate::accesskit_runs::{set_inline_properties, set_text_run_properties};
+use crate::adapter::front_end::{Accessible, View};
+use crate::view::a11y::{A11yChild, InlineA11yNode, RunPosition, TextRunNode};
+use crate::view::accessible::{A11yNode, A11ySnapshot};
+use crate::view::seam::run_key;
+
+/// The view's accessibility tree for one frame, as AccessKit nodes:
+/// the editor's own node and the nodes below it.
+#[derive(Debug, Clone)]
+pub struct Tree {
+    /// The editor's node: its role, label, value, text selection and
+    /// actions. Its children are the top-level nodes' ids. Merge it
+    /// into the node the toolkit keeps for the view.
+    pub root: Node,
+    /// Every other node, in no particular order: a text run per row of
+    /// laid-out text (and per line of the rest), and a group per inline
+    /// element a view names. Each says whose child it is.
+    pub nodes: Vec<TreeNode>,
+}
+
+/// One node of a [`Tree`] below the editor's own.
+#[derive(Debug, Clone)]
+pub struct TreeNode {
+    /// The view's key for it, the same from frame to frame while its
+    /// text is where it was: what [`crate::adapter::front_end::A11yAction`] names it
+    /// by.
+    pub key: u64,
+    /// The key of the node it is a child of; `None` for a child of the
+    /// editor's node.
+    pub parent: Option<u64>,
+    /// Its id, from the function the toolkit passed.
+    pub id: NodeId,
+    /// The node.
+    pub node: Node,
+}
+
+fn tree(
+    snapshot: &A11ySnapshot,
+    document: A11yNode,
+    placeholder: Option<&str>,
+    label: &str,
+    scale: f32,
+    id: &dyn Fn(u64) -> NodeId,
+) -> Tree {
+    let run_id = |run: &TextRunNode, chunk: usize| id(run_key(run, chunk));
+    let child_key = |child: &A11yChild| match *child {
+        A11yChild::Run(i) => run_key(&snapshot.runs[i], snapshot.runs[i].chunk),
+        A11yChild::Inline(i) => inline_key(&snapshot.inlines[i]),
+    };
+    let mut root = Node::new(if document.text_input {
+        Role::MultilineTextInput
+    } else {
+        Role::Document
+    });
+    root.set_label(label);
+    if let Some(placeholder) = placeholder {
+        root.set_placeholder(placeholder);
+    }
+    if document.read_only {
+        root.set_read_only();
+    }
+    root.add_action(accesskit::Action::SetTextSelection);
+    if document.accepts_edits {
+        root.add_action(accesskit::Action::ReplaceSelectedText);
+        root.add_action(accesskit::Action::SetValue);
+    }
+    let text = snapshot.text();
+    if document.text_input && !text.is_empty() {
+        root.set_value(text);
+    }
+    if let Some((anchor, focus)) = snapshot.selection {
+        let at = |p: RunPosition| {
+            let run = &snapshot.runs[p.run];
+            TextPosition {
+                node: run_id(run, run.chunk),
+                character_index: p.character_index,
+            }
+        };
+        root.set_text_selection(TextSelection {
+            anchor: at(anchor),
+            focus: at(focus),
+        });
+    }
+    root.set_children(
+        snapshot
+            .children
+            .iter()
+            .map(|child| id(child_key(child)))
+            .collect::<Vec<NodeId>>(),
+    );
+
+    let mut parent_of: Vec<(u64, u64)> = Vec::new();
+    for inline in &snapshot.inlines {
+        for child in &inline.children {
+            parent_of.push((child_key(child), inline_key(inline)));
+        }
+    }
+    let parent = |key: u64| {
+        parent_of
+            .iter()
+            .find(|(child, _)| *child == key)
+            .map(|(_, parent)| *parent)
+    };
+
+    let mut nodes = Vec::with_capacity(snapshot.runs.len() + snapshot.inlines.len());
+    for run in &snapshot.runs {
+        let mut node = Node::new(Role::TextRun);
+        set_text_run_properties!(&mut node, run, |chunk| run_id(run, chunk), scale);
+        let key = run_key(run, run.chunk);
+        nodes.push(TreeNode {
+            key,
+            parent: parent(key),
+            id: id(key),
+            node,
+        });
+    }
+    for inline in &snapshot.inlines {
+        let mut node = Node::new(Role::Group);
+        set_inline_properties!(&mut node, inline, |child| id(child_key(child)), scale);
+        let key = inline_key(inline);
+        nodes.push(TreeNode {
+            key,
+            parent: parent(key),
+            id: id(key),
+            node,
+        });
+    }
+    Tree { root, nodes }
+}
+
+fn inline_key(inline: &InlineA11yNode) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    ("proseframe-inline", &inline.id).hash(&mut hasher);
+    hasher.finish()
+}
+
+impl View {
+    /// The last snapshot's accessibility tree, as AccessKit nodes: the
+    /// editor's node labeled `label`, and a node below it per run and per
+    /// named inline, each with the id `id` gives its key. Bounds are
+    /// multiplied by `scale` (physical pixels, for a toolkit whose tree
+    /// is in them). `None` before a frame took a snapshot. With `egui` or
+    /// `gpui-crates`, whose AccessKit it builds in.
+    pub fn accessibility(
+        &self,
+        label: &str,
+        scale: f32,
+        id: &dyn Fn(u64) -> NodeId,
+    ) -> Option<Tree> {
+        self.seam
+            .accessible
+            .as_ref()
+            .map(|accessible| accessible.tree(label, scale, id))
+    }
+}
+
+impl Accessible {
+    /// The tree for this snapshot, as [`View::accessibility`] builds it.
+    /// With `egui` or `gpui-crates`.
+    pub fn tree(&self, label: &str, scale: f32, id: &dyn Fn(u64) -> NodeId) -> Tree {
+        tree(
+            &self.snapshot,
+            self.node,
+            self.placeholder.as_deref(),
+            label,
+            scale,
+            id,
+        )
+    }
+}

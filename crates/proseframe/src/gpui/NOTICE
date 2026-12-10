@@ -1,0 +1,48 @@
+This module contains part of a port of one project. The half of the
+view that needs no window is src/view, which carries the rest of it and
+a port of prosemirror-tables; see src/view/NOTICE.
+
+────────────────────────────────────────────────────────────────────────
+
+gpui-kit
+
+    https://github.com/longbridge/gpui-kit
+
+    Copyright 2024 - 2026 Longbridge <https://longbridge.com>
+
+    Licensed under the Apache License, Version 2.0 (the "License"); you
+    may not use this file except in compliance with the License. You may
+    obtain a copy of the License at
+
+        http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+    implied. See the License for the specific language governing
+    permissions and limitations under the License.
+
+What was copied, and where:
+
+  src/adapter/front_end/tree.rs  crates/base/src/table.rs -- the tree the
+                    GPUI view pushes (`push_tree` in src/gpui/view.rs)
+                    sets the copied properties on an `accesskit::Node`
+                    through `set_text_run_properties`
+                    (src/accesskit_runs.rs, shared with the egui front
+                    end): row_index, column_index, row_span, column_span
+                    and the cell's description. The *nesting* is not
+                    copied, because this GPUI rev's `A11ySubtreeBuilder`
+                    can only push leaves.
+
+                    Which run carries which property, and what the flat
+                    tree costs, is `proseframe::extension::a11y::TablePosition`;
+                    the rest of the role and property mapping is
+                    src/view/a11y.rs, under gpui-kit in
+                    src/view/NOTICE.
+
+  crates/component/src/table/state.rs's resize-handle geometry is not
+  here: it is src/view/tables.rs.
+
+gpui-kit is not a dependency: it pins its own `gpui` revision. The
+pieces were read and rewritten, and every ported function names the
+original it came from.

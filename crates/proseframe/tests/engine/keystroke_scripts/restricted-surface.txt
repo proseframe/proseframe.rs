@@ -1,0 +1,31 @@
+# A restricted surface: headings and paragraphs only, no input rules, no
+# formatting, no atoms, no tables.
+blocks: paragraph heading
+disable: input-rules formatting atoms tables
+
+type: - not a list
+= - not a list|
+
+key: cmd-shift-8
+= ! rejected: block type unordered-list-item is not allowed on this surface
+= - not a list|
+
+key: cmd-alt-1
+= # - not a list|
+
+type: --
+= # - not a list--|
+
+key: cmd-i
+= ! rejected: formatting is disabled on this surface
+= # - not a list--|
+
+key: cmd-v
+= ! rejected: cmd-v is not bound
+= # - not a list--|
+
+# Pasted formatting is dropped; block types outside the allow-list become paragraphs.
+key: enter
+cmd: PasteText quoted line
+= # - not a list--
+= quoted line|

@@ -1,0 +1,169 @@
+# Inline atoms and block atoms.
+#
+# `atoms:` gives the keystroke script's document two atomic mark families on
+# top of the built-in schema; an atom renders as ⟦family:text⟧, its
+# fallback text rather than the invisible sentinel it really is.
+atoms: citation mention
+
+# ----- inserting one -----
+type: As shown we agree.
+= As shown we agree.|
+cmd: MoveTo 9
+= As shown| we agree.
+cmd: InsertAtom citation text=(Ford2021) key=ford21
+= As shown⟦citation:(Ford2021)⟧| we agree.
+
+# ----- moving across it -----
+# The caret is *after* the atom. An arrow towards an inline atom SELECTS
+# it first and only the press after that passes it, which is what
+# prosemirror-view's `selectHorizontally` does with any selectable inline
+# node (a node selection is the range covering it: `capture_keys`).
+cmd: MoveBy grapheme backward
+= As shown⟨⟦citation:(Ford2021)⟧⟩ we agree.
+cmd: MoveBy grapheme backward
+= As shown|⟦citation:(Ford2021)⟧ we agree.
+cmd: MoveBy grapheme forward
+= As shown⟨⟦citation:(Ford2021)⟧⟩ we agree.
+cmd: MoveBy grapheme forward
+= As shown⟦citation:(Ford2021)⟧| we agree.
+# Past its far edge the atom is behind the caret and the step is ordinary.
+cmd: MoveBy grapheme forward
+= As shown⟦citation:(Ford2021)⟧ |we agree.
+cmd: MoveBy grapheme backward
+= As shown⟦citation:(Ford2021)⟧| we agree.
+
+# It is a word of its own, so a word-wise step stops at its edges and a
+# word selection (a double click) takes exactly it.
+cmd: SelectUnit 9 word
+= As shown⟨⟦citation:(Ford2021)⟧⟩ we agree.
+
+# ----- typing at either edge stays outside -----
+# A second later: typing that touches the atom would otherwise join its
+# undo step (prosemirror-history groups by time and adjacency).
+clock: 1000
+cmd: MoveTo 9
+type: (
+= As shown(|⟦citation:(Ford2021)⟧ we agree.
+cmd: MoveTo 11
+type: )
+= As shown(⟦citation:(Ford2021)⟧)| we agree.
+cmd: Undo
+= As shown(⟦citation:(Ford2021)⟧| we agree.
+cmd: Undo
+= As shown|⟦citation:(Ford2021)⟧ we agree.
+
+# ----- deleting it, and taking that back -----
+# One Delete takes the whole atom: it is one character.
+cmd: DeleteForward grapheme
+= As shown| we agree.
+cmd: Undo
+= As shown|⟦citation:(Ford2021)⟧ we agree.
+cmd: MoveTo 10
+cmd: DeleteBackward grapheme
+= As shown| we agree.
+cmd: Undo
+= As shown⟦citation:(Ford2021)⟧| we agree.
+cmd: Redo
+= As shown| we agree.
+cmd: Undo
+= As shown⟦citation:(Ford2021)⟧| we agree.
+
+# ----- undo of the removal brings the object back -----
+cmd: RemoveAtom citation
+= As shown| we agree.
+cmd: Undo
+= As shown⟦citation:(Ford2021)⟧| we agree.
+
+# ----- copy and paste: a new atom, a copy of the metadata -----
+cmd: SelectAll
+= ⟨As shown⟦citation:(Ford2021)⟧ we agree.⟩
+cmd: Copy
+= ! clipboard: As shown(Ford2021) we agree.
+= ⟨As shown⟦citation:(Ford2021)⟧ we agree.⟩
+cmd: MoveTo 20
+= As shown⟦citation:(Ford2021)⟧ we agree.|
+cmd: Paste
+= As shown⟦citation:(Ford2021)⟧ we agree.As shown⟦citation:(Ford2021)⟧ we agree.|
+cmd: Undo
+= As shown⟦citation:(Ford2021)⟧ we agree.|
+
+# A second family, to show the rendering names the family.
+cmd: MoveTo 1
+cmd: InsertAtom mention text=@kim
+= ⟦mention:@kim⟧|As shown⟦citation:(Ford2021)⟧ we agree.
+cmd: Undo
+= |As shown⟦citation:(Ford2021)⟧ we agree.
+
+# ----- block atoms -----
+cmd: MoveTo 20
+cmd: SplitBlock
+= As shown⟦citation:(Ford2021)⟧ we agree.
+= |
+# The caret's block became an atom, which has no caret position: the
+# selection is the node itself.
+cmd: SetBlockType rule
+= As shown⟦citation:(Ford2021)⟧ we agree.⟨
+= [horizontal-rule] ⟩
+
+# Enter at a rule leaves it alone and makes a block after it.
+cmd: SplitBlock
+= As shown⟦citation:(Ford2021)⟧ we agree.
+= [horizontal-rule] 
+= |
+
+# A block atom has no caret position. A move onto its one position
+# lands on the nearest text position instead (the end of the block
+# before, the caret having come from after it), and the character goes
+# there.
+cmd: MoveTo 21
+cmd: InsertText x
+= As shown⟦citation:(Ford2021)⟧ we agree.x|
+= [horizontal-rule] 
+=
+cmd: Undo
+= As shown⟦citation:(Ford2021)⟧ we agree.|
+= [horizontal-rule] 
+=
+
+# The rule is selected as a node, and deleting it puts the caret at the
+# start of the block after it.
+cmd: SelectNode 20
+= As shown⟦citation:(Ford2021)⟧ we agree.⟨
+= [horizontal-rule] ⟩
+=
+cmd: DeleteBackward grapheme
+= As shown⟦citation:(Ford2021)⟧ we agree.
+= |
+
+# Backspace in the empty block after a rule deletes that block and
+# selects the rule (`joinBackward`: "if the node below has no content and
+# the node above is selectable, delete the node below and select the one
+# above"); a second Backspace removes the rule. Undo brings the rule back
+# selected first.
+cmd: Undo
+= As shown⟦citation:(Ford2021)⟧ we agree.⟨
+= [horizontal-rule] ⟩
+=
+cmd: MoveTo 22
+= As shown⟦citation:(Ford2021)⟧ we agree.
+= [horizontal-rule] 
+= |
+cmd: DeleteBackward grapheme
+= As shown⟦citation:(Ford2021)⟧ we agree.⟨
+= [horizontal-rule] ⟩
+cmd: DeleteBackward grapheme
+= As shown⟦citation:(Ford2021)⟧ we agree.|
+cmd: SplitBlock
+= As shown⟦citation:(Ford2021)⟧ we agree.
+= |
+
+# ----- `---` puts a rule in front of the block the caret is in -----
+cmd: MoveTo 21
+type: ---
+= As shown⟦citation:(Ford2021)⟧ we agree.
+= [horizontal-rule] 
+= |
+type: after
+= As shown⟦citation:(Ford2021)⟧ we agree.
+= [horizontal-rule] 
+= after|

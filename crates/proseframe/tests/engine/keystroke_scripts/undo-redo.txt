@@ -1,0 +1,82 @@
+# Undo and redo per category, with typing bursts grouped by the clock.
+
+clock: 0
+type: abc
+clock: 100
+type: def
+= abcdef|
+
+# A burst within the window is one entry.
+key: cmd-z
+= |
+
+key: cmd-shift-z
+= abcdef|
+
+# A pause starts a new entry.
+clock: 5000
+type: ghi
+= abcdefghi|
+
+key: cmd-z
+= abcdef|
+
+# Split, then undo and redo it.
+move: 4
+key: enter
+= abc
+= |def
+
+key: cmd-z
+= abc|def
+
+key: cmd-shift-z
+= abc
+= |def
+
+# Block type.
+key: cmd-alt-2
+= abc
+= ## |def
+
+key: cmd-z
+= abc
+= |def
+
+# Formatting.
+key: cmd-a
+key: cmd-i
+= ⟨*abc*
+= *def*⟩
+
+key: cmd-z
+= ⟨abc
+= def⟩
+
+key: cmd-shift-z
+= ⟨*abc*
+= *def*⟩
+
+# Deletion of a multi-block selection.
+key: backspace
+= |
+
+key: cmd-z
+= ⟨*abc*
+= *def*⟩
+
+# Redo is cleared by a new edit, and Redo with nothing to redo is refused
+# (the reference's `redo` returns false). The character typed over the
+# italic selection takes the replaced text's marks (ProseMirror's
+# marksAcross).
+clock: 9000
+type: X
+= *X*|
+
+key: cmd-shift-z
+= ! rejected: nothing to redo
+= *X*|
+
+key: cmd-z
+= ⟨*abc*
+= *def*⟩

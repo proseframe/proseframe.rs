@@ -1,0 +1,100 @@
+# Movement by grapheme, word, block boundary and to the document's ends,
+# with and without extending.
+
+type: one two
+key: enter
+type: 🇬🇧 flag
+= one two
+= 🇬🇧 flag|
+
+# Block boundary backward, then across a block (Alt-Up and Alt-Down on a Mac).
+key: alt-up
+= one two
+= |🇬🇧 flag
+
+key: alt-up
+= |one two
+= 🇬🇧 flag
+
+key: alt-down
+= one two|
+= 🇬🇧 flag
+
+key: alt-down
+= one two
+= 🇬🇧 flag|
+
+# Cmd-Up and Cmd-Down go to the document's ends (moveToBeginningOfDocument:),
+# extending with Shift.
+key: cmd-up
+= |one two
+= 🇬🇧 flag
+
+key: cmd-shift-down
+= ⟨one two
+= 🇬🇧 flag⟩
+
+key: cmd-down
+= one two
+= 🇬🇧 flag|
+
+# Word backward skips punctuation and stops at word starts; across blocks at the start.
+key: alt-left
+= one two
+= 🇬🇧 |flag
+
+key: alt-left
+= one two
+= |🇬🇧 flag
+
+key: alt-left
+= one two|
+= 🇬🇧 flag
+
+# Grapheme movement treats the flag as one unit.
+key: right
+= one two
+= |🇬🇧 flag
+
+key: right
+= one two
+= 🇬🇧| flag
+
+key: shift-left
+= one two
+= ⟨|🇬🇧⟩ flag
+
+# Extending backward across the block boundary lands at the end of the previous block.
+key: shift-left
+= one two⟨|
+= 🇬🇧⟩ flag
+
+# Right without shift collapses to the end of the selection.
+key: right
+= one two
+= 🇬🇧| flag
+
+key: alt-shift-right
+= one two
+= 🇬🇧⟨ flag⟩
+
+key: left
+= one two
+= 🇬🇧| flag
+
+cmd: SelectAll
+= ⟨one two
+= 🇬🇧 flag⟩
+
+# The view's hit test: MoveTo with and without extend; positions are clamped.
+move: 0
+= |one two
+= 🇬🇧 flag
+
+move: 99 extend
+= ⟨one two
+= 🇬🇧 flag⟩
+
+move: 3
+= on|e two
+= 🇬🇧 flag

@@ -1,0 +1,175 @@
+# Tables: the grid, the commands, and the two rules a cell has that an
+# ordinary block does not. `[table t0 r1c2]` is the cell's slot in table
+# t0; `+RxC` is a span, `*` a header, `⟨…⟩` a cell selection with `|` on
+# its head.
+
+type: Notes
+# `InsertTable`'s third argument is TipTap's `withHeaderRow`, whose
+# default is true; this keystroke script is about the grid, so it asks for a
+# table of plain cells and toggles headers further down.
+cmd: InsertTable 2 3 false
+
+cmd: GoToNextCell
+type: b
+cmd: GoToNextCell
+type: c
+cmd: GoToPreviousCell
+cmd: GoToPreviousCell
+type: a
+= Notes
+= [table t0 r0c0] a|
+= [table t0 r0c1] b
+= [table t0 r0c2] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# A column added after the selected one, and the cells land in reading
+# order in the text.
+cmd: AddColumnAfter
+= Notes
+= [table t0 r0c0] a|
+= [table t0 r0c1] 
+= [table t0 r0c2] b
+= [table t0 r0c3] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+= [table t0 r1c3] 
+
+cmd: Undo
+
+# Merging keeps the text of every cell that had some, and drops the
+# empty ones. The blocks never move: they take the survivor's identity.
+cmd: SelectCells r0c0 r0c2
+= Notes
+= [table t0 ⟨r0c0⟩] a
+= [table t0 ⟨r0c1⟩] b
+= [table t0 ⟨r0c2|⟩] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+cmd: MergeCells
+= Notes
+= [table t0 ⟨r0c0+1x3|⟩] a
+= [table t0 ⟨r0c0+1x3|⟩] b
+= [table t0 ⟨r0c0+1x3|⟩] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# Splitting puts the shape back but leaves the content where it is: the
+# three blocks are still one cell's, in its top-left slot, and the other
+# two slots are fresh empty cells. That is prosemirror-tables'
+# `splitCell` exactly -- a split is not an undo. (A second later: right
+# after the merge, which it touches, it would join the merge's undo step.)
+clock: 1000
+cmd: SplitCell
+= Notes
+= [table t0 ⟨r0c0|⟩] a
+= [table t0 ⟨r0c0|⟩] b
+= [table t0 ⟨r0c0|⟩] c
+= [table t0 r0c1] 
+= [table t0 r0c2] 
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# Undoing the merge is what puts the text back in its own cells, and
+# the cell selection the merge was made over comes back with it: the
+# undo entry recorded the selection's kind.
+cmd: Undo
+cmd: Undo
+= Notes
+= [table t0 ⟨r0c0⟩] a
+= [table t0 ⟨r0c1⟩] b
+= [table t0 ⟨r0c2|⟩] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# The header row toggle is TipTap's toggleHeader('row'): it acts on the
+# first row, and makes it all headers unless every cell already is one.
+cmd: GoToCell r0c0
+cmd: ToggleHeaderRow
+= Notes
+= [table t0 *r0c0] |a
+= [table t0 *r0c1] b
+= [table t0 *r0c2] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# Backspace at the start of a cell never joins the cell before it, and
+# Delete at the end never pulls the next one in.
+cmd: GoToCell r0c1
+key: backspace
+= Notes
+= [table t0 *r0c0] a
+= [table t0 *r0c1] |b
+= [table t0 *r0c2] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# Enter inside a cell continues the cell: a second block with the same
+# slot, not a new cell.
+cmd: MoveBy grapheme forward
+cmd: SplitBlock
+type: more
+= Notes
+= [table t0 *r0c0] a
+= [table t0 *r0c1] b
+= [table t0 *r0c1] more|
+= [table t0 *r0c2] c
+= [table t0 r1c0] 
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# A prefix rule fires inside a cell and the block stays the cell it was.
+cmd: GoToCell r1c0
+type: ##
+key: space
+type: Head
+= Notes
+= [table t0 *r0c0] a
+= [table t0 *r0c1] b
+= [table t0 *r0c1] more
+= [table t0 *r0c2] c
+= [table t0 r1c0] ## Head|
+= [table t0 r1c1] 
+= [table t0 r1c2] 
+
+# Deleting a row takes its cells; the last row cannot go.
+cmd: DeleteRow
+= Notes
+= [table t0 *r0c0] |a
+= [table t0 *r0c1] b
+= [table t0 *r0c1] more
+= [table t0 *r0c2] c
+
+cmd: DeleteRow
+= ! rejected: that is every row of the table
+= Notes
+= [table t0 *r0c0] |a
+= [table t0 *r0c1] b
+= [table t0 *r0c1] more
+= [table t0 *r0c2] c
+
+# `deleteTable` sets no selection, so the reference's caret is the one it
+# had mapped through the deletion: the start of whatever followed the
+# table, and with nothing after it the end of the block before
+# (source-derived/tables-deletion:601, :603). A second after the row's
+# deletion, which it touches and would otherwise join in one undo step.
+clock: 2000
+cmd: DeleteTable
+= Notes|
+
+# ... and undo puts the whole thing back, side object and all.
+cmd: Undo
+= Notes
+= [table t0 *r0c0] |a
+= [table t0 *r0c1] b
+= [table t0 *r0c1] more
+= [table t0 *r0c2] c

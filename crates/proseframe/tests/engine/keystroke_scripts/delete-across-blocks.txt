@@ -1,0 +1,83 @@
+# Deleting with selections that cross block boundaries, and at boundaries.
+
+cmd: SetBlockType heading 1
+type: Title
+key: enter
+type: First para
+key: enter
+key: cmd-shift-8
+type: item one
+key: enter
+type: item two
+= # Title
+= First para
+= - item one
+= - item two|
+
+# A selection from inside the heading into the list joins into the heading.
+move: 4
+move: 29 extend
+= # Tit⟨le
+= First para
+= - item one
+= - it⟩em two
+
+key: backspace
+= # Tit|em two
+
+key: cmd-z
+= # Tit⟨le
+= First para
+= - item one
+= - it⟩em two
+
+# Selecting from the end of a block (its marker position) removes the break.
+move: 6
+move: 8 extend
+= # Title⟨
+= F⟩irst para
+= - item one
+= - item two
+
+key: delete
+= # Title|irst para
+= - item one
+= - item two
+
+# Word deletion at the start of a list item lifts it, then joins; inside a
+# block it stops at word starts.
+move: 16
+key: alt-backspace
+= # Titleirst para
+= |item one
+= - item two
+
+key: alt-backspace
+= # Titleirst para|item one
+= - item two
+
+key: alt-backspace
+= # Titleirst |item one
+= - item two
+
+key: alt-delete
+= # Titleirst | one
+= - item two
+
+# Forward word delete at the end of a block before a list first lifts
+# the list's first item out of the list, still its own block
+# (`joinForward`'s `deleteBarrier`); the next one joins it.
+cmd: MoveBy block forward
+key: alt-delete
+= # Titleirst  one|
+= item two
+
+key: alt-delete
+= # Titleirst  one|item two
+
+# Cutting from one word into another.
+move: 12
+move: 22 extend
+key: cmd-x
+= ! clipboard: oneitem tw
+= # Titleirst  |o

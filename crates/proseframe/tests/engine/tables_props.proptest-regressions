@@ -1,0 +1,20 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+# The sessions below were found before these tests moved onto the shared
+# generator in tests/props/, which reads a seed differently, so their seeds
+# were dropped and each session is replayed by name in the test file instead.
+# table_sessions_it_once_failed_on_keep_invariants: in_list = true, ops = [SelectCells { a: (0, 0), b: (0, 0) }, Copy, MoveTo { pos: 0, extend: false }, Paste]
+# table_sessions_it_once_failed_on_keep_invariants: in_list = true, ops = [Table(4), Delete, PasteHtml(3), SelectCells { a: (0, 0), b: (0, 0) }, MoveTo { pos: 13, extend: true }, PasteHtml(0), Undo, Cut, MoveTo { pos: 0, extend: false }, Paste]
+# table_sessions_it_once_failed_on_keep_invariants: in_list = true, ops = [Undo, Backspace, InsertTable { rows: 3, cols: 2, header: false }, Table(2), IntoCell(80, 97), Type("aaa"), MoveTo { pos: 44, extend: true }, Cut]
+# table_sessions_it_once_failed_on_keep_invariants: in_list = false, ops = [Type("a"), SelectCells { a: (0, 107), b: (0, 0) }, Backspace, Type("aaa"), MoveTo { pos: 25, extend: true }, Backspace, InsertTable { rows: 1, cols: 1, header: false }, PasteHtml(1), Table(0), Undo, Table(1), IntoCell(234, 237), Table(0), Undo, Type("a"), MoveTo { pos: 6, extend: true }, Cut]
+# Found by a run whose random seed was not kept, so it is replayed by name in
+# a_table_pasted_over_a_span_a_peers_column_cut_short_keeps_every_invariant:
+# in_list = false and true, ops = [Table(0), Peer([(25, 0, 0)]), IntoCell(114, 156), PasteHtml(0), Backspace, Peer([(71, 175, 0)]), MoveTo { pos: 97, extend: false }, PasteHtml(0)]
+# Found by a run whose random seed was not kept, so it is replayed by name in
+# a_column_added_before_a_table_that_opens_the_document_undoes_with_the_table:
+# in_list = false, ops = [Undo, InsertTable { rows: 1, cols: 1, header: false }, Table(2), Undo, Undo]
+# table_sessions_it_once_failed_on_keep_invariants: in_list = false, ops = [Peer([(66, 224, 231), (254, 245, 63), (56, 81, 202)]), Backspace, Paste, InsertTable { rows: 3, cols: 2, header: true }, PasteHtml(4), Table(4), Backspace, InsertTable { rows: 3, cols: 1, header: false }, Type("c"), IntoCell(248, 67), Table(0), Table(12), Type("b"), PasteHtml(0), Paste, Peer([(245, 87, 215), (20, 115, 153)]), Table(11), MoveTo { pos: 3, extend: true }, Peer([(140, 20, 173), (204, 39, 189), (170, 61, 105)]), Table(7), Table(2)]

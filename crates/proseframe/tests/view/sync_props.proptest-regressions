@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+# The sessions below were found before these tests moved onto the shared
+# generator in tests/props/, which reads a seed differently, so their seeds
+# were dropped and each session is replayed by name in the test file instead.
+# a_session_it_once_failed_on_keeps_the_layout_the_one_built_from_scratch: ops = [Paste(0), Command(4, 27997), Paste(3), Key(20)], visual = false, width = 0

@@ -1,0 +1,27 @@
+# Fixture for crates/proseframe-examples/examples/session.rs (and the model's golden test).
+#
+# One block per line: `h1`/`h2`/`h3` heading, `p` paragraph, `-` bullet,
+# `1.` ordered item, `>` blockquote. Lines starting with `annotate` put a
+# range annotation (a `comment` or a `highlight`) on the first occurrence of
+# the quoted text:
+#   annotate <kind> <author> "<text to find>"
+# Blank lines and lines starting with `#` are ignored.
+#
+# The subject is the same article the other fixtures use: a general-purpose
+# document, so that a developer meeting this repository for the first time
+# meets an editor and not somebody else's data.
+
+h1 Drystone Walls
+p A drystone wall is built without mortar. Every stone is held by its own weight and by the stones around it.
+p Water runs straight through a dry wall instead of sitting in it and freezing, so a hard winter cannot lever the courses apart.
+h2 What the builder starts with
+- Foundation stones, the largest and flattest, set below the turf line
+- Through stones, long enough to cross the wall and tie both faces together
+1. Strip the line back to firm ground
+1. Set the foundation course and work upwards in pairs
+> "A wall is an argument that has settled." A waller said that of his own work.
+p By the third course the shape of the finished wall is already decided.
+
+annotate comment alice "Water runs straight through a dry wall"
+annotate highlight alice "an argument that has settled"
+annotate comment bob "Through stones, long enough to cross the wall"

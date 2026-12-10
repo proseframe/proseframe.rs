@@ -1,0 +1,67 @@
+# IME composition: marked text lives in the document, commits as one undo entry.
+
+type: ab
+= ab|
+
+# A second later, so the composition is an undo step of its own (it would
+# join the typing it touches, as any change does).
+clock: 1000
+cmd: Compose begin
+= ab|
+
+cmd: Compose update 1 n
+= ab⁅n|⁆
+
+cmd: Compose update 2 ni
+= ab⁅ni|⁆
+
+cmd: Compose update 1 に
+= ab⁅に|⁆
+
+cmd: Compose end
+= abに|
+
+clock: 2000
+type: c
+= abにc|
+
+# After those pauses the typing after the composition is its own entry;
+# the whole composition is one, however many updates built it.
+key: cmd-z
+= abに|
+
+key: cmd-z
+= ab|
+
+key: cmd-shift-z
+= abに|
+
+key: cmd-shift-z
+= abにc|
+
+# Cancel removes the marked text and restores the replaced selection.
+move: 1
+move: 3 extend
+= ⟨ab⟩にc
+
+cmd: Compose begin
+= |にc
+
+cmd: Compose update 1 x
+= ⁅x|⁆にc
+
+cmd: Compose cancel
+= ⟨ab⟩にc
+
+# A command during a composition commits it first.
+move: 5
+cmd: Compose begin
+cmd: Compose update 2 yo
+= abにc⁅yo|⁆
+
+key: left
+= abにcy|o
+
+cmd: Compose update 1 z
+= ! rejected: no composition in progress
+= abにcy|o

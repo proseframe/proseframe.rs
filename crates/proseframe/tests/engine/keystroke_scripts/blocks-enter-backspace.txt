@@ -1,0 +1,192 @@
+# Enter and Backspace in every block type.
+
+cmd: SetBlockType heading 1
+type: Title
+= # Title|
+
+# Enter at the end of a heading makes a paragraph.
+key: enter
+= # Title
+= |
+
+type: Body
+= # Title
+= Body|
+
+# Enter at the start of a heading: an empty paragraph above, heading keeps its text.
+move: 1
+= # |Title
+= Body
+
+key: enter
+=
+= # |Title
+= Body
+
+# Backspace at the start of the heading removes the empty paragraph above.
+key: backspace
+= # |Title
+= Body
+
+# Enter in the middle of a heading splits it into two headings
+# (ProseMirror's splitBlock keeps the type away from the block's end).
+move: 4
+= # Tit|le
+= Body
+
+key: enter
+= # Tit
+= # |le
+= Body
+
+key: backspace
+= # Tit|le
+= Body
+
+# Forward delete at the end of a block joins the next block into it.
+move: 6
+= # Title|
+= Body
+
+key: delete
+= # Title|Body
+
+# Enter mid-heading keeps the type; the tail is made a paragraph again so
+# the rest goes on from the document it always did.
+key: enter
+= # Title
+= # |Body
+
+cmd: SetBlockType paragraph
+= # Title
+= |Body
+
+# Blockquote: Enter continues the quote, Backspace on the empty quote joins.
+cmd: SetBlockType blockquote
+= # Title
+= > |Body
+
+cmd: MoveBy block forward
+= # Title
+= > Body|
+
+key: enter
+= # Title
+= > Body
+= > |
+
+# Backspace at the start of an *empty* non-paragraph block lifts it to a
+# paragraph (ProseMirror's `liftEmptyBlock`) rather than joining, so the
+# `> ` input rule can be taken back at any time.
+key: backspace
+= # Title
+= > Body
+= |
+
+key: backspace
+= # Title
+= > Body|
+
+# Code block: Enter adds a newline inside the block instead of splitting
+# it, a second Enter on the empty last line leaves the block, and
+# Backspace takes the newline back.
+#
+# The Lift first: this block is still inside the quotation, and
+# SetBlockType only sets the *type* — it keeps the containers a block is
+# in, so a code block asked for here would be a quoted code block.
+cmd: Lift
+cmd: SetBlockType code
+= # Title
+= ``` Body|
+
+key: enter
+= # Title
+= ``` Body⏎|
+
+key: backspace
+= # Title
+= ``` Body|
+
+# List items: Backspace at the start outdents, then converts, then joins.
+# A nested item needs an item above it to be nested under; asked for
+# where there is none, the block is left as it was (the parent-chain
+# invariant, `Document::validate`).
+cmd: SetBlockType bullet 1
+= # Title
+= ``` Body|
+
+cmd: SetBlockType bullet 0
+key: enter
+type: Sub
+key: tab
+= # Title
+= - Body
+=   - Sub|
+
+move: 12
+= # Title
+= - Body
+=   - |Sub
+
+key: backspace
+= # Title
+= - Body
+= - |Sub
+
+key: backspace
+= # Title
+= - Body
+= |Sub
+
+key: backspace
+= # Title
+= - Body|Sub
+
+# Enter on an empty list item outdents, then converts to a paragraph.
+key: enter
+key: tab
+= # Title
+= - Body
+=   - |Sub
+
+cmd: MoveBy block forward
+key: enter
+= # Title
+= - Body
+=   - Sub
+=   - |
+
+key: enter
+= # Title
+= - Body
+=   - Sub
+= - |
+
+key: enter
+= # Title
+= - Body
+=   - Sub
+= |
+
+# Forward delete on an empty paragraph before a heading removes the paragraph.
+cmd: SetBlockType heading 2
+type: Sub
+= # Title
+= - Body
+=   - Sub
+= ## Sub|
+
+move: 1
+key: enter
+=
+= # |Title
+= - Body
+=   - Sub
+= ## Sub
+
+move: 1
+key: delete
+= # |Title
+= - Body
+=   - Sub
+= ## Sub

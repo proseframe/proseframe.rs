@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[patch.crates-io]
+automerge = { git = "https://github.com/dawsonpvosburg-cmyk/automerge", rev = "baa383dea0e2ac97a39228d009abfd1e3ed18700" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "0a514d7ef59c6357878a244fdf8365d03c504767", version = "=0.2.2" }
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package.automerge]
+opt-level = 2
+debug-assertions = false
+
+[profile.dev.package.hexane]
+opt-level = 2
+
+[profile.debug-automerge]
+inherits = "dev"
+
+[profile.debug-automerge.package.automerge]
+debug-assertions = true
