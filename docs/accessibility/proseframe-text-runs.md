@@ -60,7 +60,8 @@ No store trait, store adapter or document model code changed.
 
 - Shared runs: `crates/proseframe/tests/view/a11y_text.rs`.
 - The real GPUI tree from the test window (`simulate_a11y_activation`,
-  `debug_a11y_tree_json`): `crates/proseframe/tests/gpui_zed/a11y_tree.rs`.
+  `debug_a11y_tree_json`): Meaning's `crates/editor-look/tests/a11y_tree.rs`, since
+  only Meaning's GPUI fork can activate accessibility in a test window.
 - What a platform reads, through `accesskit_consumer` 0.38: the egui
   suite (`tests/egui/a11y.rs`) and a GPUI unit test (`src/gpui/a11y.rs`).
 - Meaning: `the_source_text_runs_lie_inside_the_source_editor` in
@@ -162,7 +163,7 @@ No store trait, store adapter or document model code changed.
   screen reader: `tests/egui/a11y.rs`.
 - GPUI's test window: the editor's value is the whole text, only
   laid-out runs are placed, `ScrollIntoView` on a run node, and nothing
-  made with no screen reader: `tests/a11y_tree.rs`.
+  made with no screen reader: Meaning's `crates/editor-look/tests/a11y_tree.rs`.
 
 ### Measurements
 
@@ -195,8 +196,7 @@ own bookkeeping per node, the `ScrollIntoView` listener the GPUI view
 registers on each run node each frame, and the macOS adapter's event step.
 
 With no screen reader connected nothing is added, which is proved by a
-count rather than a time: no block's text is made (`tests/egui/a11y.rs`,
-`tests/a11y_tree.rs`). A keystroke making no block's text again, and a
+count rather than a time: no block's text is made (`tests/egui/a11y.rs`). A keystroke making no block's text again, and a
 peer's edit far below making one, are proved the same way
 (`tests/view/a11y_text.rs`).
 
