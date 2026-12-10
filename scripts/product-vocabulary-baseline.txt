@@ -1,0 +1,6 @@
+# Product vocabulary still in public-bound files: term<TAB>file<TAB>count.
+# May only shrink. Written by scripts/check-product-vocabulary.py --bless.
+company-name	crates/proseframe/AGENTS.md	1
+company-name	crates/proseframe/src/engine/mod.rs	1
+ghost	crates/proseframe/tests/engine/html.rs	1
+ghost	crates/proseframe/tests/model/props.rs	2
