@@ -221,7 +221,6 @@ NON_REDISTRIBUTABLE=(
   'compare/*'
   'src/*'
   'assets/*'
-  'tools/*'
   'vendor/*'
 )
 

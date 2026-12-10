@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proseframe docs preview</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<nav id="sidebar">
+  <div class="sidebar-title">Proseframe docs</div>
+  <ul id="nav"></ul>
+</nav>
+<main id="main">
+  <div id="toolbar">
+    <span id="page-path"></span>
+    <span class="spacer"></span>
+    <span id="toolbar-read">
+      <button id="edit-btn" type="button">Edit</button>
+    </span>
+    <span id="toolbar-edit" hidden>
+      <span id="dirty-note"></span>
+      <button id="cancel-btn" type="button">Cancel</button>
+      <button id="save-btn" class="primary" type="button">Save as suggestion</button>
+    </span>
+  </div>
+  <div id="banner" hidden>
+    <span id="banner-text">Showing your suggested changes</span>
+    <span class="spacer"></span>
+    <button id="toggle-original-btn" type="button">Show original</button>
+    <button id="diff-btn" type="button">Show diff</button>
+    <button id="discard-btn" type="button">Discard</button>
+  </div>
+  <article id="reader" class="prose"></article>
+  <pre id="diff" hidden></pre>
+  <div id="editor" hidden>
+    <textarea id="source" spellcheck="true"></textarea>
+    <div id="preview" class="prose"></div>
+  </div>
+</main>
+<script src="/vendor/marked.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
