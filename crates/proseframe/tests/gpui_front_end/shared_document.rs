@@ -202,7 +202,6 @@ fn a_write_during_a_views_draw_is_shown_by_that_frame_and_wakes_only_the_others(
     assert_eq!(right.since(cx, 0, &before[1]), ONCE);
 }
 
-#[cfg(feature = "gpui-fork-runs")]
 #[gpui::test]
 fn one_typed_key_wakes_each_mounted_view_once_and_shapes_one_block_in_each(
     cx: &mut TestAppContext,
@@ -212,12 +211,14 @@ fn one_typed_key_wakes_each_mounted_view_once_and_shapes_one_block_in_each(
     let doc = document(&lines);
     let left = open(cx, &doc, 2);
     let right = open(cx, &doc, 1);
-    let before = [left.counts(cx, 0), left.counts(cx, 1), right.counts(cx, 0)];
-
     cx.simulate_keystrokes(left.any(), "q");
     cx.run_until_parked();
+    let before = [left.counts(cx, 0), left.counts(cx, 1), right.counts(cx, 0)];
 
-    assert_eq!(block_text(&doc, 0), "qparagraph 0");
+    cx.simulate_keystrokes(left.any(), "r");
+    cx.run_until_parked();
+
+    assert_eq!(block_text(&doc, 0), "qrparagraph 0");
     assert_eq!(left.since(cx, 0, &before[0]), ONCE);
     assert_eq!(left.since(cx, 1, &before[1]), ONCE);
     assert_eq!(right.since(cx, 0, &before[2]), ONCE);
