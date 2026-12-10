@@ -79,6 +79,7 @@ mod paint_hooks;
 pub(crate) mod painter;
 mod pasteboard;
 mod replay;
+pub mod runs;
 pub mod shaper;
 mod toolkit;
 mod view;

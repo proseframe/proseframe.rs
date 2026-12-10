@@ -14,7 +14,7 @@ their size.
 | Keys | Cmd-Shift-K toggles it (Ctrl-Shift-K on other platforms), as in Word |
 | Paste | `font-variant: small-caps` and `font-variant-caps: small-caps` set the mark; `font-variant: normal` inside one clears it |
 | Copy | `<span style="font-variant:small-caps">`, which Word reads |
-| GPUI | the face's own small capitals (`smcp`) when it has one for every lowercase letter of the run; otherwise each lowercase letter is drawn as its capital at `Typography::small_caps` of the run's size (with `gpui-fork-runs`) |
+| GPUI | the face's own small capitals (`smcp`) when it has one for every lowercase letter of the run; otherwise each lowercase letter is drawn as its capital at `Typography::small_caps` of the run's size (through the host's `RunFields::scaled`) |
 | The text | unchanged: copy, find, spelling and the caret see the lowercase letters typed |
 | Reference list | a piece the citation style sets in small caps gets the mark |
 
@@ -54,7 +54,7 @@ Checked in the code on this branch.
 | Adapter | Change |
 | --- | --- |
 | Store adapters (memory, Automerge, Yrs) | none: one more flag mark |
-| GPUI shaper | the `smcp` check and, with `gpui-fork-runs`, the split into scaled capitals (`gpui/shaper.rs`, `gpui/compat.rs`) |
+| GPUI shaper | the `smcp` check and, through the host's `RunFields::scaled`, the split into scaled capitals (`gpui/shaper.rs`, `gpui/runs.rs`) |
 | GPUI front end | none: the smaller runs are runs at their own size (`run-size.patch`) |
 | egui and cosmic shapers | none: they draw the letters as they are |
 | `MonoShaper` | scaled advances for small capitals (`view/shaper.rs`) |

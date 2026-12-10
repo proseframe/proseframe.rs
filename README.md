@@ -29,11 +29,10 @@ ci/checks.sh --list         # every step and group
 ## GPUI
 
 The workspace builds GPUI from upstream Zed at the revision
-`crates/proseframe/Cargo.toml` names, unpatched. A few tests need APIs or
-behavior that only Meaning's patched Zed has (superellipse corners, the
-painted scene, simulated accessibility activation, per-view modality
-redraws); they compile only with the `gpui-fork-runs` feature, which needs
-that fork, so the checks here leave them out.
+`crates/proseframe/Cargo.toml` names, unpatched, and depends on no fork of
+it. A program on a GPUI whose text runs carry more than upstream's (their
+own size and baseline shift, letter spacing) reaches those fields through
+`proseframe::gpui::runs::set_run_fields`.
 
 ## License
 

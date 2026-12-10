@@ -90,57 +90,29 @@ pub(crate) fn text_run(len: usize, font: Font, color: Hsla) -> TextRun {
     run
 }
 
-#[cfg(feature = "gpui-fork-runs")]
 pub(crate) fn line_breaks(text: &str) -> Option<Vec<usize>> {
-    Some(gpui::LineWrapper::break_indices(text).collect())
+    super::runs::run_fields()?.line_breaks(text)
 }
 
-#[cfg(not(feature = "gpui-fork-runs"))]
-pub(crate) fn line_breaks(_text: &str) -> Option<Vec<usize>> {
-    None
-}
-
-#[cfg(feature = "gpui-fork-runs")]
 pub(crate) fn run_size(run: &gpui::ShapedRun) -> Option<Pixels> {
-    run.font_size
+    super::runs::run_fields()?.shaped_size(run)
 }
 
-#[cfg(not(feature = "gpui-fork-runs"))]
-pub(crate) fn run_size(_run: &gpui::ShapedRun) -> Option<Pixels> {
-    None
-}
-
-#[cfg(feature = "gpui-fork-runs")]
 pub(crate) fn set_run_size(run: &mut TextRun, font_size: Pixels, baseline_shift: Pixels) {
-    run.font_size = Some(font_size);
-    run.baseline_shift = baseline_shift;
+    if let Some(fields) = super::runs::run_fields() {
+        fields.set_size(run, font_size, baseline_shift);
+    }
 }
 
-#[cfg(not(feature = "gpui-fork-runs"))]
-pub(crate) fn set_run_size(_run: &mut TextRun, _font_size: Pixels, _baseline_shift: Pixels) {}
-
-#[cfg(not(feature = "gpui-fork-runs"))]
-pub(crate) fn spaced(run: TextRun, _letter_spacing: f32) -> TextRun {
-    run
-}
-
-#[cfg(feature = "gpui-fork-runs")]
 pub(crate) fn spaced(mut run: TextRun, letter_spacing: f32) -> TextRun {
-    run.letter_spacing = gpui::px(letter_spacing);
+    if let Some(fields) = super::runs::run_fields() {
+        fields.set_letter_spacing(&mut run, letter_spacing);
+    }
     run
 }
 
-#[cfg(feature = "gpui-fork-runs")]
 pub(crate) fn scaled_run(run: &TextRun, line: Pixels, scale: f32) -> Option<TextRun> {
-    Some(TextRun {
-        font_size: Some(run.font_size.unwrap_or(line) * scale),
-        ..run.clone()
-    })
-}
-
-#[cfg(not(feature = "gpui-fork-runs"))]
-pub(crate) fn scaled_run(_run: &TextRun, _line: Pixels, _scale: f32) -> Option<TextRun> {
-    None
+    super::runs::run_fields()?.scaled(run, line, scale)
 }
 
 #[allow(clippy::needless_update)]

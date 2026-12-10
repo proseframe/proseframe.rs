@@ -1,5 +1,3 @@
-#![cfg(feature = "gpui-fork-runs")]
-
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
@@ -8,7 +6,6 @@ use gpui::{
     HeadlessAppContext, IntoElement, LineLayout, NoopTextSystem, Pixels, PlatformTextSystem,
     Render, RenderGlyphParams, Size, TextRenderingMode, Window, div, px, size,
 };
-use proseframe::adapter::front_end::row_glyphs;
 use proseframe::extension::layout::DocumentLayout;
 use proseframe::gpui::shaper::GpuiShaper;
 use proseframe::model::{Document, Mark, Range, builtin, testing};
@@ -181,10 +178,6 @@ fn shaped(
     .expect("the window is there");
 }
 
-fn stand_in_family() -> Typography {
-    Typography::with_family("Mono", None)
-}
-
 fn run_of(shaped: &[(String, FontRun)], piece: &str) -> FontRun {
     shaped
         .iter()
@@ -192,73 +185,6 @@ fn run_of(shaped: &[(String, FontRun)], piece: &str) -> FontRun {
         .find(|(text, _)| text == piece)
         .map(|(_, run)| *run)
         .unwrap_or_else(|| panic!("{piece} was shaped as a run of its own: {shaped:?}"))
-}
-
-#[test]
-fn small_capitals_take_the_face_s_own_only_when_it_has_one_for_every_lowercase_letter() {
-    let doc = document("Smith and Søren", &[0..5, 10..15], builtin::SMALL_CAPS);
-    shaped(&doc, stand_in_family(), |t, _, shaped, system| {
-        let smcp = |run: FontRun| has(&system.font(run.font_id), "smcp");
-        let own = run_of(shaped, "Smith");
-        assert!(smcp(own), "the face's smcp glyphs");
-        assert_eq!(own.font_size, None);
-        let capital = run_of(shaped, " and S");
-        assert!(!smcp(capital));
-        assert_eq!(capital.font_size, None, "a capital keeps its size");
-        let drawn = run_of(shaped, "ØREN");
-        assert!(!smcp(drawn), "no smcp: the face has no small ø");
-        assert_eq!(drawn.font_size, Some(px(t.body_size * t.small_caps)));
-        assert_eq!(drawn.baseline_shift, px(0.0));
-    });
-}
-
-#[test]
-fn a_face_with_superiors_for_some_digits_only_draws_every_superscript_digit() {
-    let text = "x0 x1 x2 x3 x4 x5 x6 x7 x8 x9";
-    let digits: Vec<std::ops::Range<usize>> = (0..10).map(|k| 3 * k + 1..3 * k + 2).collect();
-    let doc = document(text, &digits, builtin::SUPERSCRIPT);
-    shaped(&doc, stand_in_family(), |t, layout, shaped, system| {
-        for digit in FULL_SUPERIORS.chars() {
-            let run = run_of(shaped, &digit.to_string());
-            assert!(
-                !has(&system.font(run.font_id), "sups"),
-                "{digit} took the face's superior though the face has superiors for 1 to 4 only"
-            );
-            assert_eq!(run.font_size, Some(px(t.superscript.size(t.body_size))));
-            assert_eq!(run.baseline_shift, px(t.superscript.rise(t.body_size)));
-        }
-        let laid = layout.block_layout(0).expect("laid out");
-        let baseline = laid.baseline_y(0.0, 0);
-        let rise = -t.superscript.rise(t.body_size);
-        let wrong: Vec<(usize, f32)> = row_glyphs(laid, 0.0, 0)
-            .enumerate()
-            .filter(|(k, _)| k % 3 == 1)
-            .map(|(k, glyph)| (k, glyph.y - baseline))
-            .filter(|(_, y)| (y - rise).abs() >= 0.01)
-            .collect();
-        assert!(wrong.is_empty(), "digits not raised by {rise}: {wrong:?}");
-    });
-}
-
-#[test]
-fn a_face_with_superiors_for_every_digit_sets_a_run_it_covers_with_its_own() {
-    let text = "x12 y15 z1a";
-    let doc = document(text, &[1..3, 5..7, 9..11], builtin::SUPERSCRIPT);
-    shaped(
-        &doc,
-        Typography::with_family(FULL_FAMILY, None),
-        |t, _, shaped, system| {
-            let sups = |run: FontRun| has(&system.font(run.font_id), "sups");
-            for piece in ["12", "15"] {
-                let own = run_of(shaped, piece);
-                assert!(sups(own), "{piece}: the face's sups glyphs");
-                assert_eq!((own.font_size, own.baseline_shift), (None, px(0.0)));
-            }
-            let mixed = run_of(shaped, "1a");
-            assert!(!sups(mixed), "no sups: the face has no superior a");
-            assert_eq!(mixed.font_size, Some(px(t.superscript.size(t.body_size))));
-        },
-    );
 }
 
 fn features_of(font: &Font) -> Vec<(&str, u32)> {

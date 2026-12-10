@@ -48,7 +48,6 @@ The store and the front-end adapter you use are features of the one crate; the m
 | `gpui-crates` | The same adapter built against GPUI 0.2 from crates.io |
 | `egui` | The egui adapter, `proseframe::egui` |
 | `reflow` | Animated reflow when hidden text changes, `proseframe::view::reflow` |
-| `gpui-fork-runs` | With `gpui`, for a GPUI whose text runs take their own size, baseline shift and letter spacing: superscript, subscript and made-up small capitals set smaller and off the baseline, and letter and word spacing. Without it, GPUI sets text with neither spacing |
 | `testing` | Test support: the store conformance cases, the switch that runs a test suite on a named store, and a key, a composition and a headless frame for a test with no window |
 | `internals` | `testing`, and the layers under the handle: the model document, the editor and a front-end adapter with no window, for Proseframe's own suites and a front-end adapter's |
 

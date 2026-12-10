@@ -42,13 +42,13 @@ print(" ".join(sorted(feats.get("default", []))))
 ')" || fail "cargo metadata for proseframe failed; cannot check its features"
 all_features="$(printf '%s\n' "$features" | sed -n 1p)"
 default_features="$(printf '%s\n' "$features" | sed -n 2p)"
-if [ "$all_features" != "automerge default egui gpui gpui-crates gpui-fork-runs hyphenation internals reflow skip-ink testing yrs" ]; then
-  fail "proseframe's features are '$all_features', not 'automerge default egui gpui gpui-crates gpui-fork-runs hyphenation internals reflow skip-ink testing yrs'"
+if [ "$all_features" != "automerge default egui gpui gpui-crates hyphenation internals reflow skip-ink testing yrs" ]; then
+  fail "proseframe's features are '$all_features', not 'automerge default egui gpui gpui-crates hyphenation internals reflow skip-ink testing yrs'"
 fi
 if [ -n "$default_features" ]; then
   fail "proseframe's default features are '$default_features', not empty"
 fi
-echo "ok: proseframe's features are automerge, yrs, gpui, gpui-crates, gpui-fork-runs, egui, hyphenation, reflow, skip-ink, testing and internals, none on by default"
+echo "ok: proseframe's features are automerge, yrs, gpui, gpui-crates, egui, hyphenation, reflow, skip-ink, testing and internals, none on by default"
 
 members="$(cd "$here/.." && cargo metadata --format-version 1 --no-deps 2>/dev/null | python3 -c '
 import json, sys

@@ -14,7 +14,7 @@ Two built-in marks, `superscript` and `subscript`, which exclude each other.
 | Paste | `<sup>`, `<sub>` and `vertical-align: super / sub` set the mark; `vertical-align: baseline` inside one clears it; a `<sup>` inside a `<sub>` is superscript |
 | Copy | `<sup>` and `<sub>`, which Word, Google Docs and browsers read |
 | Layout | the run is set at `Typography::superscript` or `subscript`: its size as a fraction of the block's, and its baseline shifted by a fraction of the block's size |
-| GPUI | the face's own `sups` or `subs` glyphs when the face has one for each of the ten digits and for every character of the run; otherwise the smaller, shifted run (with the `gpui-fork-runs` feature) |
+| GPUI | the face's own `sups` or `subs` glyphs when the face has one for each of the ten digits and for every character of the run; otherwise the smaller, shifted run (through the host's `RunFields::set_size`) |
 | Caret, clicks, selection | follow the smaller letters: every geometry query reads the shaped `xs`, which hold the smaller advances |
 | Reference list | a piece the citation style sets raised or lowered gets the mark |
 
@@ -48,7 +48,7 @@ marks and the typography. Each shaper sets the run as its text stack can:
 - **GPUI.** The shaper shapes the ten digits, and the run's text, once with the face's `sups` (or
   `subs`) feature and once without; when every glyph of both changed, the face covers the run and
   the feature goes into the run's `Font::features`. Asking the digits of the face, not only the
-  run, keeps every raised number in one face alike. Otherwise, with `gpui-fork-runs`, the run's `TextRun` gets its own
+  run, keeps every raised number in one face alike. Otherwise the host's `RunFields::set_size` gives the run's `TextRun` its own
   `font_size` and a `baseline_shift`. GPUI shapes a line at one size, so that needs the fork
   patch `run-size.patch` (`vendor/zed/crates/gpui/RUN_SIZE.md`): macOS sets each run at its own
   size, and GPUI's core moves the shifted glyphs' `position.y`, which the painter already adds.
@@ -73,7 +73,7 @@ Checked in the code on this branch.
 | Adapter | Change |
 | --- | --- |
 | Store adapters (memory, Automerge, Yrs) | none: two more flag marks, stored like bold |
-| GPUI shaper | the feature check (the ten digits and the run) and, with `gpui-fork-runs`, the run's size and shift (`gpui/shaper.rs`, `gpui/compat.rs`) |
+| GPUI shaper | the feature check (the ten digits and the run) and, through the host's `RunFields`, the run's size and shift (`gpui/shaper.rs`, `gpui/runs.rs`) |
 | GPUI front end | none: GPUI paints each run at its size; the label painter takes a run's size too |
 | egui shaper | the run's size and alignment (`egui/shaper.rs`) |
 | Cosmic shaper | the run's metrics and the glyphs' offset (`proseframe-cosmic/src/shaper.rs`) |
@@ -83,7 +83,7 @@ Checked in the code on this branch.
 
 ## In Meaning
 
-`editor-look` turns on `gpui-fork-runs`, so every editor in the app (pages, sources, transcripts,
+Meaning's `editor-look` installs `RunFields` for its GPUI fork, so every editor in the app (pages, sources, transcripts,
 notes) sets superscript and subscript. Gambetta, the reading face, has superior figures for 1 to
 4 only, and no inferior figures, so every superscript and subscript in it is the smaller, shifted
 run (`crates/editor-look/tests/platform_text/gambetta_superscripts.rs`).

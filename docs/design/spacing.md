@@ -52,7 +52,7 @@ Checked in the code on this branch.
 | --- | --- |
 | Store adapters (memory, Automerge, Yrs) | none: style, not document data |
 | `MonoShaper` (`view/shaper.rs`) | adds each run's spacing to its advance and wraps by width, not by character count |
-| GPUI shaper (`gpui/shaper.rs`, `gpui/compat.rs`) | one call: `spaced(run, letter_spacing)` sets `TextRun::letter_spacing` with the `gpui-fork-runs` feature and does nothing without it |
+| GPUI shaper (`gpui/shaper.rs`, `gpui/compat.rs`) | one call: `spaced(run, letter_spacing)` hands the spacing to the host's `RunFields::set_letter_spacing` and does nothing without one |
 | GPUI fork | `letter-spacing-runs.patch`: run merges compare `letter_spacing`, and a run with none on macOS removes the kern it took from the run before |
 | egui shaper (`egui/shaper.rs`) | epaint's `extra_letter_spacing` goes before a glyph, so each run that changes the spacing starts with a one-character section at the previous run's spacing |
 | cosmic shaper (`proseframe-cosmic/src/shaper.rs`) | `Attrs::letter_spacing`, in ems of the run's own size |
@@ -70,7 +70,7 @@ Checked in the code on this branch.
 | GPUI fork, macOS | yes | yes | CoreText's kern goes per glyph, as cosmic's does |
 | GPUI fork, Windows | yes (`gpui_windows/src/direct_write.rs:1801`) | yes | not run here |
 | GPUI fork, Linux | no | no | `gpui_wgpu/src/cosmic_text_system.rs` carries `letter_spacing` and never applies it |
-| Zed's GPUI, crates.io GPUI | no | no | `TextRun` has no `letter_spacing`; the published front end cannot name the field, so it's set only with `gpui-fork-runs` |
+| Zed's GPUI, crates.io GPUI | no | no | `TextRun` has no `letter_spacing`; the published front end cannot name the field, so it's set only through the host's `RunFields` |
 
 ## Tests
 
@@ -103,4 +103,4 @@ Checked in the code on this branch.
 - Ligatures are not turned off when letter spacing is set (CSS says a browser should).
 - List items take body spacing; there is no per-kind value for lists, quotations or table cells.
 - The empty-document hint is spaced like the paragraph it stands in.
-- Letter spacing shares `gpui-fork-runs` with the per-run size and shift, one feature for what the fork's text runs take.
+- Letter spacing shares `RunFields` with the per-run size and shift, one hook for what a forked GPUI's text runs take.

@@ -24,9 +24,8 @@
 #               the release group
 #
 # GPUI here is upstream Zed at the revision crates/proseframe/Cargo.toml
-# names ("Tested with Zed"), unpatched. The gpui-fork-runs feature needs
-# Meaning's patched Zed, so no step turns it on: FEATURES_ALL below is every
-# feature but that one, and stands in for --all-features.
+# names ("Tested with Zed"), unpatched. FEATURES_ALL below is every
+# feature, and stands in for --all-features.
 #
 # Every test binary cargo runs goes through ci/test-limit.py (cargo's runner
 # setting): a test running over 10 minutes (CHECKS_TEST_LIMIT seconds) fails

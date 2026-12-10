@@ -137,7 +137,7 @@ Checked in the code on this branch.
 | Front end | Tabs at their stops | Wrapping with tab widths |
 | --- | --- | --- |
 | `MonoShaper`, egui, cosmic | yes | yes |
-| GPUI fork, macOS and Windows | yes | yes, with `gpui-fork-runs` |
+| GPUI fork, macOS and Windows | yes | yes, with the host's `RunFields` |
 | GPUI fork Linux, crates.io GPUI | yes | no: a row wraps as if each tab were a space |
 
 ## Tests

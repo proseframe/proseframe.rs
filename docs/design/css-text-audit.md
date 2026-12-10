@@ -194,8 +194,8 @@ an outline, and outlines are cached per glyph id. See the design doc.
 **Status: Yes** since `t3/proseframe-spacing` ([spacing.md](spacing.md)).
 `Typography::body_spacing` and `heading_spacing` set it per block kind, in ems, and a mark's or
 an annotation's look can set it for its run (`Look::letter_spacing`). Shaping takes it into
-account, so wrapping, the caret, hit testing and selection follow. GPUI sets it with the
-`gpui-fork-runs` feature, on this repository's fork only. What follows is the audit as it was
+account, so wrapping, the caret, hit testing and selection follow. GPUI sets it through the
+host's `RunFields`, on a fork whose text runs carry it. What follows is the audit as it was
 read.
 
 **Status then: No.** The GPUI fork has `TextRun::letter_spacing`

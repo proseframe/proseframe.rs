@@ -35,7 +35,6 @@ cargo doc -p proseframe --open --features automerge,gpui-crates,egui,yrs,reflow
 | `gpui-crates` | no | the GPUI adapter, for GPUI 0.2 from crates.io |
 | `egui` | no | the egui adapter (experimental) |
 | `reflow` | no | animated reflow when hidden text changes |
-| `gpui-fork-runs` | no | with `gpui`, for a GPUI whose text runs take their own size, baseline shift and letter spacing (`TextRun::font_size`, `baseline_shift` and `letter_spacing`, not yet in Zed's): superscript, subscript and made-up small capitals set smaller and off the baseline, and letter and word spacing |
 | `testing` | no | `store::testing`, `model::testing`'s store choice, `Document::press` and `Document::compose`, and the headless frame, for tests |
 | `internals` | no | `testing`, and `model::Document`, `Editor`, `view::test_host` and `model::testing`'s builders, for Proseframe's own suites |
 
