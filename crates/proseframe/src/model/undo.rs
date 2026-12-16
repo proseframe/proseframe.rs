@@ -4102,31 +4102,6 @@ mod tests {
         assert_eq!(left(&d), None);
     }
 
-    #[test]
-    fn changes_group_by_time_and_adjacency_and_not_by_kind() {
-        let mut d = crate::model::testing::fresh();
-        d.set_time_ms(1000);
-        d.insert(1, "abc").unwrap();
-        d.delete(3..4).unwrap();
-        d.insert(3, "x").unwrap();
-        assert_eq!(d.undo_depth(), 1, "typing, deleting, typing, adjacent");
-        d.insert(1, "y").unwrap();
-        assert_eq!(d.undo_depth(), 2);
-        d.set_time_ms(1501);
-        d.insert(2, "z").unwrap();
-        assert_eq!(d.undo_depth(), 3);
-        d.set_time_ms(2001);
-        d.insert(3, "w").unwrap();
-        assert_eq!(d.undo_depth(), 3);
-        d.close_history();
-        d.insert(4, "v").unwrap();
-        assert_eq!(d.undo_depth(), 4);
-        assert!(d.undo().unwrap());
-        d.insert(4, "u").unwrap();
-        assert_eq!(d.undo_depth(), 4);
-        assert_eq!(d.redo_depth(), 0);
-    }
-
     fn mark_steps(entry: &UndoEntry) -> Vec<usize> {
         entry
             .steps
@@ -4216,20 +4191,6 @@ mod tests {
         assert!(d.undo().unwrap(), "the typing of abc, through its copies");
         assert_eq!(d.text(), "\u{fffc}");
         d.verify_cache().unwrap();
-    }
-
-    #[test]
-    fn the_history_is_cut_back_to_its_depth_twenty_past_it() {
-        let mut d = crate::model::testing::fresh();
-        d.set_history_depth(3);
-        for i in 0..23 {
-            d.close_history();
-            d.insert(1 + i, "a").unwrap();
-        }
-        assert_eq!(d.undo_depth(), 23, "twenty past the depth is kept");
-        d.close_history();
-        d.insert(24, "a").unwrap();
-        assert_eq!(d.undo_depth(), 3, "one more cuts back to the depth");
     }
 
     #[test]

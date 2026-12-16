@@ -291,14 +291,16 @@ fn reopening_the_newest_entry_folds_a_late_edit_into_it() {
 fn the_history_keeps_only_its_depth_and_none_when_turned_off() {
     let mut d = doc_with("");
     d.set_history_depth(3);
-    for k in 0..40 {
+    for k in 0..23 {
         d.close_history();
         d.insert(1 + k, "x").unwrap();
     }
-    assert!(d.undo_depth() <= 23, "at most twenty past the depth");
-    let kept = undo_all(&mut d);
-    assert!((3..=23).contains(&kept), "kept {kept} entries");
-    assert_eq!(show(&d).len(), 1 + 40 - kept, "the oldest edits stay");
+    assert_eq!(d.undo_depth(), 23, "twenty past the depth is kept");
+    d.close_history();
+    d.insert(24, "x").unwrap();
+    assert_eq!(d.undo_depth(), 3, "one more cuts back to the depth");
+    assert_eq!(undo_all(&mut d), 3);
+    assert_eq!(show(&d).len(), 1 + 24 - 3, "the oldest edits stay");
 
     let mut d = typed("ab", &[0, 1_000]);
     assert!(d.undo().unwrap());
