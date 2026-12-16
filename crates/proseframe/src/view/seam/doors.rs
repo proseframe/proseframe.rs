@@ -40,7 +40,11 @@ pub struct Response {
 }
 
 impl Response {
-    pub(crate) fn merge(&mut self, other: Response) {
+    /// Take in what a later call came to, as one response for both: for
+    /// an adapter that frames twice in one draw ([`Framed::again`]) or
+    /// gathers a pass's events before it reports them. The latest height
+    /// wins; the rest adds up.
+    pub fn merge(&mut self, other: Response) {
         self.consumed |= other.consumed;
         self.changed += other.changed;
         if other.height.is_some() {

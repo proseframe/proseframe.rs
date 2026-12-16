@@ -738,31 +738,6 @@ impl Bound<'_> {
                 },
             )
         }
-
-        fn split<'s>(
-            &'s mut self,
-            shaper: &'s dyn Shaper,
-        ) -> (&'s mut Controller, Parts<'s>, Session<'s>) {
-            let now_ms = self.core.event_ms(self.editor);
-            let core = &mut *self.core;
-            (
-                &mut core.control,
-                Parts {
-                    editor: self.editor,
-                    layout: self.layout,
-                    edit: &mut core.edit,
-                    blink: &mut core.blink,
-                    reveal: &mut core.reveal,
-                    now_ms,
-                },
-                Session {
-                    extensions: &mut core.extensions,
-                    state: &mut core.state,
-                    cache: &mut core.clipboard,
-                    shaper,
-                },
-            )
-        }
     }
 
     /// One frame of the pipeline for a view of `size` logical pixels,
@@ -816,6 +791,34 @@ impl Bound<'_> {
         #[cfg(feature = "reflow")]
         let prepared = self.reflow_frame(prepared, shaper, before);
         prepared
+    }
+
+    fn with_control<R>(
+        &mut self,
+        shaper: &dyn Shaper,
+        f: impl FnOnce(&mut Controller, Parts<'_>, Session<'_>, Posture) -> R,
+    ) -> R {
+        let posture = self.core.posture();
+        let now_ms = self.core.event_ms(self.editor);
+        let core = &mut *self.core;
+        f(
+            &mut core.control,
+            Parts {
+                editor: self.editor,
+                layout: self.layout,
+                edit: &mut core.edit,
+                blink: &mut core.blink,
+                reveal: &mut core.reveal,
+                now_ms,
+            },
+            Session {
+                extensions: &mut core.extensions,
+                state: &mut core.state,
+                cache: &mut core.clipboard,
+                shaper,
+            },
+            posture,
+        )
     }
 
     #[cfg(feature = "reflow")]
@@ -990,9 +993,9 @@ impl Bound<'_> {
                 ..Response::default()
             };
             if scrolled && self.core.control.gesture().is_some() {
-                let posture = self.core.posture();
-                let (control, parts, session) = self.split(shaper);
-                let moved = control.gesture_scrolled(parts, session, posture, pasteboard);
+                let moved = self.with_control(shaper, |control, parts, session, posture| {
+                    control.gesture_scrolled(parts, session, posture, pasteboard)
+                });
                 response.redraw |= moved.redraw;
                 response.animate |= moved.animate;
             }
@@ -1005,9 +1008,9 @@ impl Bound<'_> {
             shaper: &dyn Shaper,
             pasteboard: &mut dyn Pasteboard,
         ) -> Response {
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.cancel_gesture(parts, session, posture, pasteboard)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.cancel_gesture(parts, session, posture, pasteboard)
+            })
         }
     }
 
@@ -1130,9 +1133,9 @@ impl Bound<'_> {
             self.finish_reflow();
             self.settle_composition_elsewhere();
             self.core.marked = None;
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.key_down(key, parts, session, posture, pasteboard)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.key_down(key, parts, session, posture, pasteboard)
+            })
         }
 
         #[cfg_attr(not(feature = "internals"), allow(dead_code, reason = "the doors deliver each half"))]
@@ -1156,9 +1159,9 @@ impl Bound<'_> {
             if input.kind != PointerKind::Move {
                 return Response::ignored();
             }
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.pointer_move_any(input, parts, session, posture, pasteboard)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.pointer_move_any(input, parts, session, posture, pasteboard)
+            })
         }
 
         fn pointer_on_view(
@@ -1171,13 +1174,11 @@ impl Bound<'_> {
                 self.finish_reflow();
                 self.core.marked = None;
             }
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            match input.kind {
+            self.with_control(shaper, |control, parts, session, posture| match input.kind {
                 PointerKind::Down => control.mouse_down(input, parts, session, posture, pasteboard),
                 PointerKind::Move => control.mouse_move(input, parts, session, posture),
                 PointerKind::Up => control.mouse_up(input, parts, session, posture, pasteboard),
-            }
+            })
         }
 
         fn paste(
@@ -1186,22 +1187,22 @@ impl Bound<'_> {
             shaper: &dyn Shaper,
         ) -> (Response, Option<Copied>) {
             self.finish_reflow();
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.paste(payload, parts, session, posture)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.paste(payload, parts, session, posture)
+            })
         }
 
         fn copy(&mut self, shaper: &dyn Shaper) -> (Response, Option<Copied>) {
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.copy(parts, session, posture)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.copy(parts, session, posture)
+            })
         }
 
         fn cut(&mut self, shaper: &dyn Shaper) -> (Response, Option<Copied>) {
             self.finish_reflow();
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.cut(parts, session, posture)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.cut(parts, session, posture)
+            })
         }
 
         fn autoscroll(&mut self, shaper: &dyn Shaper) -> Option<Response> {
@@ -1215,8 +1216,9 @@ impl Bound<'_> {
                 self.core.control.gesture().is_some(),
                 self.core.state.scroll_y(),
             );
-            let (control, parts, session) = self.split(shaper);
-            let response = control.autoscroll_step(parts, session);
+            let response = self.with_control(shaper, |control, parts, session, _| {
+                control.autoscroll_step(parts, session)
+            });
             #[cfg(feature = "reflow")]
             if before.0 && self.core.state.scroll_y() != before.1 {
                 self.core.reflow.take_over_scroll();
