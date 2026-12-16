@@ -67,11 +67,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::store::{ObjectId, Scalar};
+use crate::store::Scalar;
 
 use crate::model::document::Document;
 use crate::model::error::{ModelError, Result};
-use crate::model::instances::{InstanceId, Payload};
+use crate::model::instances::{InstanceId, Payload, sort_by_place};
 use crate::model::objects::ObjectValue;
 use crate::model::range::Range;
 
@@ -166,9 +166,7 @@ impl Document {
         let value = meta.to_object_value().to_value();
         self.p_insert_text(pos, SENTINEL_STR)?;
         self.p_mark(Range::new(pos, pos + 1), &name, Some(Scalar::Bool(true)))?;
-        let root = self.objects_root()?;
-        self.p_put_object(&root, &name, &value)?;
-        self.pending_object(&name);
+        self.p_put_side_object(&name, &value)?;
         Ok(id)
     }
 
@@ -185,22 +183,7 @@ impl Document {
             let atom = self
                 .atom(id)
                 .ok_or_else(|| ModelError::UnknownAtom(id.clone()))?;
-            let name = id.stored_name();
-            let roots: Vec<ObjectId> = self.object_roots_holding(&name);
-            let extent = self.cache.stored_extent(&name, &self.schema);
-            self.record(|d| {
-                if let Some(extent) = extent {
-                    d.p_mark(extent, &name, None)?;
-                }
-                if let Some(range) = atom.range {
-                    d.p_delete(range.start, range.len())?;
-                }
-                for root in &roots {
-                    d.p_delete_key(root, &name)?;
-                }
-                d.pending_object(&name);
-                Ok(())
-            })
+            self.remove_instances(vec![id.stored_name()], atom.range.into_iter().collect())
         }
     }
 
@@ -234,7 +217,7 @@ impl Document {
                 id,
             })
             .collect();
-        sort_atoms(&mut atoms);
+        sort_by_place(&mut atoms, |atom| (atom.range, &atom.id));
         atoms
     }
 
@@ -319,15 +302,8 @@ impl Document {
             }
             let name = id.stored_name();
             let value = value.into();
-            self.grouped(|d| d.write_atom_meta(&name, key, &value))
+            self.grouped(|d| d.write_object_key(&name, key, &value))
         }
-    }
-
-    fn write_atom_meta(&mut self, name: &str, key: &str, value: &ObjectValue) -> Result<()> {
-        if !self.has_object(name) {
-            self.create_object(name)?;
-        }
-        self.object_set(&[name, key], value)
     }
 
     pub_for_internals_item! {
@@ -354,16 +330,6 @@ impl Document {
         let (family, id) = self.schema.atomic_instance(name)?;
         Some(InstanceId::from_parts(family, id))
     }
-}
-
-fn sort_atoms(atoms: &mut [Atom]) {
-    atoms.sort_by(|a, b| {
-        (a.range.is_none(), a.range.map(|r| r.start), &a.id).cmp(&(
-            b.range.is_none(),
-            b.range.map(|r| r.start),
-            &b.id,
-        ))
-    });
 }
 
 #[cfg(test)]

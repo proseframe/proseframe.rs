@@ -37,7 +37,7 @@ use crate::store::{At, ObjectId, Scalar};
 
 use crate::model::document::Document;
 use crate::model::error::{ModelError, Result};
-use crate::model::instances::InstanceId;
+use crate::model::instances::{InstanceId, sort_by_place};
 use crate::model::marks::Mark;
 use crate::model::objects::ObjectValue;
 use crate::model::range::Range;
@@ -170,10 +170,7 @@ impl Document {
                 if let Some(range) = range {
                     d.p_mark(range, &name, Some(Scalar::Bool(true)))?;
                 }
-                let root = d.objects_root()?;
-                d.p_put_object(&root, &name, &value)?;
-                d.pending_object(&name);
-                Ok(())
+                d.p_put_side_object(&name, &value).map(drop)
             })?;
             Ok(())
         }
@@ -321,19 +318,7 @@ impl Document {
             if self.annotation(id).is_none() {
                 return Err(ModelError::UnknownAnnotation(id.clone()));
             }
-            let name = id.stored_name();
-            let extent = self.cache.stored_extent(&name, &self.schema);
-            let roots: Vec<ObjectId> = self.object_roots_holding(&name);
-            self.record(|d| {
-                if let Some(extent) = extent {
-                    d.p_mark(extent, &name, None)?;
-                }
-                for root in &roots {
-                    d.p_delete_key(root, &name)?;
-                }
-                d.pending_object(&name);
-                Ok(())
-            })
+            self.remove_instances(vec![id.stored_name()], Vec::new())
         }
     }
 
@@ -394,20 +379,8 @@ impl Document {
             }
             let name = id.stored_name();
             let value = value.into();
-            self.grouped(|d| d.write_annotation_payload(&name, key, &value))
+            self.grouped(|d| d.write_object_key(&name, key, &value))
         }
-    }
-
-    fn write_annotation_payload(
-        &mut self,
-        name: &str,
-        key: &str,
-        value: &ObjectValue,
-    ) -> Result<()> {
-        if !self.has_object(name) {
-            self.create_object(name)?;
-        }
-        self.object_set(&[name, key], value)
     }
 
     pub_for_internals_item! {
@@ -518,13 +491,7 @@ impl Document {
             range: None,
             id,
         }));
-        out.sort_by(|a, b| {
-            (a.range.is_none(), a.range.map(|r| r.start), &a.id).cmp(&(
-                b.range.is_none(),
-                b.range.map(|r| r.start),
-                &b.id,
-            ))
-        });
+        sort_by_place(&mut out, |annotated| (annotated.range, &annotated.id));
         out
     }
 
@@ -591,6 +558,6 @@ impl Document {
 
 fn in_document_order(ranges: BTreeMap<InstanceId, Range>) -> Vec<(InstanceId, Range)> {
     let mut out: Vec<(InstanceId, Range)> = ranges.into_iter().collect();
-    out.sort_by(|(a, ra), (b, rb)| ra.start.cmp(&rb.start).then_with(|| a.cmp(b)));
+    sort_by_place(&mut out, |(id, range)| (Some(*range), id));
     out
 }

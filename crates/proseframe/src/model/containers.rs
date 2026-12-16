@@ -248,27 +248,23 @@ impl Document {
     /// attribute reads as a string, its field's text
     /// ([`Contents::text_attr`](crate::model::Contents::text_attr)).
     pub fn container_attrs(&self, container: &ContainerId) -> BTreeMap<String, AttrValue> {
-        let stored = self.object_scalars(&container.entry());
-        let Some(spec) = self
+        let specs = self
             .schema
             .block(container.name())
             .filter(|spec| spec.instanced)
-        else {
-            return stored;
-        };
-        spec.attrs
-            .iter()
-            .filter_map(|attr| {
-                if attr.kind == AttrKind::Text {
-                    let field = AttrRef::container(container, &attr.key);
-                    if self.has_text_attr(&field) {
-                        return Some((attr.key.clone(), AttrValue::Str(self.text_attr(&field))));
-                    }
-                }
-                let value = stored.get(&attr.key).or(attr.default.as_ref())?;
-                Some((attr.key.clone(), value.clone()))
-            })
-            .collect()
+            .map(|spec| spec.attrs.as_slice());
+        let mut attrs = self.object_attrs(&container.entry(), specs);
+        for attr in specs
+            .into_iter()
+            .flatten()
+            .filter(|a| a.kind == AttrKind::Text)
+        {
+            let field = AttrRef::container(container, &attr.key);
+            if self.has_text_attr(&field) {
+                attrs.insert(attr.key.clone(), AttrValue::Str(self.text_attr(&field)));
+            }
+        }
+        attrs
     }
 
     fn new_instance_object(
@@ -310,10 +306,7 @@ impl Document {
     ) -> Result<ObjectId> {
         let name = container.entry();
         let value = self.new_instance_object(container, attrs);
-        let root = self.objects_root()?;
-        let object = self.p_put_object(&root, &name, &value)?;
-        self.pending_object(&name);
-        Ok(object)
+        self.p_put_side_object(&name, &value)
     }
 
     pub_for_internals_item! {
@@ -376,11 +369,7 @@ impl Document {
                 }
             }
             let fresh = !self.has_object(&name);
-            let stored = self.object_scalars(&name);
-            let changed: Vec<(&String, &AttrValue)> = scalars
-                .iter()
-                .filter(|(key, value)| fresh || stored.get(*key) != Some(*value))
-                .collect();
+            let changed = self.changed_attrs(&name, &scalars);
             let needs_fields =
                 fresh && spec.is_some_and(|spec| spec.attrs.iter().any(|a| a.kind == AttrKind::Text));
             if changed.is_empty() && splices.is_empty() && !needs_fields {
@@ -395,23 +384,14 @@ impl Document {
                 if fresh {
                     d.write_new_instance(container, &scalars)?;
                 } else {
-                    let object = d.object_map_for_write(&name)?;
-                    for (key, value) in &changed {
-                        d.p_put(&object, key, value.to_scalar())?;
-                    }
+                    d.p_put_attrs(&name, &changed)?;
                 }
                 for (text, splice) in &splices {
                     d.p_text_splice(text, splice.at, splice.delete, &splice.insert)?;
                 }
                 d.pending_object(&name);
                 if let Some(m) = opening {
-                    d.step_maps.push(Some(Touched {
-                        old: (m, m),
-                        new: (m, m),
-                        replace: false,
-                        outside: false,
-                        field: 0,
-                    }));
+                    d.step_maps.push(Some(Touched::kept((m, m))));
                 }
                 Ok(())
             })
@@ -513,9 +493,7 @@ impl Document {
         let copy = copy_attrs.then(|| self.copied_instance_object(container));
         self.rewrite_markers(writes, |d| {
             if let Some(copy) = &copy {
-                let root = d.objects_root()?;
-                d.p_put_object(&root, renamed, copy)?;
-                d.pending_object(renamed);
+                d.p_put_side_object(renamed, copy)?;
             }
             Ok(())
         })

@@ -343,12 +343,7 @@ pub struct FragmentBuilder {
 impl FragmentBuilder {
     /// A new block of `kind`, empty until its runs are added.
     pub fn block(&mut self, kind: impl Into<Block>) -> &mut RunsBuilder {
-        let index = self.blocks.len();
-        self.blocks.push(RunsBuilder {
-            block: kind.into(),
-            runs: Vec::new(),
-        });
-        &mut self.blocks[index]
+        push_block(&mut self.blocks, kind.into())
     }
 
     /// A new paragraph.
@@ -536,12 +531,7 @@ pub struct CellBuilder {
 impl CellBuilder {
     /// A new block of `kind` in the cell, empty until its runs are added.
     pub fn block(&mut self, kind: impl Into<Block>) -> &mut RunsBuilder {
-        let index = self.blocks.len();
-        self.blocks.push(RunsBuilder {
-            block: kind.into(),
-            runs: Vec::new(),
-        });
-        &mut self.blocks[index]
+        push_block(&mut self.blocks, kind.into())
     }
 
     /// A new paragraph in the cell.
@@ -572,6 +562,15 @@ impl CellBuilder {
         self.width = Some(pixels);
         self
     }
+}
+
+fn push_block(blocks: &mut Vec<RunsBuilder>, block: Block) -> &mut RunsBuilder {
+    let index = blocks.len();
+    blocks.push(RunsBuilder {
+        block,
+        runs: Vec::new(),
+    });
+    &mut blocks[index]
 }
 
 /// One annotation of a fragment being built, for the runs that carry it.

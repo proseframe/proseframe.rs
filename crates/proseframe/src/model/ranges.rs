@@ -46,10 +46,6 @@ pub fn saved_range_cursors(value: &str) -> Option<(Cursor, Cursor)> {
     Some((start.parse().ok()?, end.parse().ok()?))
 }
 
-fn parse(value: &str) -> Option<(Cursor, Cursor)> {
-    saved_range_cursors(value)
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct StandsFor {
     value: String,
@@ -68,12 +64,14 @@ fn value_of(start: &Cursor, end: &Cursor) -> String {
 }
 
 pub(crate) fn cursor_ids(value: &str) -> impl Iterator<Item = String> {
-    parse(value).into_iter().flat_map(|(start, end)| {
-        [start, end].into_iter().filter_map(|cursor| match cursor {
-            Cursor::At(id, _) => Some(id.as_str().to_owned()),
-            Cursor::Start | Cursor::End => None,
+    saved_range_cursors(value)
+        .into_iter()
+        .flat_map(|(start, end)| {
+            [start, end].into_iter().filter_map(|cursor| match cursor {
+                Cursor::At(id, _) => Some(id.as_str().to_owned()),
+                Cursor::Start | Cursor::End => None,
+            })
         })
-    })
 }
 
 impl Document {
@@ -172,7 +170,7 @@ impl Document {
     }
 
     fn resolve_saved(&self, value: &str) -> Option<Range> {
-        let (start, end) = parse(value)?;
+        let (start, end) = saved_range_cursors(value)?;
         let start = self.stored_position(&start)?;
         let end = self.stored_position(&end)?;
         Some(Range::new(start, end.max(start)))
@@ -212,14 +210,14 @@ impl Document {
     }
 
     pub(crate) fn current_saved_value(&self, value: &str) -> Option<String> {
-        let (start, end) = parse(value)?;
+        let (start, end) = saved_range_cursors(value)?;
         Some(value_of(&self.kept(&start), &self.kept(&end)))
     }
 
     fn stands_for(&self, key: &str, stored: &str) -> Option<(Cursor, Cursor)> {
         match self.undo.saved_ranges.get(key) {
             Some(was) if was.value == stored => Some((was.start.clone(), was.end.clone())),
-            _ => parse(stored),
+            _ => saved_range_cursors(stored),
         }
     }
 
@@ -248,7 +246,7 @@ impl Document {
         key: &str,
         old: &str,
     ) -> Result<()> {
-        match parse(old) {
+        match saved_range_cursors(old) {
             Some(cursors) => self.put_saved_value(root, key, cursors),
             None => self.p_put(root, key, Scalar::Str(old.to_owned())),
         }

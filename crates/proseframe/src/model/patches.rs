@@ -395,7 +395,7 @@ impl Document {
     }
 
     fn patch_in_objects(&self, patch: &Patch) -> Option<Option<String>> {
-        for root in self.objects_roots_for_patches() {
+        for root in self.object_roots() {
             if patch.obj == root {
                 return Some(match &patch.action {
                     PatchAction::PutMap { key, .. }

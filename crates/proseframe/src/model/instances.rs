@@ -297,3 +297,13 @@ impl FromIterator<(String, ObjectValue)> for Payload {
         Payload(iter.into_iter().collect())
     }
 }
+
+pub(crate) fn sort_by_place<T>(
+    items: &mut [T],
+    place: impl Fn(&T) -> (Option<crate::model::range::Range>, &InstanceId),
+) {
+    items.sort_by(|a, b| {
+        let ((ra, a), (rb, b)) = (place(a), place(b));
+        (ra.is_none(), ra.map(|r| r.start), a).cmp(&(rb.is_none(), rb.map(|r| r.start), b))
+    });
+}

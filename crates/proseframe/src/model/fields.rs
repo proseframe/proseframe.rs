@@ -260,13 +260,7 @@ impl Document {
         /// [`ModelError::Unsupported`] on a store without field texts, and the
         /// store's error.
         fn object_put_text(&mut self, path: &[&str], initial: &str) -> Result<()> {
-            let (owner, key) = self.writable_path(path)?;
-            let object = path[0].to_owned();
-            self.record(|d| {
-                d.p_put_object(&owner, &key, &crate::store::Value::Text(initial.to_owned()))?;
-                d.pending_object(&object);
-                Ok(())
-            })
+            self.write_path(path, &crate::store::Value::Text(initial.to_owned()))
         }
     }
 

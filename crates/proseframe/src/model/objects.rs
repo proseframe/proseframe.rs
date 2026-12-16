@@ -73,7 +73,8 @@ use crate::store::{At, Entry, Kind, ObjectId, Value};
 
 use crate::model::document::Document;
 use crate::model::error::{ModelError, Result};
-use crate::model::schema::AttrValue;
+use crate::model::range::Range;
+use crate::model::schema::{AttrSpec, AttrValue};
 
 const OBJECTS: &str = "objects";
 
@@ -182,7 +183,7 @@ impl Document {
     /// roots holds is still listed.
     pub fn object_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
-            .objects_roots()
+            .object_roots()
             .iter()
             .flat_map(|root| self.store.keys(root))
             .collect();
@@ -234,12 +235,7 @@ impl Document {
                     "a side object named {name} already exists"
                 )));
             }
-            self.record(|d| {
-                let root = d.objects_root()?;
-                d.p_put_object(&root, name, &empty_map())?;
-                d.pending_object(name);
-                Ok(())
-            })
+            self.record(|d| d.p_put_side_object(name, &Value::empty_map()).map(drop))
         }
     }
 
@@ -273,14 +269,7 @@ impl Document {
         /// [`ModelError::Invariant`] when the path does not lead
         /// to a map (or, for the list calls, a list), and the store's error.
         fn object_put(&mut self, path: &[&str], value: impl Into<AttrValue>) -> Result<()> {
-            let value = value.into().to_scalar();
-            let (owner, key) = self.writable(path)?;
-            let object = object_name(path);
-            self.record(|d| {
-                d.p_put(&owner, &key, value)?;
-                d.pending_object(&object);
-                Ok(())
-            })
+            self.write_path(path, &Value::Scalar(value.into().to_scalar()))
         }
     }
 
@@ -292,13 +281,7 @@ impl Document {
         /// [`ModelError::Invariant`] when the path does not lead
         /// to a map (or, for the list calls, a list), and the store's error.
         fn object_put_map(&mut self, path: &[&str]) -> Result<()> {
-            let (owner, key) = self.writable(path)?;
-            let object = object_name(path);
-            self.record(|d| {
-                d.p_put_object(&owner, &key, &empty_map())?;
-                d.pending_object(&object);
-                Ok(())
-            })
+            self.write_path(path, &Value::empty_map())
         }
     }
 
@@ -310,13 +293,7 @@ impl Document {
         /// [`ModelError::Invariant`] when the path does not lead
         /// to a map (or, for the list calls, a list), and the store's error.
         fn object_put_list(&mut self, path: &[&str]) -> Result<()> {
-            let (owner, key) = self.writable(path)?;
-            let object = object_name(path);
-            self.record(|d| {
-                d.p_put_object(&owner, &key, &empty_list())?;
-                d.pending_object(&object);
-                Ok(())
-            })
+            self.write_path(path, &Value::empty_list())
         }
     }
 
@@ -340,6 +317,21 @@ impl Document {
             }
             self.grouped(|d| d.object_set_inner(path, value))
         }
+    }
+
+    pub(crate) fn write_path(&mut self, path: &[&str], value: &Value) -> Result<()> {
+        let (owner, key) = self.writable(path)?;
+        let object = path[0];
+        self.record(|d| {
+            match value {
+                Value::Scalar(scalar) => d.p_put(&owner, &key, scalar.clone())?,
+                value => {
+                    d.p_put_object(&owner, &key, value)?;
+                }
+            }
+            d.pending_object(object);
+            Ok(())
+        })
     }
 
     fn object_set_inner(&mut self, path: &[&str], value: &ObjectValue) -> Result<()> {
@@ -377,10 +369,10 @@ impl Document {
             if self.store.get(&owner, At::Key(key.as_str())).is_none() {
                 return Ok(false);
             }
-            let object = object_name(path);
+            let object = path[0];
             self.record(|d| {
                 d.p_delete_key(&owner, &key)?;
-                d.pending_object(&object);
+                d.pending_object(object);
                 Ok(true)
             })
         }
@@ -455,21 +447,13 @@ impl Document {
     }
 
     pub(crate) fn object_roots_holding(&self, name: &str) -> Vec<ObjectId> {
-        self.objects_roots()
+        self.object_roots()
             .into_iter()
             .filter(|root| self.store.get(root, At::Key(name)).is_some())
             .collect()
     }
 
-    pub(crate) fn objects_roots_for_patches(&self) -> Vec<ObjectId> {
-        self.objects_roots()
-    }
-
     pub(crate) fn object_roots(&self) -> Vec<ObjectId> {
-        self.objects_roots()
-    }
-
-    fn objects_roots(&self) -> Vec<ObjectId> {
         let root = ObjectId::root();
         let mut roots = Vec::new();
         if let Some(Entry::Object(id, Kind::Map)) = self.store.get(&root, At::Key(OBJECTS)) {
@@ -486,10 +470,10 @@ impl Document {
     }
 
     pub(crate) fn objects_root(&mut self) -> Result<ObjectId> {
-        if let Some(id) = self.objects_roots().into_iter().next() {
+        if let Some(id) = self.object_roots().into_iter().next() {
             return Ok(id);
         }
-        self.p_put_object(&ObjectId::root(), OBJECTS, &empty_map())
+        self.p_put_object(&ObjectId::root(), OBJECTS, &Value::empty_map())
     }
 
     pub(crate) fn object_map_for_write(&mut self, name: &str) -> Result<ObjectId> {
@@ -498,15 +482,107 @@ impl Document {
         {
             return Ok(id);
         }
+        self.p_put_side_object(name, &Value::empty_map())
+    }
+
+    pub(crate) fn p_put_side_object(&mut self, name: &str, value: &Value) -> Result<ObjectId> {
         let root = self.objects_root()?;
-        let id = self.p_put_object(&root, name, &empty_map())?;
+        let id = self.p_put_object(&root, name, value)?;
         self.pending_object(name);
         Ok(id)
     }
 
+    pub(crate) fn write_object_key(
+        &mut self,
+        name: &str,
+        key: &str,
+        value: &ObjectValue,
+    ) -> Result<()> {
+        if !self.has_object(name) {
+            self.create_object(name)?;
+        }
+        self.object_set(&[name, key], value)
+    }
+
+    pub(crate) fn remove_instances(
+        &mut self,
+        names: Vec<String>,
+        mut deletions: Vec<Range>,
+    ) -> Result<()> {
+        let takes: Vec<(String, Option<Range>, Vec<ObjectId>)> = names
+            .into_iter()
+            .map(|name| {
+                let extent = self.cache.stored_extent(&name, &self.schema);
+                let roots = self.object_roots_holding(&name);
+                (name, extent, roots)
+            })
+            .collect();
+        deletions.sort_by_key(|range| range.start);
+        self.record(|d| {
+            for (name, extent, _) in &takes {
+                if let Some(extent) = extent {
+                    d.p_mark(*extent, name, None)?;
+                }
+            }
+            for range in deletions.into_iter().rev() {
+                d.p_delete(range.start, range.len())?;
+            }
+            for (name, _, roots) in &takes {
+                for root in roots {
+                    d.p_delete_key(root, name)?;
+                }
+                d.pending_object(name);
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn object_attrs(
+        &self,
+        name: &str,
+        specs: Option<&[AttrSpec]>,
+    ) -> BTreeMap<String, AttrValue> {
+        let stored = self.object_scalars(name);
+        let Some(specs) = specs else {
+            return stored;
+        };
+        specs
+            .iter()
+            .filter_map(|attr| {
+                let value = stored.get(&attr.key).or(attr.default.as_ref())?;
+                Some((attr.key.clone(), value.clone()))
+            })
+            .collect()
+    }
+
+    pub(crate) fn changed_attrs<'a>(
+        &self,
+        name: &str,
+        attrs: &'a BTreeMap<String, AttrValue>,
+    ) -> Vec<(&'a String, &'a AttrValue)> {
+        let fresh = !self.has_object(name);
+        let stored = self.object_scalars(name);
+        attrs
+            .iter()
+            .filter(|(key, value)| fresh || stored.get(*key) != Some(*value))
+            .collect()
+    }
+
+    pub(crate) fn p_put_attrs(
+        &mut self,
+        name: &str,
+        attrs: &[(&String, &AttrValue)],
+    ) -> Result<()> {
+        let object = self.object_map_for_write(name)?;
+        for (key, value) in attrs {
+            self.p_put(&object, key, value.to_scalar())?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn object_scalars(&self, name: &str) -> BTreeMap<String, AttrValue> {
         let mut out = BTreeMap::new();
-        for root in self.objects_roots() {
+        for root in self.object_roots() {
             for map in self.maps_at(&root, name) {
                 for (key, value) in self.read_map(&map) {
                     if let ObjectValue::Scalar(value) = value {
@@ -528,7 +604,7 @@ impl Document {
 
     fn resolve_path<'a>(&self, path: &'a [&'a str]) -> Option<(ObjectId, &'a str)> {
         let mut for_a_write = None;
-        for root in self.objects_roots() {
+        for root in self.object_roots() {
             let Some((owner, last)) = self.walk(&root, path) else {
                 continue;
             };
@@ -552,12 +628,8 @@ impl Document {
         Some((current, last))
     }
 
-    pub(crate) fn writable_path(&mut self, path: &[&str]) -> Result<(ObjectId, String)> {
-        self.writable(path)
-    }
-
     pub(crate) fn object_maps(&self, name: &str) -> Vec<ObjectId> {
-        self.objects_roots()
+        self.object_roots()
             .iter()
             .flat_map(|root| self.maps_at(root, name))
             .collect()
@@ -616,18 +688,6 @@ impl Document {
     pub(crate) fn pending_object(&mut self, name: &str) {
         self.pending.note_object(name);
     }
-}
-
-fn empty_map() -> Value {
-    Value::empty_map()
-}
-
-fn empty_list() -> Value {
-    Value::empty_list()
-}
-
-fn object_name(path: &[&str]) -> String {
-    path.first().copied().unwrap_or_default().to_owned()
 }
 
 fn no_such_path(path: &[&str], why: &str) -> ModelError {

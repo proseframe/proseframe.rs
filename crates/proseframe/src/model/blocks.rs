@@ -739,13 +739,8 @@ impl Document {
         self.step_maps.truncate(maps_before);
         if let Some(m) = at {
             let mut touch = |range: (usize, usize)| {
-                self.step_maps.push(Some(crate::model::undo::Touched {
-                    old: range,
-                    new: range,
-                    replace: false,
-                    outside: false,
-                    field: 0,
-                }))
+                self.step_maps
+                    .push(Some(crate::model::undo::Touched::kept(range)))
             };
             if old_wrappers != new_wrappers {
                 touch((m, m));

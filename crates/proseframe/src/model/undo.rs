@@ -432,6 +432,18 @@ pub(crate) struct Touched {
     pub(crate) field: u32,
 }
 
+impl Touched {
+    pub(crate) fn kept(range: (usize, usize)) -> Touched {
+        Touched {
+            old: range,
+            new: range,
+            replace: false,
+            outside: false,
+            field: 0,
+        }
+    }
+}
+
 pub(crate) type StepMap = Option<Touched>;
 
 #[derive(Clone, Debug)]
@@ -2192,13 +2204,7 @@ impl Document {
             return;
         }
         let range = if chain { (m, m) } else { (m, m + 1) };
-        self.step_maps.push(Some(Touched {
-            old: range,
-            new: range,
-            replace: false,
-            outside: false,
-            field: 0,
-        }));
+        self.step_maps.push(Some(Touched::kept(range)));
     }
 
     fn old_value(&self, obj: &ObjectId, key: &str) -> Result<(Option<Value>, Option<IdTree>)> {

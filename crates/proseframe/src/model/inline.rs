@@ -191,7 +191,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::store::{Map, ObjectId, Scalar, Value};
+use crate::store::{Map, Scalar, Value};
 
 use crate::model::atoms::SENTINEL_STR;
 use crate::model::content::{HARD_BREAK, TEXT};
@@ -828,6 +828,12 @@ impl Document {
         Ok(())
     }
 
+    fn code_at(&self, pos: usize) -> bool {
+        self.schema
+            .block(&self.block_at(pos).block.type_name)
+            .is_some_and(|spec| spec.code_like)
+    }
+
     fn inline_object(attrs: &BTreeMap<String, AttrValue>) -> Value {
         let map: Map = attrs
             .iter()
@@ -1019,10 +1025,7 @@ impl Document {
             return Ok(());
         }
         self.check_text_allowed(pos.saturating_sub(1))?;
-        let code = self
-            .schema
-            .block(&self.block_at(pos).block.type_name)
-            .is_some_and(|spec| spec.code_like);
+        let code = self.code_at(pos);
         let types = self.item_types(content, code)?;
         self.check_inline_edit(Range::new(pos, pos), &types)
     }
@@ -1095,9 +1098,7 @@ impl Document {
         self.p_insert_text(pos, PAIR)?;
         self.mark_token(pos, &name, TokenRole::Open)?;
         self.mark_token(pos + 1, &name, TokenRole::Close)?;
-        let root = self.objects_root()?;
-        self.p_put_object(&root, &name, &Self::inline_object(attrs))?;
-        self.pending_object(&name);
+        self.p_put_side_object(&name, &Self::inline_object(attrs))?;
         let at = self.p_insert_items(pos + 1, content, taken)?;
         debug_assert_eq!(at, pos + 1 + content.len());
         Ok((id, at + 1))
@@ -1172,34 +1173,28 @@ impl Document {
         let Some(parent) = Self::innermost_holding(&trees, range) else {
             return Ok(());
         };
-        if self.content_expr(parent.family()).is_none()
-            || !self.content_fits(&self.cache, &parent, None)
-        {
-            return Ok(());
-        }
-        let deleted = [range];
         let edit = ContentEdit {
-            deleted: &deleted,
+            deleted: &[range],
             at: range.start,
             insert,
         };
-        if self.content_fits(&self.cache, &parent, Some(&edit)) {
+        self.keeps_fitting(&parent, &edit)
+    }
+
+    fn keeps_fitting(&self, node: &InlineRef, edit: &ContentEdit<'_>) -> Result<()> {
+        if !self.content_fits(&self.cache, node, None)
+            || self.content_fits(&self.cache, node, Some(edit))
+        {
             return Ok(());
         }
-        Err(ModelError::InlineContent {
-            family: parent.family().to_owned(),
-            id: Some(parent.id),
-        })
+        Err(refused(node))
     }
 
     pub(crate) fn check_text_edit(&self, range: Range, text: &str) -> Result<()> {
         if !self.schema.has_content_rules() {
             return Ok(());
         }
-        let code = self
-            .schema
-            .block(&self.block_at(range.start).block.type_name)
-            .is_some_and(|spec| spec.code_like);
+        let code = self.code_at(range.start);
         let mut types = Vec::new();
         text_types(text, code, &mut types);
         self.check_inline_edit(range, &types)
@@ -1278,10 +1273,7 @@ impl Document {
                 .inline(parent.family())
                 .is_some_and(|spec: &InlineSpec| spec.when_empty == WhenEmpty::Remove);
             if !(removes && self.covers_content(&parent, range)) {
-                return Err(ModelError::InlineContent {
-                    family: parent.family().to_owned(),
-                    id: Some(parent.id),
-                });
+                return Err(refused(&parent));
             }
             range = parent.range();
         }
@@ -1370,28 +1362,16 @@ impl Document {
             let keep = fewest_kept(&candidates, |keep| {
                 fits(&without_positions(&pieces, &kept_positions(keep)))
             })
-            .ok_or_else(|| ModelError::InlineContent {
-                family: node.family().to_owned(),
-                id: Some(node.id.clone()),
-            })?;
+            .ok_or_else(|| refused(node))?;
             pieces = without_positions(&pieces, &kept_positions(&keep));
         }
-        if rules
-            && let Some(parent) = Self::innermost_holding(&trees, range)
-            && self.content_expr(parent.family()).is_some()
-            && self.content_fits(&self.cache, &parent, None)
-        {
+        if rules && let Some(parent) = Self::innermost_holding(&trees, range) {
             let edit = ContentEdit {
                 deleted: &pieces,
                 at: range.start,
                 insert: &[],
             };
-            if !self.content_fits(&self.cache, &parent, Some(&edit)) {
-                return Err(ModelError::InlineContent {
-                    family: parent.family().to_owned(),
-                    id: Some(parent.id),
-                });
-            }
+            self.keeps_fitting(&parent, &edit)?;
         }
         Ok((range, pieces))
     }
@@ -1403,10 +1383,7 @@ impl Document {
         if !self.content_fits(&self.cache, node, None) {
             return true;
         }
-        let code = self
-            .schema
-            .block(&self.block_at(node.open).block.type_name)
-            .is_some_and(|spec| spec.code_like);
+        let code = self.code_at(node.open);
         let (mut before, mut after) = (Vec::new(), Vec::new());
         for child in self.inline_children(node) {
             match child {
@@ -1455,27 +1432,15 @@ impl Document {
         let Some(parent) = Self::innermost_holding(&trees, node.range()) else {
             return Ok(());
         };
-        if self.content_expr(parent.family()).is_none()
-            || !self.content_fits(&self.cache, &parent, None)
-        {
-            return Ok(());
-        }
-        let deleted = [
-            Range::new(node.open, node.open + 1),
-            Range::new(node.close, node.close + 1),
-        ];
         let edit = ContentEdit {
-            deleted: &deleted,
+            deleted: &[
+                Range::new(node.open, node.open + 1),
+                Range::new(node.close, node.close + 1),
+            ],
             at: node.open,
             insert: &[],
         };
-        if self.content_fits(&self.cache, &parent, Some(&edit)) {
-            return Ok(());
-        }
-        Err(ModelError::InlineContent {
-            family: parent.family().to_owned(),
-            id: Some(parent.id),
-        })
+        self.keeps_fitting(&parent, &edit)
     }
 
     pub(crate) fn separate_split_inline(
@@ -1594,9 +1559,7 @@ impl Document {
             }
         }
         for (name, attrs) in objects {
-            let root = self.objects_root()?;
-            self.p_put_object(&root, &name, &Self::inline_object(&attrs))?;
-            self.pending_object(&name);
+            self.p_put_side_object(&name, &Self::inline_object(&attrs))?;
         }
         Ok(made)
     }
@@ -1672,10 +1635,7 @@ impl Document {
                 d.mark_token(range.end, &name, TokenRole::Close)?;
                 d.p_insert_text(range.start, SENTINEL_STR)?;
                 d.mark_token(range.start, &name, TokenRole::Open)?;
-                let root = d.objects_root()?;
-                d.p_put_object(&root, &name, &object)?;
-                d.pending_object(&name);
-                Ok(())
+                d.p_put_side_object(&name, &object).map(drop)
             })?;
             Ok(id)
         }
@@ -1749,22 +1709,8 @@ impl Document {
                     })
                 }
                 InlineRepair::Unwrap => {
-                    let mut deletions: Vec<usize> =
-                        [tokens.open, tokens.close].into_iter().flatten().collect();
-                    deletions.sort_unstable();
-                    self.record(|d| {
-                        if let Some(extent) = extent {
-                            d.p_mark(extent, &name, None)?;
-                        }
-                        for pos in deletions.into_iter().rev() {
-                            d.p_delete(pos, 1)?;
-                        }
-                        for root in &roots {
-                            d.p_delete_key(root, &name)?;
-                        }
-                        d.pending_object(&name);
-                        Ok(())
-                    })
+                    let tokens = [tokens.open, tokens.close].into_iter().flatten();
+                    self.remove_instances(vec![name], tokens.map(|pos| Range::new(pos, pos + 1)).collect())
                 }
                 InlineRepair::Remove => {
                     let (span, stray) = match trees.node(id) {
@@ -1778,36 +1724,8 @@ impl Document {
                     if let Some(span) = span {
                         names.extend(self.instances_within(&trees, id, span));
                     }
-                    let takes: Vec<(String, Option<Range>, Vec<ObjectId>)> = names
-                        .into_iter()
-                        .map(|name| {
-                            let extent = self.cache.stored_extent(&name, &self.schema);
-                            let roots = self.object_roots_holding(&name);
-                            (name, extent, roots)
-                        })
-                        .collect();
-                    let mut deletions: Vec<Range> = span
-                        .into_iter()
-                        .chain(stray.map(|pos| Range::new(pos, pos + 1)))
-                        .collect();
-                    deletions.sort_by_key(|range| range.start);
-                    self.record(|d| {
-                        for (name, extent, _) in &takes {
-                            if let Some(extent) = extent {
-                                d.p_mark(*extent, name, None)?;
-                            }
-                        }
-                        for range in deletions.into_iter().rev() {
-                            d.p_delete(range.start, range.len())?;
-                        }
-                        for (name, _, roots) in &takes {
-                            for root in roots {
-                                d.p_delete_key(root, name)?;
-                            }
-                            d.pending_object(name);
-                        }
-                        Ok(())
-                    })
+                    let stray = stray.map(|pos| Range::new(pos, pos + 1));
+                    self.remove_instances(names, span.into_iter().chain(stray).collect())
                 }
             }
         }
@@ -1874,17 +1792,11 @@ impl Document {
     /// does not declare, the stored keys as they are. A broken or
     /// dangling instance's are read the same way.
     pub fn inline_attrs(&self, id: &InstanceId) -> BTreeMap<String, AttrValue> {
-        let stored = self.object_scalars(&id.stored_name());
-        let Some(spec) = self.schema.inline(id.family()) else {
-            return stored;
-        };
-        spec.attrs
-            .iter()
-            .filter_map(|attr| {
-                let value = stored.get(&attr.key).or(attr.default.as_ref())?;
-                Some((attr.key.clone(), value.clone()))
-            })
-            .collect()
+        let specs = self
+            .schema
+            .inline(id.family())
+            .map(|spec| spec.attrs.as_slice());
+        self.object_attrs(&id.stored_name(), specs)
     }
 
     pub_for_internals_item! {
@@ -1918,33 +1830,19 @@ impl Document {
             self.schema
                 .validate_inline_attrs(id.family(), attrs, false)
                 .map_err(ModelError::Schema)?;
-            let stored = self.object_scalars(&name);
-            let changed: Vec<(&String, &AttrValue)> = attrs
-                .iter()
-                .filter(|(key, value)| fresh || stored.get(*key) != Some(*value))
-                .collect();
+            let changed = self.changed_attrs(&name, attrs);
             if changed.is_empty() && !fresh {
                 return Ok(());
             }
             self.record(|d| {
                 if fresh {
-                    let root = d.objects_root()?;
-                    d.p_put_object(&root, &name, &Self::inline_object(attrs))?;
+                    d.p_put_side_object(&name, &Self::inline_object(attrs))?;
                 } else {
-                    let object = d.object_map_for_write(&name)?;
-                    for (key, value) in &changed {
-                        d.p_put(&object, key, value.to_scalar())?;
-                    }
+                    d.p_put_attrs(&name, &changed)?;
+                    d.pending_object(&name);
                 }
-                d.pending_object(&name);
                 if let Some(open) = tokens.open {
-                    d.step_maps.push(Some(Touched {
-                        old: (open, open + 1),
-                        new: (open, open + 1),
-                        replace: false,
-                        outside: false,
-                        field: 0,
-                    }));
+                    d.step_maps.push(Some(Touched::kept((open, open + 1))));
                 }
                 Ok(())
             })
@@ -2125,6 +2023,13 @@ impl Document {
     pub fn inline_problems_uncached(&self) -> Result<Vec<InlineProblem>> {
         let fresh = SpanCache::rebuild(self.store.as_ref(), &self.schema)?;
         Ok(self.inline_problems_from(&fresh))
+    }
+}
+
+fn refused(node: &InlineRef) -> ModelError {
+    ModelError::InlineContent {
+        family: node.family().to_owned(),
+        id: Some(node.id.clone()),
     }
 }
 
