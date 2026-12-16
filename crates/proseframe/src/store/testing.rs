@@ -2211,6 +2211,17 @@ pub fn patches_are_collected_only_between_begin_log_and_take(store: &mut dyn Sto
     assert_eq!(store.version(), v);
 }
 
+fn replay_field_text(store: &dyn Store, f: &ObjectId, before: &str, patches: &[Patch]) -> String {
+    let path = store.path_of(f);
+    let mut mirror = Mirror::default();
+    mirror.texts.insert(f.clone(), before.chars().collect());
+    for patch in patches.iter().filter(|p| p.obj == *f) {
+        assert_eq!(Some(&patch.path), path.as_ref(), "the field's path");
+        mirror.apply_to_text(patch);
+    }
+    mirror.texts[f].iter().collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Slot {
     Char(char, MarkSet),
@@ -3233,22 +3244,7 @@ pub fn a_field_texts_patches_land_on_the_field(store: &mut dyn Store) {
             if key == "label" && *id == f),
         "{created:?}"
     );
-    let path = store.path_of(&f).unwrap();
-    let mut replay: Vec<char> = Vec::new();
-    for p in patches.iter().filter(|p| p.obj == f) {
-        assert_eq!(p.path, path, "the field's path");
-        match &p.action {
-            PatchAction::SpliceText { index, text, marks } => {
-                assert!(marks.is_empty(), "a field text holds no marks");
-                replay.splice(*index..*index, text.chars());
-            }
-            PatchAction::DeleteSeq { index, len } => {
-                replay.drain(*index..*index + *len);
-            }
-            other => panic!("not a text patch: {other:?}"),
-        }
-    }
-    assert_eq!(replay.iter().collect::<String>(), ">hello world");
+    assert_eq!(replay_field_text(store, &f, "", &patches), ">hello world");
     assert!(
         patches.iter().all(|p| p.obj == f || p.obj == side),
         "nothing else changed: {patches:#?}"
@@ -3434,7 +3430,7 @@ pub fn a_merged_field_edit_is_patched_on_the_field(store: &mut dyn Store) {
     let alt = object_id(&*other, &side, "alt");
     other.text_object_splice(&alt, 0, 0, "new").unwrap();
     other.commit();
-    let before: Vec<char> = store.text_object_read(&f).unwrap().chars().collect();
+    let before = store.text_object_read(&f).unwrap();
     store.begin_log();
     store.merge(&mut *other).unwrap();
     let patches = store.take_patches();
@@ -3444,20 +3440,7 @@ pub fn a_merged_field_edit_is_patched_on_the_field(store: &mut dyn Store) {
             .any(|p| matches!(p.action, PatchAction::Reset)),
         "a field edit is no reset: {patches:#?}"
     );
-    let mut replay = before;
-    for p in patches.iter().filter(|p| p.obj == f) {
-        assert_eq!(Some(p.path.clone()), store.path_of(&f));
-        match &p.action {
-            PatchAction::SpliceText { index, text, .. } => {
-                replay.splice(*index..*index, text.chars());
-            }
-            PatchAction::DeleteSeq { index, len } => {
-                replay.drain(*index..*index + *len);
-            }
-            other => panic!("not a text patch: {other:?}"),
-        }
-    }
-    assert_eq!(replay.iter().collect::<String>(), "a🌍XYcd");
+    assert_eq!(replay_field_text(store, &f, &before, &patches), "a🌍XYcd");
     assert_eq!(store.text_object_read(&f).unwrap(), "a🌍XYcd");
     assert!(
         patches.iter().any(|p| p.obj == side),
