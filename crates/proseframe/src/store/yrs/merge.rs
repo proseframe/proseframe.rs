@@ -41,7 +41,7 @@ impl YrsStore {
             });
         }
         let applied = updates.into_iter().try_fold(false, |changed, update| {
-            self.write(|txn| -> Result<bool> {
+            self.apply(|txn| -> Result<bool> {
                 txn.apply_update(update).map_err(yerr)?;
                 Ok(changed || !txn.insert_set().is_empty() || !txn.delete_set().is_empty())
             })

@@ -56,6 +56,13 @@ impl Versions {
         }
     }
 
+    pub(super) fn forget_deletes(&mut self, ds: &IdSet) {
+        if !ds.is_empty() {
+            self.pending = self.pending.diff(ds);
+            self.deleted = self.deleted.diff(ds);
+        }
+    }
+
     pub(super) fn deleted(&self) -> &IdSet {
         &self.deleted
     }
