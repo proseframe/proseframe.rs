@@ -50,8 +50,6 @@
 //! bracket from another face than its letters is drawn unmirrored.
 
 pub mod a11y;
-#[cfg(feature = "internals")]
-mod binding;
 pub mod clipboard;
 mod doors;
 pub mod fonts;
@@ -62,8 +60,6 @@ pub mod shaper;
 mod toolkit;
 mod widget;
 
-#[cfg(feature = "internals")]
-pub use binding::TextBinding;
 pub use doors::{WidgetNodes, WidgetStyleMut};
 pub use node::EguiNodeView;
 pub use widget::EditorWidget;

@@ -61,8 +61,6 @@
 //! work is [`crate::extension::frame`]'s.
 
 pub(crate) mod a11y;
-#[cfg(feature = "internals")]
-mod binding;
 pub mod block_drag;
 mod compat;
 pub mod convert;

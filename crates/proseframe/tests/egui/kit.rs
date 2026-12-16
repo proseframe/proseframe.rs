@@ -1,7 +1,7 @@
 use proseframe::adapter::front_end::FrontEnd;
 use proseframe::document::Feature;
+use proseframe::egui::EditorWidget;
 use proseframe::egui::shaper::EguiLine;
-use proseframe::egui::{EditorWidget, TextBinding};
 use proseframe::engine::{Command, Editor, Keystroke, Outcome};
 use proseframe::extension::layout::DocumentLayout;
 use proseframe::extension::shaper::Shaper;
@@ -11,13 +11,13 @@ use proseframe::view::clock::ManualClock;
 use proseframe::view::theme::Theme;
 
 use crate::egui::common::{PIXELS_PER_POINT, context};
-use crate::front_end_kit::{self, Driver, Same, Second};
+use crate::front_end_kit::{self, Driver, FieldLink, Same, Second};
 
 struct EguiDriver {
     ctx: egui::Context,
     views: Vec<(proseframe::Document<Same>, EditorWidget)>,
     current: usize,
-    binding: Option<TextBinding>,
+    link: Option<FieldLink>,
     clock: ManualClock,
     size: (f32, f32),
     time: f64,
@@ -31,7 +31,7 @@ impl EguiDriver {
             ctx: context(),
             views: Vec::new(),
             current: 0,
-            binding: None,
+            link: None,
             clock: ManualClock::new(0),
             size: front_end_kit::SIZE,
             time: 1.0,
@@ -82,10 +82,8 @@ impl EguiDriver {
                 }
             }
         });
-        if let (Some(binding), [(_, outer), (_, field)]) =
-            (&mut self.binding, self.views.as_mut_slice())
-        {
-            binding.update(outer, field).unwrap();
+        if let (Some(link), [_, (_, field)]) = (&self.link, self.views.as_mut_slice()) {
+            link.sync(&field.take_forwarded());
         }
         output.textures_delta.clear();
         self.changed += usize::from(changed);
@@ -156,7 +154,7 @@ impl Driver for EguiDriver {
         widget.front_end_mut().set_clock(self.clock.clone());
         self.views = vec![(doc, widget)];
         self.current = 0;
-        self.binding = None;
+        self.link = None;
         self.size = size;
         self.frame();
         self.frame();
@@ -167,8 +165,8 @@ impl Driver for EguiDriver {
         let mut widget = EditorWidget::new(doc.clone(), &self.ctx).id_salt("second");
         widget.front_end_mut().set_clock(self.clock.clone());
         widget.autofocus = false;
+        self.link = attr.map(|attr| FieldLink::new(&self.views[0].0, &doc, attr));
         self.views.push((doc, widget));
-        self.binding = attr.map(TextBinding::new);
         self.frame();
         self.frame();
     }

@@ -224,11 +224,6 @@ impl EditorWidget {
         self.bound(|bound| f(bound.editor))
     }
 
-    #[cfg(feature = "internals")]
-    pub(crate) fn with_engine<R>(&mut self, f: impl FnOnce(&mut Editor) -> R) -> R {
-        self.bound(|bound| f(bound.editor))
-    }
-
     /// Make the widget's egui id from `salt` within the `Ui` it is shown
     /// in, as `TextEdit::id_salt` does.
     ///

@@ -27,7 +27,7 @@ use proseframe::view::theme::Theme;
 use proseframe::view::typography::Typography;
 
 use crate::focus::focus;
-use crate::front_end_kit::{self, Driver, Same, Second};
+use crate::front_end_kit::{self, Driver, FieldLink, Same, Second};
 use proseframe::extension::ViewGeometry;
 
 struct Root {
@@ -202,11 +202,25 @@ impl Driver for GpuiDriver<'_> {
     fn open_second(&mut self, second: Second) {
         let opened = self.opened();
         let (doc, attr) = front_end_kit::second(second, &opened.clock);
-        let outer = opened.view();
-        let view = opened.mount(doc);
+        let (outer, outer_doc) = (opened.view(), opened.doc().clone());
+        let view = opened.mount(doc.clone());
         if let Some(attr) = attr {
+            let link = Rc::new(FieldLink::new(&outer_doc, &doc, attr));
+            let inward = link.clone();
             opened.cx.update(|_, cx| {
-                view.update(cx, |field, cx| field.bind_text(&outer, attr, cx));
+                cx.subscribe(&view, move |_, event: &EditorEvent, _| match event {
+                    EditorEvent::Changed => link.sync(&[]),
+                    EditorEvent::ForwardUndo => link.sync(&[Command::Undo]),
+                    EditorEvent::ForwardRedo => link.sync(&[Command::Redo]),
+                    _ => {}
+                })
+                .detach();
+                cx.subscribe(&outer, move |_, event: &EditorEvent, _| {
+                    if matches!(event, EditorEvent::Changed) {
+                        inward.sync(&[]);
+                    }
+                })
+                .detach();
             });
         }
         opened.cx.run_until_parked();

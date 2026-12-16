@@ -542,15 +542,6 @@ impl EditorView {
         free(self.view.mount.read_editor(f))
     }
 
-    #[cfg(feature = "internals")]
-    pub(crate) fn with_engine<R>(&mut self, f: impl FnOnce(&mut Editor) -> R) -> R {
-        self.bound(|bound| {
-            let out = f(bound.editor);
-            bound.layout.sync(bound.editor.document());
-            out
-        })
-    }
-
     crate::model::pub_for_internals! {
         #[cfg_attr(not(feature = "internals"), allow(dead_code, reason = "a reach-in for tests"))]
         fn edit_state(&self) -> &EditState {
