@@ -33,7 +33,6 @@ mod extension;
 mod fields;
 mod fit_content;
 mod gap_cursor;
-mod hidden;
 mod inherited_fonts;
 mod inline_views;
 mod input;

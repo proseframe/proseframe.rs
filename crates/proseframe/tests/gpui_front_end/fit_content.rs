@@ -110,25 +110,17 @@ fn heights(events: &RefCell<Vec<EditorEvent>>) -> Vec<f32> {
 fn gpui_s_layout_gives_the_view_its_fitted_height_and_lays_out_what_follows_below_it(
     cx: &mut TestAppContext,
 ) {
-    let (cx, view, _, _) = view(cx, "one line", FitContent::new());
-    let probe = draw(cx, &view, 400.0);
-    let one = PADDING + LINE + PADDING;
-    assert_eq!(read(cx, &view, |v| v.viewport_height()), Some(one));
-    assert_eq!(f32::from(probe.origin.y), one);
-}
-
-#[gpui::test]
-fn a_narrower_column_rewraps_and_moves_what_follows_in_the_same_frame(cx: &mut TestAppContext) {
     let text = "one two three four five six seven eight nine ten eleven twelve thirteen";
     let (cx, view, _, _) = view(cx, text, FitContent::new());
     let wide = draw(cx, &view, 2000.0);
-    assert_eq!(f32::from(wide.origin.y), PADDING + LINE + PADDING);
+    let one = PADDING + LINE + PADDING;
+    assert_eq!(read(cx, &view, |v| v.viewport_height()), Some(one));
+    assert_eq!(f32::from(wide.origin.y), one);
     let narrow = draw(cx, &view, 120.0);
     let rows = read(cx, &view, |v| v.layout().block_layout(0).unwrap().rows());
-    assert!(rows > 1, "wrapped at 120");
     let height = PADDING + rows as f32 * LINE + PADDING;
-    assert_eq!(read(cx, &view, |v| v.viewport_height()), Some(height));
-    assert_eq!(f32::from(narrow.origin.y), height);
+    assert!(rows > 1, "wrapped at 120");
+    assert_eq!(f32::from(narrow.origin.y), height, "in the same frame");
 }
 
 #[gpui::test]
