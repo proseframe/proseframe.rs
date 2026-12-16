@@ -16,7 +16,7 @@ pub use builder::{
     c_empty, c_head, c_text, c11, h, h_cursor, h_empty, h11,
 };
 pub use cases::{
-    Case, act_of, copied, document_under, each_ends_as, each_ends_as_on, editor_at, press,
+    Case, act_of, copied, named, document_under, each_ends_as, each_ends_as_on, editor_at, press,
 };
 pub use notation::{render, shown};
 

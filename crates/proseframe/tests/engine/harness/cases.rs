@@ -2,7 +2,7 @@
 
 use proseframe::engine::{ClipboardPayload, Command, Editor};
 use proseframe::model::testing;
-use proseframe::model::{Document, Schema};
+use proseframe::model::{Document, Schema, builtin};
 
 use super::apply::{Act, editor_for, key, perform};
 use super::builder::Built;
@@ -18,7 +18,40 @@ pub fn document_under(start: &str, schema: Schema) -> Document {
     testing::reload_with_schema(&mut Built::from_notation(start).document(), schema)
 }
 
+pub fn named(name: &str) -> Command {
+    match name {
+        "merge" => Command::MergeCells,
+        "split-cell" => Command::SplitCell,
+        "add-col-before" => Command::AddColumnBefore,
+        "add-col-after" => Command::AddColumnAfter,
+        "add-row-before" => Command::AddRowBefore,
+        "add-row-after" => Command::AddRowAfter,
+        "delete-row" => Command::DeleteRow,
+        "delete-col" => Command::DeleteColumn,
+        "delete-table" => Command::DeleteTable,
+        "header-row" => Command::ToggleHeaderRow,
+        "header-cell" => Command::ToggleHeaderCell,
+        "next-cell" => Command::GoToNextCell,
+        "lift" => Command::Lift,
+        "enter" => Command::SplitBlock,
+        "copy" => Command::Copy,
+        "bullets" => Command::ToggleList(builtin::BULLET_ITEM.to_owned()),
+        "table" => Command::InsertTable {
+            rows: 1,
+            cols: 2,
+            header_row: false,
+        },
+        other => panic!("no command named {other:?}"),
+    }
+}
+
 pub fn act_of(k: &str) -> Act {
+    if let Some(name) = k.strip_prefix("cmd:") {
+        return Act::Command(named(name));
+    }
+    if let Some(ms) = k.strip_prefix("clock:") {
+        return Act::Clock(ms.parse().expect("milliseconds"));
+    }
     match k.strip_prefix("type:") {
         Some(text) => Act::Command(Command::InsertText(text.to_owned())),
         None => match k {
