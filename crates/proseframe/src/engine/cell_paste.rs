@@ -47,36 +47,27 @@ pub(crate) fn pasted_cells(blocks: &[FragmentBlock], table_container: &str) -> O
     {
         return None;
     }
-    let mut stored: Vec<crate::model::tablemap::StoredCell> = Vec::new();
-    let mut contents: Vec<FragmentBlock> = Vec::new();
-    let mut widths: Vec<Option<i64>> = Vec::new();
-    for b in blocks {
-        let (Some(row), Some(col)) = (b.block.cell_row(), b.block.cell_col()) else {
-            continue;
-        };
-        stored.push(crate::model::tablemap::StoredCell {
-            row: row.to_owned(),
-            col: col.to_owned(),
-            rowspan: b.block.cell_rowspan(),
-            colspan: b.block.cell_colspan(),
-            header: b.block.cell_header(),
-            blocks: vec![contents.len()],
-        });
-        let mut content = b.clone();
-        content.block = content.block.without_cell_attrs();
-        let inside = content
-            .block
-            .parents
-            .iter()
-            .position(|name| name == table_container)
-            .map_or(0, |i| i + 1);
-        content.block.parents = content.block.parents[inside..].to_vec();
-        contents.push(content);
-        widths.push(b.block.int_attr(crate::model::tables::WIDTH_ATTR));
-    }
-    if stored.is_empty() {
-        return None;
-    }
+    let stored = crate::model::tables::group_cells(blocks.iter().map(|b| &b.block).enumerate())
+        .remove(table)?;
+    let widths: Vec<Option<i64>> = blocks
+        .iter()
+        .map(|b| b.block.int_attr(crate::model::tables::WIDTH_ATTR))
+        .collect();
+    let contents: Vec<FragmentBlock> = blocks
+        .iter()
+        .map(|b| {
+            let mut content = b.clone();
+            content.block = content.block.without_cell_attrs();
+            let inside = content
+                .block
+                .parents
+                .iter()
+                .position(|name| name == table_container)
+                .map_or(0, |i| i + 1);
+            content.block.parents.drain(..inside);
+            content
+        })
+        .collect();
     let grid = crate::model::tablemap::place_cells(&stored, crate::model::MAX_TABLE_CELLS)?;
     let mut by_row: Vec<Vec<(usize, PastedCell)>> = vec![Vec::new(); grid.height()];
     for cell in grid.cells {

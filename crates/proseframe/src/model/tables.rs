@@ -225,6 +225,47 @@ impl crate::model::blocks::Block {
             .and_then(AttrValue::as_bool)
             .unwrap_or(false)
     }
+
+    pub(crate) fn cell_key(&self) -> Option<(&str, &str, &str)> {
+        Some((self.cell_table()?, self.cell_row()?, self.cell_col()?))
+    }
+
+    pub(crate) fn restate_spans(&mut self, rowspan: usize, colspan: usize) {
+        if self.attr(ROWSPAN_ATTR).is_some() || self.attr(COLSPAN_ATTR).is_some() {
+            self.set_spans(rowspan, colspan);
+        }
+    }
+
+    pub(crate) fn set_spans(&mut self, rowspan: usize, colspan: usize) {
+        for (key, span) in [(ROWSPAN_ATTR, rowspan), (COLSPAN_ATTR, colspan)] {
+            if span > 1 {
+                self.attrs
+                    .insert(key.to_owned(), AttrValue::Int(span as i64));
+            } else {
+                self.attrs.remove(key);
+            }
+        }
+    }
+}
+
+pub(crate) fn group_cells<'a>(
+    blocks: impl IntoIterator<Item = (usize, &'a Block)>,
+) -> BTreeMap<&'a str, Vec<StoredCell>> {
+    let mut cells: BTreeMap<&str, Vec<StoredCell>> = BTreeMap::new();
+    for (index, block) in blocks {
+        let Some((table, row, col)) = block.cell_key() else {
+            continue;
+        };
+        cells.entry(table).or_default().push(StoredCell {
+            row: row.to_owned(),
+            col: col.to_owned(),
+            rowspan: block.cell_rowspan(),
+            colspan: block.cell_colspan(),
+            header: block.cell_header(),
+            blocks: vec![index],
+        });
+    }
+    cells
 }
 
 /// Identity of one table: the bare id its cells carry in [`TABLE_ATTR`]
@@ -1951,8 +1992,7 @@ impl Document {
                     .and_then(|c| c.blocks.first().copied())
                     .unwrap_or(index)
             {
-                block.attrs.remove(ROWSPAN_ATTR);
-                block.attrs.remove(COLSPAN_ATTR);
+                block.set_spans(1, 1);
             }
             self.set_block_type(index, block)?;
         }

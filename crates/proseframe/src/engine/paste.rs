@@ -332,20 +332,14 @@ impl Editor {
                         .attrs
                         .insert(crate::model::COL_ATTR.to_owned(), id.as_str().into());
                 }
-                block.attrs.remove(crate::model::ROWSPAN_ATTR);
-                block.attrs.remove(crate::model::COLSPAN_ATTR);
                 block.attrs.remove(crate::model::tables::WIDTH_ATTR);
                 if n == 0 {
-                    if rowspan > 1 {
-                        block = block.with_attr(crate::model::ROWSPAN_ATTR, rowspan as i64);
-                    }
-                    if colspan > 1 {
-                        block = block.with_attr(crate::model::COLSPAN_ATTR, colspan as i64);
-                    }
+                    block.set_spans(rowspan, colspan);
                     if let Some(width) = width {
                         block = block.with_attr(crate::model::tables::WIDTH_ATTR, width);
                     }
                 } else {
+                    block.set_spans(1, 1);
                     block.attrs.remove(crate::model::HEADER_ATTR);
                 }
                 blocks.push(FragmentBlock {
@@ -392,36 +386,15 @@ impl Editor {
     fn clamp_cell_spans(&self, blocks: &mut [FragmentBlock]) {
         let maps = self.doc.table_maps();
         for block in blocks.iter_mut() {
-            let (Some(table), Some(row), Some(col)) = (
-                block.block.cell_table(),
-                block.block.cell_row(),
-                block.block.cell_col(),
-            ) else {
+            let Some((table, row, col)) = block.block.cell_key() else {
                 continue;
             };
-            let Some(cell) = maps
+            if let Some(cell) = maps
                 .get(&crate::model::TableId::from_string(table))
                 .and_then(|map| map.cell(&crate::model::CellRef::new(row, col)))
                 .filter(|cell| !cell.rect.is_empty())
-            else {
-                continue;
-            };
-            let (rowspan, colspan) = (cell.rowspan(), cell.colspan());
-            for (key, span) in [
-                (crate::model::ROWSPAN_ATTR, rowspan),
-                (crate::model::COLSPAN_ATTR, colspan),
-            ] {
-                if block.block.attr(key).is_none() {
-                    continue;
-                }
-                if span > 1 {
-                    block
-                        .block
-                        .attrs
-                        .insert(key.to_owned(), (span as i64).into());
-                } else {
-                    block.block.attrs.remove(key);
-                }
+            {
+                block.block.restate_spans(cell.rowspan(), cell.colspan());
             }
         }
     }
@@ -1080,7 +1053,7 @@ impl Editor {
         blocks: &[FragmentBlock],
     ) -> (Vec<FragmentBlock>, Vec<PastedTable>) {
         use crate::model::tables::WIDTH_ATTR;
-        use crate::model::{COL_ATTR, COLSPAN_ATTR, ROW_ATTR, ROWSPAN_ATTR, TABLE_ATTR};
+        use crate::model::{COL_ATTR, ROW_ATTR, TABLE_ATTR};
 
         let schema = self.doc.schema();
         let any = blocks
@@ -1103,25 +1076,7 @@ impl Editor {
         if !self.config.tables || self.cell_at(start).is_some() {
             return (blocks.iter().map(flat).collect(), Vec::new());
         }
-        let mut cells: BTreeMap<&str, Vec<crate::model::tablemap::StoredCell>> = BTreeMap::new();
-        for (index, b) in blocks.iter().enumerate() {
-            let (Some(table), Some(row), Some(col)) =
-                (b.block.cell_table(), b.block.cell_row(), b.block.cell_col())
-            else {
-                continue;
-            };
-            cells
-                .entry(table)
-                .or_default()
-                .push(crate::model::tablemap::StoredCell {
-                    row: row.to_owned(),
-                    col: col.to_owned(),
-                    rowspan: b.block.cell_rowspan(),
-                    colspan: b.block.cell_colspan(),
-                    header: b.block.cell_header(),
-                    blocks: vec![index],
-                });
-        }
+        let cells = crate::model::tables::group_cells(blocks.iter().map(|b| &b.block).enumerate());
         let mut tables = Vec::new();
         let mut rewritten: Vec<Option<Block>> = vec![None; blocks.len()];
         let mut fill_after: BTreeMap<usize, Vec<Block>> = BTreeMap::new();
@@ -1176,19 +1131,15 @@ impl Editor {
                     block
                         .attrs
                         .insert(COL_ATTR.to_owned(), cols[cell.col].as_str().into());
-                    block.attrs.remove(ROWSPAN_ATTR);
-                    block.attrs.remove(COLSPAN_ATTR);
                     if let Some(width) = block.attrs.remove(WIDTH_ATTR).and_then(|w| w.as_int()) {
                         widths.entry(cols[cell.col].clone()).or_insert(width);
                     }
-                    if n == 0 {
-                        if cell.rowspan > 1 {
-                            block = block.with_attr(ROWSPAN_ATTR, cell.rowspan as i64);
-                        }
-                        if cell.colspan > 1 {
-                            block = block.with_attr(COLSPAN_ATTR, cell.colspan as i64);
-                        }
-                    }
+                    let (rowspan, colspan) = if n == 0 {
+                        (cell.rowspan, cell.colspan)
+                    } else {
+                        (1, 1)
+                    };
+                    block.set_spans(rowspan, colspan);
                     before = Some(block.clone());
                     rewritten[index] = Some(block);
                     row_end[cell.row] = row_end[cell.row].max(index);

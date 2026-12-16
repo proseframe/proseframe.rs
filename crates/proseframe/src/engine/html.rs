@@ -232,6 +232,7 @@
 //! of the input and stop. There is no recursion and no `unsafe`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Write};
 use std::rc::Rc;
 
 use crate::model::atoms::TEXT_KEY;
@@ -241,6 +242,7 @@ use crate::model::{
     builtin,
 };
 
+use crate::engine::blocks::{is_atom, is_code_like, is_list_item_name, list_style_name};
 use crate::engine::clipboard::{
     Fragment, FragmentAnnotation, FragmentAtom, FragmentBlock, FragmentContainer, FragmentRun,
     FragmentToken,
@@ -366,11 +368,7 @@ impl AtomElement {
         out.push('<');
         out.push_str(&self.tag);
         for (key, value) in &self.attrs {
-            out.push(' ');
-            out.push_str(key);
-            out.push_str("=\"");
-            write_attr(out, value);
-            out.push('"');
+            push_attr(out, key, value);
         }
         out.push('>');
     }
@@ -379,9 +377,7 @@ impl AtomElement {
         self.write_open(out);
         if !self.void {
             write_text(out, &self.text, false);
-            out.push_str("</");
-            out.push_str(&self.tag);
-            out.push('>');
+            close_tag(out, &self.tag);
         }
     }
 
@@ -707,36 +703,13 @@ fn write_html(
     let blocks: &[FragmentBlock] = regrouped.as_deref().unwrap_or(blocks);
     let shape = table_shape(schema, blocks);
     for block in blocks {
-        if is_block_atom(schema, &block.block) {
-            let want = want_levels(schema, &block.block, &shape);
-            let shared = open
-                .iter()
-                .zip(want.iter())
-                .take_while(|(a, b)| a == b)
-                .count();
-            while open.len() > shared {
-                markers.pop();
-                close_level(&mut out, &open.pop().expect("non-empty"), schema);
-            }
-            for level in want.iter().skip(shared) {
-                let cell = matches!(level, Level::Cell(..)).then_some(&block.block);
-                open_level(&mut out, level, schema, cell, containers);
-                open.push(level.clone());
-                markers.push(None);
-            }
-            write_block_atom(&mut out, &block.block);
-            continue;
-        }
-        let item = is_list_item(schema, &block.block.type_name);
+        let atom = is_atom(schema, &block.block);
+        let item = !atom && is_list_item_name(schema, &block.block.type_name);
         let mut want = want_levels(schema, &block.block, &shape);
         if item {
             want.push(Level::List(block.block.type_name.clone()));
         }
-        let shared = open
-            .iter()
-            .zip(want.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let shared = shared_prefix(&open, &want);
         while open.len() > shared {
             markers.pop();
             close_level(&mut out, &open.pop().expect("non-empty"), schema);
@@ -771,7 +744,9 @@ fn write_html(
             ));
             out.push('>');
         }
-        if item {
+        if atom {
+            write_block_atom(&mut out, &block.block);
+        } else if item {
             write_runs(&mut out, &block.runs, false, schema, codecs, annotations);
         } else {
             let (open_tag, close_tag) = block_tags(schema, &block.block);
@@ -836,17 +811,13 @@ fn text_between(
     let mut out = String::new();
     let mut open: Vec<Level> = Vec::new();
     for (n, block) in blocks.iter().enumerate() {
-        let atom = is_block_atom(schema, &block.block);
-        let item = !atom && is_list_item(schema, &block.block.type_name);
+        let atom = is_atom(schema, &block.block);
+        let item = !atom && is_list_item_name(schema, &block.block.type_name);
         let mut want = want_levels(schema, &block.block, shape);
         if item {
             want.push(Level::List(block.block.type_name.clone()));
         }
-        let shared = open
-            .iter()
-            .zip(want.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let shared = shared_prefix(&open, &want);
         let mut starts: usize = want[shared..].iter().map(Level::nodes).sum();
         if item && shared == want.len() {
             starts += 1;
@@ -887,8 +858,7 @@ fn want_levels(schema: &Schema, block: &Block, shape: &TableShape) -> Vec<Level>
     let mut out = Vec::new();
     for name in &block.parents {
         if schema.parent_spec(name).is_some_and(|spec| spec.table)
-            && let (Some(table), Some(row), Some(col)) =
-                (block.cell_table(), block.cell_row(), block.cell_col())
+            && let Some((table, row, col)) = block.cell_key()
         {
             let cell = (row.to_owned(), col.to_owned());
             out.push(Level::Table(table.to_owned()));
@@ -908,31 +878,17 @@ fn want_levels(schema: &Schema, block: &Block, shape: &TableShape) -> Vec<Level>
 fn grid_order(schema: &Schema, blocks: &[FragmentBlock]) -> Option<Vec<FragmentBlock>> {
     use crate::model::tablemap::{StoredCell, TableInput, TableMap};
 
-    let mut cells: BTreeMap<String, Vec<StoredCell>> = BTreeMap::new();
-    for (index, block) in blocks.iter().enumerate() {
-        if schema.table_container(&block.block).is_none() {
-            continue;
-        }
-        let (Some(table), Some(row), Some(col)) = (
-            block.block.cell_table(),
-            block.block.cell_row(),
-            block.block.cell_col(),
-        ) else {
-            continue;
-        };
-        cells.entry(table.to_owned()).or_default().push(StoredCell {
-            row: row.to_owned(),
-            col: col.to_owned(),
-            rowspan: block.block.cell_rowspan(),
-            colspan: block.block.cell_colspan(),
-            header: block.block.cell_header(),
-            blocks: vec![index],
-        });
-    }
+    let cells = crate::model::tables::group_cells(
+        blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| schema.table_container(&b.block).is_some())
+            .map(|(index, b)| (index, &b.block)),
+    );
     if cells.is_empty() {
         return None;
     }
-    let maps: BTreeMap<String, TableMap> = cells
+    let maps: BTreeMap<&str, TableMap> = cells
         .iter()
         .filter_map(|(table, cells)| {
             let grid = crate::model::tablemap::place_cells(cells, crate::model::MAX_TABLE_CELLS)?;
@@ -957,7 +913,7 @@ fn grid_order(schema: &Schema, blocks: &[FragmentBlock]) -> Option<Vec<FragmentB
                 widths: BTreeMap::new(),
                 cells,
             };
-            Some((table.clone(), TableMap::build(&input)))
+            Some((*table, TableMap::build(&input)))
         })
         .collect();
 
@@ -1040,11 +996,7 @@ fn table_shape(schema: &Schema, blocks: &[FragmentBlock]) -> TableShape {
         if schema.table_container(&block.block).is_none() {
             continue;
         }
-        let (Some(table), Some(row), Some(col)) = (
-            block.block.cell_table(),
-            block.block.cell_row(),
-            block.block.cell_col(),
-        ) else {
+        let Some((table, row, col)) = block.block.cell_key() else {
             continue;
         };
         let header = *shape
@@ -1073,26 +1025,16 @@ fn table_shape(schema: &Schema, blocks: &[FragmentBlock]) -> TableShape {
     shape
 }
 
+fn shared_prefix<T: PartialEq>(a: &[T], b: &[T]) -> usize {
+    a.iter().zip(b).take_while(|(a, b)| a == b).count()
+}
+
 fn level_of(schema: &Schema, name: &str) -> Level {
-    if is_list_item(schema, name) {
+    if is_list_item_name(schema, name) {
         Level::List(name.to_owned())
     } else {
         Level::Container(name.to_owned())
     }
-}
-
-fn is_list_item(schema: &Schema, name: &str) -> bool {
-    list_style(schema, name).is_some()
-}
-
-fn list_style(schema: &Schema, name: &str) -> Option<ListStyle> {
-    schema.parent_spec(name).and_then(|spec| spec.list)
-}
-
-fn is_code_like(schema: &Schema, block: &Block) -> bool {
-    schema
-        .block(&block.type_name)
-        .is_some_and(|spec| spec.code_like)
 }
 
 fn open_level(
@@ -1104,7 +1046,7 @@ fn open_level(
 ) {
     match level {
         Level::List(name) => {
-            let ordered = list_style(schema, name) == Some(ListStyle::Number);
+            let ordered = list_style_name(schema, name) == Some(ListStyle::Number);
             let (tag, implied) = if ordered {
                 ("<ol", builtin::ORDERED_ITEM)
             } else {
@@ -1112,9 +1054,7 @@ fn open_level(
             };
             out.push_str(tag);
             if name != implied {
-                out.push_str(" data-item-type=\"");
-                write_attr(out, name);
-                out.push('"');
+                push_attr(out, "data-item-type", name);
             }
             if let Some(item) = item {
                 out.push_str(&list_attrs(item, ordered));
@@ -1128,20 +1068,18 @@ fn open_level(
         Level::Container(name) if name == builtin::BLOCKQUOTE => out.push_str("<blockquote>"),
         Level::Container(entry) => match schema.container_instance(entry) {
             Some((name, id)) => {
-                out.push_str("<div data-block-parent=\"");
-                write_attr(out, name);
-                out.push_str("\" data-container-id=\"");
-                write_attr(out, id);
-                out.push('"');
+                out.push_str("<div");
+                push_attr(out, "data-block-parent", name);
+                push_attr(out, "data-container-id", id);
                 if let Some(container) = containers.get(entry) {
-                    out.push_str(&data_attr_map(&container.attrs));
+                    push_data_attrs(out, &container.attrs, None);
                 }
                 out.push('>');
             }
             None => {
-                out.push_str("<div data-block-parent=\"");
-                write_attr(out, entry);
-                out.push_str("\">");
+                out.push_str("<div");
+                push_attr(out, "data-block-parent", entry);
+                out.push('>');
             }
         },
         Level::Table(_) => out.push_str("<table>"),
@@ -1171,12 +1109,8 @@ fn open_level(
 fn close_level(out: &mut String, level: &Level, schema: &Schema) {
     match level {
         Level::List(name) => {
-            out.push_str("</li>");
-            out.push_str(if list_style(schema, name) == Some(ListStyle::Number) {
-                "</ol>"
-            } else {
-                "</ul>"
-            });
+            let ordered = list_style_name(schema, name) == Some(ListStyle::Number);
+            out.push_str(if ordered { "</li></ol>" } else { "</li></ul>" });
         }
         Level::Container(name) if name == builtin::BLOCKQUOTE => out.push_str("</blockquote>"),
         Level::Container(_) => out.push_str("</div>"),
@@ -1207,22 +1141,17 @@ fn block_tags(schema: &Schema, block: &Block) -> (String, &'static str) {
         );
     }
     let named = |implied: &str| {
-        if name == implied {
-            String::new()
-        } else {
-            let mut out = String::from(" data-block-type=\"");
-            write_attr(&mut out, name);
-            out.push('"');
-            out
+        let mut out = String::new();
+        if name != implied {
+            push_attr(&mut out, "data-block-type", name);
         }
+        out
     };
     if is_code_like(schema, block) {
         let attrs = data_attrs(block, &["language"]);
         let mut code = String::from("<code");
         if let Some(language) = block.str_attr("language").filter(|l| !l.is_empty()) {
-            code.push_str(" class=\"language-");
-            write_attr(&mut code, language);
-            code.push('"');
+            push_attr(&mut code, "class", &format!("language-{language}"));
         }
         code.push('>');
         (
@@ -1238,19 +1167,12 @@ fn block_tags(schema: &Schema, block: &Block) -> (String, &'static str) {
     }
 }
 
-fn is_block_atom(schema: &Schema, block: &Block) -> bool {
-    crate::engine::blocks::is_atom(schema, block)
-}
-
 fn write_block_atom(out: &mut String, block: &Block) {
     if block.type_name == builtin::IMAGE {
-        out.push_str("<img src=\"");
-        write_attr(out, block.str_attr("src").unwrap_or(""));
-        out.push('"');
+        out.push_str("<img");
+        push_attr(out, "src", block.str_attr("src").unwrap_or(""));
         if let Some(alt) = block.str_attr("alt") {
-            out.push_str(" alt=\"");
-            write_attr(out, alt);
-            out.push('"');
+            push_attr(out, "alt", alt);
         }
         for key in ["width", "height"] {
             if let Some(value) = block.int_attr(key).filter(|v| *v > 0) {
@@ -1263,9 +1185,7 @@ fn write_block_atom(out: &mut String, block: &Block) {
     }
     out.push_str("<hr");
     if block.type_name != builtin::HORIZONTAL_RULE {
-        out.push_str(" data-block-type=\"");
-        write_attr(out, &block.type_name);
-        out.push('"');
+        push_attr(out, "data-block-type", &block.type_name);
     }
     out.push_str(&data_attrs(block, &[]));
     out.push('>');
@@ -1280,28 +1200,12 @@ fn write_atom(out: &mut String, atom: &FragmentAtom, codecs: &AtomCodecs) {
         element.write(out);
         return;
     }
-    out.push_str("<span data-atom=\"");
-    write_attr(out, &atom.family);
-    out.push('"');
+    out.push_str("<span");
+    push_attr(out, "data-atom", &atom.family);
     if let Some(id) = &atom.id {
-        out.push_str(" data-atom-id=\"");
-        write_attr(out, id);
-        out.push('"');
+        push_attr(out, "data-atom-id", id);
     }
-    for (key, value) in atom.meta.scalars() {
-        if !key.chars().all(is_attr_char) {
-            continue;
-        }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(out, &value.to_string());
-        out.push_str("\" data-atom-type-");
-        out.push_str(key);
-        out.push_str("=\"");
-        out.push_str(kind_name(value));
-        out.push('"');
-    }
+    push_data_attrs(out, atom.meta.scalars(), Some("data-atom-type-"));
     if atom.meta.text().is_none() {
         out.push_str(" data-atom-fallback=\"family\"");
     }
@@ -1422,9 +1326,8 @@ fn tab_stops_style(block: &Block) -> String {
 fn lang_attr(block: &Block) -> String {
     match block.str_attr(builtin::LANG).filter(|tag| !tag.is_empty()) {
         Some(tag) => {
-            let mut out = String::from(" lang=\"");
-            write_attr(&mut out, tag);
-            out.push('"');
+            let mut out = String::new();
+            push_attr(&mut out, "lang", tag);
             out
         }
         None => String::new(),
@@ -1496,47 +1399,46 @@ fn style_attr(declarations: &[&str]) -> String {
 }
 
 fn data_attrs(block: &Block, skip: &[&str]) -> String {
+    const STYLED: [&str; 7] = [
+        builtin::ALIGN,
+        builtin::LANG,
+        builtin::DIR,
+        builtin::TAB_STOPS,
+        builtin::HANGING_INDENT,
+        builtin::START,
+        builtin::MARKER,
+    ];
     let mut out = String::new();
-    for (key, value) in &block.attrs {
-        if crate::model::tables::is_cell_attr(key)
-            || [
-                builtin::ALIGN,
-                builtin::LANG,
-                builtin::DIR,
-                builtin::TAB_STOPS,
-                builtin::HANGING_INDENT,
-                builtin::START,
-                builtin::MARKER,
-            ]
-            .contains(&key.as_str())
-        {
-            continue;
-        }
-        if skip.contains(&key.as_str()) || !key.chars().all(is_attr_char) {
-            continue;
-        }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(&mut out, &value.to_string());
-        out.push('"');
-    }
+    let kept = block.attrs.iter().filter(|(key, _)| {
+        !crate::model::tables::is_cell_attr(key)
+            && !STYLED.contains(&key.as_str())
+            && !skip.contains(&key.as_str())
+    });
+    push_data_attrs(&mut out, kept, None);
     out
 }
 
-fn data_attr_map(attrs: &BTreeMap<String, AttrValue>) -> String {
-    let mut out = String::new();
+fn push_data_attrs<'a, K: AsRef<str>>(
+    out: &mut String,
+    attrs: impl IntoIterator<Item = (K, &'a AttrValue)>,
+    typed: Option<&str>,
+) {
     for (key, value) in attrs {
+        let key = key.as_ref();
         if !key.chars().all(is_attr_char) {
             continue;
         }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(&mut out, &value.to_string());
-        out.push('"');
+        push_attr(out, format_args!("data-attr-{key}"), &value.to_string());
+        if let Some(prefix) = typed {
+            push_attr(out, format_args!("{prefix}{key}"), kind_name(value));
+        }
     }
-    out
+}
+
+fn push_attr(out: &mut String, key: impl Display, value: &str) {
+    let _ = write!(out, " {key}=\"");
+    write_attr(out, value);
+    out.push('"');
 }
 
 fn is_attr_char(ch: char) -> bool {
@@ -1597,22 +1499,20 @@ fn write_level(
                 for mark in &marks {
                     mark_open(out, mark, schema);
                 }
-                out.push_str("<span data-inline=\"");
-                write_attr(out, &token.family);
-                out.push_str("\" data-inline-id=\"");
-                write_attr(out, &token.id);
-                out.push('"');
+                out.push_str("<span");
+                push_attr(out, "data-inline", &token.family);
+                push_attr(out, "data-inline-id", &token.id);
                 match (open, close) {
                     (None, Some(_)) => out.push_str(" data-inline-cut=\"start\""),
                     (Some(_), None) => out.push_str(" data-inline-cut=\"end\""),
                     _ => {}
                 }
-                out.push_str(&data_attr_map(&token.attrs));
+                push_data_attrs(out, &token.attrs, None);
                 out.push('>');
                 write_level(out, runs, children, pre, schema, codecs, annotations);
                 out.push_str("</span>");
                 for mark in marks.iter().rev() {
-                    out.push_str(mark_close(mark));
+                    close_tag(out, mark_close(mark));
                 }
             }
         }
@@ -1659,14 +1559,10 @@ fn write_flat_runs(
             })
             .collect();
         wanted.extend(run.formatting.iter().map(Open::Mark));
-        let shared = open
-            .iter()
-            .zip(wanted.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let shared = shared_prefix(&open, &wanted);
         while open.len() > shared {
             match open.pop() {
-                Some(Open::Mark(mark)) => out.push_str(mark_close(mark)),
+                Some(Open::Mark(mark)) => close_tag(out, mark_close(mark)),
                 Some(Open::Annotation(_, tag)) => close_tag(out, tag),
                 None => break,
             }
@@ -1695,7 +1591,7 @@ fn write_flat_runs(
     }
     while let Some(item) = open.pop() {
         match item {
-            Open::Mark(mark) => out.push_str(mark_close(mark)),
+            Open::Mark(mark) => close_tag(out, mark_close(mark)),
             Open::Annotation(_, tag) => close_tag(out, tag),
         }
     }
@@ -1725,25 +1621,14 @@ fn write_annotation_open(out: &mut String, annotation: &FragmentAnnotation, code
         element.write_open(out);
         return;
     }
-    out.push_str("<span data-annotation=\"");
-    write_attr(out, &annotation.kind);
-    out.push_str("\" data-annotation-id=\"");
-    write_attr(out, &annotation.id);
-    out.push('"');
-    for (key, value) in annotation.payload.scalars() {
-        if !key.chars().all(is_attr_char) {
-            continue;
-        }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(out, &value.to_string());
-        out.push_str("\" data-annotation-type-");
-        out.push_str(key);
-        out.push_str("=\"");
-        out.push_str(kind_name(value));
-        out.push('"');
-    }
+    out.push_str("<span");
+    push_attr(out, "data-annotation", &annotation.kind);
+    push_attr(out, "data-annotation-id", &annotation.id);
+    push_data_attrs(
+        out,
+        annotation.payload.scalars(),
+        Some("data-annotation-type-"),
+    );
     out.push('>');
 }
 
@@ -1762,38 +1647,27 @@ fn mark_open(out: &mut String, mark: &Mark, schema: &Schema) {
         let href = mark
             .str_attr("href")
             .filter(|href| is_allowed_uri(href, schema.link_protocols()));
-        out.push_str("<a href=\"");
-        write_attr(out, href.unwrap_or(""));
-        out.push_str("\">");
+        out.push_str("<a");
+        push_attr(out, "href", href.unwrap_or(""));
+        out.push('>');
         return;
     }
-    out.push_str("<span data-mark-key=\"");
-    write_attr(out, &mark.name);
-    out.push('"');
+    out.push_str("<span");
+    push_attr(out, "data-mark-key", &mark.name);
     if let Some((key, value)) = mark.attrs.iter().next() {
         if key != UNKNOWN_MARK_ATTR {
-            out.push_str(" data-mark-attr=\"");
-            write_attr(out, key);
-            out.push('"');
+            push_attr(out, "data-mark-attr", key);
         }
-        out.push_str(" data-mark-value=\"");
-        write_attr(out, &value.to_string());
-        out.push('"');
+        push_attr(out, "data-mark-value", &value.to_string());
     }
     out.push('>');
 }
 
 fn mark_close(mark: &Mark) -> &'static str {
     match simple_tag(&mark.name) {
-        Some("strong") => "</strong>",
-        Some("em") => "</em>",
-        Some("u") => "</u>",
-        Some("s") => "</s>",
-        Some("sup") => "</sup>",
-        Some("sub") => "</sub>",
-        Some(_) => "</code>",
-        None if mark.name == builtin::LINK => "</a>",
-        None => "</span>",
+        Some(tag) => tag,
+        None if mark.name == builtin::LINK => "a",
+        None => "span",
     }
 }
 
@@ -2184,39 +2058,10 @@ fn numeric_char(code: u32) -> char {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Simple {
-    Bold,
-    Italic,
-    Underline,
-    Strikethrough,
-    Superscript,
-    Subscript,
-    SmallCaps,
-    Code,
-}
-
 #[derive(Clone, Debug)]
 enum Effect {
     Set(Mark),
-    Clear(Simple),
-}
-
-fn simple_of(mark: &Mark) -> Option<Simple> {
-    if !mark.attrs.is_empty() {
-        return None;
-    }
-    match mark.name.as_str() {
-        builtin::BOLD => Some(Simple::Bold),
-        builtin::ITALIC => Some(Simple::Italic),
-        builtin::UNDERLINE => Some(Simple::Underline),
-        builtin::STRIKETHROUGH => Some(Simple::Strikethrough),
-        builtin::SUPERSCRIPT => Some(Simple::Superscript),
-        builtin::SUBSCRIPT => Some(Simple::Subscript),
-        builtin::SMALL_CAPS => Some(Simple::SmallCaps),
-        builtin::CODE => Some(Simple::Code),
-        _ => None,
-    }
+    Clear(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2811,8 +2656,8 @@ impl Parser<'_> {
                         }
                         marks.insert(mark.clone());
                     }
-                    Effect::Clear(simple) => {
-                        marks.retain(|mark| simple_of(mark) != Some(*simple));
+                    Effect::Clear(name) => {
+                        marks.retain(|mark| !(mark.attrs.is_empty() && mark.name == *name));
                     }
                 }
             }
@@ -3128,7 +2973,7 @@ impl Parser<'_> {
         block.settle_direction(self.schema);
         let mut runs = block.runs;
         trim_trailing(&mut runs, &TRAILING_SPACE);
-        if crate::engine::blocks::is_code_like(self.schema, &block.block) {
+        if is_code_like(self.schema, &block.block) {
             trim_trailing(&mut runs, &TRAILING_SPACE_AND_NEWLINES);
         }
         if runs.is_empty() && !(reason == Finish::End && block.explicit) {
@@ -3623,21 +3468,8 @@ impl Parser<'_> {
                 block.block.cell_row().unwrap_or_default(),
                 block.block.cell_col().unwrap_or_default(),
             );
-            if let Some(&(rowspan, colspan)) = spans.get(&key)
-                && (block.block.attr(crate::model::ROWSPAN_ATTR).is_some()
-                    || block.block.attr(crate::model::COLSPAN_ATTR).is_some())
-            {
-                let attrs = &mut block.block.attrs;
-                for (key, span) in [
-                    (crate::model::ROWSPAN_ATTR, rowspan),
-                    (crate::model::COLSPAN_ATTR, colspan),
-                ] {
-                    if span > 1 {
-                        attrs.insert(key.to_owned(), AttrValue::Int(span as i64));
-                    } else {
-                        attrs.remove(key);
-                    }
-                }
+            if let Some(&(rowspan, colspan)) = spans.get(&key) {
+                block.block.restate_spans(rowspan, colspan);
             }
             cells.push(block);
         }
@@ -3681,12 +3513,7 @@ impl Parser<'_> {
             .with_attr(crate::model::TABLE_ATTR, table.id.clone())
             .with_attr(crate::model::ROW_ATTR, table.rows[row].clone())
             .with_attr(crate::model::COL_ATTR, table.cols[&col].clone());
-        if rowspan > 1 {
-            cell = cell.with_attr(crate::model::ROWSPAN_ATTR, rowspan as i64);
-        }
-        if colspan > 1 {
-            cell = cell.with_attr(crate::model::COLSPAN_ATTR, colspan as i64);
-        }
+        cell.set_spans(rowspan, colspan);
         if header {
             cell = cell.with_attr(crate::model::HEADER_ATTR, true);
         }
@@ -3697,7 +3524,7 @@ impl Parser<'_> {
     }
 
     fn push_block_atom(&mut self, block: Block) -> bool {
-        if !is_block_atom(self.schema, &block) {
+        if !is_atom(self.schema, &block) {
             return false;
         }
         self.keep_empty_item();
@@ -4136,13 +3963,20 @@ fn tag_effects(
     }
 }
 
-fn style_value<'a>(style: &'a str, name: &str) -> Option<&'a str> {
-    style.split(';').rev().find_map(|declaration| {
-        let (key, value) = declaration.split_once(':')?;
-        key.trim()
-            .eq_ignore_ascii_case(name)
-            .then(|| value.trim().trim_end_matches("!important").trim())
+fn css_decls(style: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
+    style.split(';').filter_map(|declaration| {
+        let (name, value) = declaration.split_once(':')?;
+        Some((
+            name.trim(),
+            value.trim().trim_end_matches("!important").trim(),
+        ))
     })
+}
+
+fn style_value<'a>(style: &'a str, name: &str) -> Option<&'a str> {
+    css_decls(style)
+        .rev()
+        .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value))
 }
 
 const MOST_TABS: usize = 64;
@@ -4293,11 +4127,9 @@ impl Aligned {
 }
 
 fn element_direction(attrs: &[(String, String)], style: &str) -> Option<TextDirection> {
-    let from_style = style.split(';').rev().find_map(|declaration| {
-        let (name, value) = declaration.split_once(':')?;
-        (name.trim().eq_ignore_ascii_case("direction"))
-            .then(|| value.trim().trim_end_matches("!important").trim())
-            .and_then(TextDirection::from_stored)
+    let from_style = css_decls(style).rev().find_map(|(name, value)| {
+        name.eq_ignore_ascii_case("direction")
+            .then(|| TextDirection::from_stored(value))?
             .filter(|d| *d != TextDirection::Auto)
     });
     from_style.or_else(|| attr(attrs, "dir").and_then(TextDirection::from_stored))
@@ -4310,16 +4142,9 @@ fn element_alignment(tag: &str, attrs: &[(String, String)], style: &str) -> Opti
     let mut align = None;
     let mut last_spread = false;
     let mut distribute = false;
-    for declaration in style.split(';') {
-        let Some((name, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let value = value
-            .trim()
-            .trim_end_matches("!important")
-            .trim()
-            .to_ascii_lowercase();
-        match name.trim().to_ascii_lowercase().as_str() {
+    for (name, value) in css_decls(style) {
+        let value = value.to_ascii_lowercase();
+        match name.to_ascii_lowercase().as_str() {
             "text-align" => align = css_alignment(&value).or(align),
             "text-align-last" => last_spread = value == "justify",
             "text-justify" => distribute = value.starts_with("distribute-all-lines"),
@@ -4372,30 +4197,23 @@ fn alignment_style(block: &Block) -> &'static str {
 }
 
 fn style_effects(style: &str, out: &mut Vec<Effect>) {
-    if style.is_empty() {
-        return;
-    }
-    for declaration in style.split(';') {
-        let Some((name, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let name = name.trim().to_ascii_lowercase();
-        let value = value.trim().to_ascii_lowercase();
-        match name.as_str() {
+    for (name, value) in css_decls(style) {
+        let value = value.to_ascii_lowercase();
+        match name.to_ascii_lowercase().as_str() {
             "font-weight" => match weight_is_bold(&value) {
                 Some(true) => out.push(Effect::Set(Mark::flag(builtin::BOLD))),
-                Some(false) => out.push(Effect::Clear(Simple::Bold)),
+                Some(false) => out.push(Effect::Clear(builtin::BOLD)),
                 None => {}
             },
             "font-style" => match value.as_str() {
                 "italic" | "oblique" => out.push(Effect::Set(Mark::flag(builtin::ITALIC))),
-                "normal" => out.push(Effect::Clear(Simple::Italic)),
+                "normal" => out.push(Effect::Clear(builtin::ITALIC)),
                 _ => {}
             },
             "text-decoration" | "text-decoration-line" => {
                 if value.contains("none") {
-                    out.push(Effect::Clear(Simple::Underline));
-                    out.push(Effect::Clear(Simple::Strikethrough));
+                    out.push(Effect::Clear(builtin::UNDERLINE));
+                    out.push(Effect::Clear(builtin::STRIKETHROUGH));
                 }
                 if value.contains("underline") {
                     out.push(Effect::Set(Mark::flag(builtin::UNDERLINE)));
@@ -4406,15 +4224,15 @@ fn style_effects(style: &str, out: &mut Vec<Effect>) {
             }
             "font-variant" | "font-variant-caps" => match value.as_str() {
                 "small-caps" => out.push(Effect::Set(Mark::flag(builtin::SMALL_CAPS))),
-                "normal" => out.push(Effect::Clear(Simple::SmallCaps)),
+                "normal" => out.push(Effect::Clear(builtin::SMALL_CAPS)),
                 _ => {}
             },
             "vertical-align" => match value.as_str() {
                 "super" => out.push(Effect::Set(Mark::flag(builtin::SUPERSCRIPT))),
                 "sub" => out.push(Effect::Set(Mark::flag(builtin::SUBSCRIPT))),
                 "baseline" => {
-                    out.push(Effect::Clear(Simple::Superscript));
-                    out.push(Effect::Clear(Simple::Subscript));
+                    out.push(Effect::Clear(builtin::SUPERSCRIPT));
+                    out.push(Effect::Clear(builtin::SUBSCRIPT));
                 }
                 _ => {}
             },
@@ -4472,15 +4290,15 @@ fn word_list_id(style: &str) -> String {
 }
 
 fn list_marker(attrs: &[(String, String)], style: &str) -> Option<ListMarker> {
-    let from_style = style.split(';').find_map(|declaration| {
-        let (name, value) = declaration.split_once(':')?;
-        let name = name.trim().to_ascii_lowercase();
-        if name != "list-style-type" && name != "list-style" {
-            return None;
-        }
-        value
-            .split_ascii_whitespace()
-            .find_map(|word| css_list_marker(&word.to_ascii_lowercase()))
+    let from_style = css_decls(style).find_map(|(name, value)| {
+        let listed = ["list-style-type", "list-style"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n));
+        listed.then(|| {
+            value
+                .split_ascii_whitespace()
+                .find_map(|word| css_list_marker(&word.to_ascii_lowercase()))
+        })?
     });
     from_style.or_else(|| {
         attr(attrs, "type").and_then(|kind| match kind.trim() {

@@ -211,9 +211,11 @@ pub(crate) fn is_list_item(schema: &Schema, block: &Block) -> bool {
 }
 
 pub(crate) fn is_list_item_name(schema: &Schema, name: &str) -> bool {
-    schema
-        .parent_spec(name)
-        .is_some_and(|spec| spec.list.is_some())
+    list_style_name(schema, name).is_some()
+}
+
+pub(crate) fn list_style_name(schema: &Schema, name: &str) -> Option<ListStyle> {
+    schema.parent_spec(name).and_then(|spec| spec.list)
 }
 
 pub(crate) fn is_code_like(schema: &Schema, block: &Block) -> bool {
