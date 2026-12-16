@@ -642,7 +642,7 @@ impl Document {
                 let chain = [d.table_container_name()];
                 for row in &row_ids {
                     for col in &col_ids {
-                        let cell = d.cell_block(&chain, &id, row, col);
+                        let cell = d.cell_block(&chain, &id, row, col, false);
                         d.open_block_at(cursor, cell)?;
                         cursor += 1;
                     }
@@ -724,12 +724,23 @@ impl Document {
         Ok(())
     }
 
-    fn cell_block(&self, chain: &[String], id: &TableId, row: &str, col: &str) -> Block {
-        Block::new(self.schema.default_block_name())
+    fn cell_block(
+        &self,
+        chain: &[String],
+        id: &TableId,
+        row: &str,
+        col: &str,
+        header: bool,
+    ) -> Block {
+        let block = Block::new(self.schema.default_block_name())
             .with_parents(chain.iter().cloned())
             .with_attr(TABLE_ATTR, id.as_str())
             .with_attr(ROW_ATTR, row)
-            .with_attr(COL_ATTR, col)
+            .with_attr(COL_ATTR, col);
+        if header {
+            return block.with_attr(HEADER_ATTR, true);
+        }
+        block
     }
 
     fn table_container_name(&self) -> String {
@@ -816,50 +827,7 @@ impl Document {
         /// [`ModelError::UnknownTable`] for an id with no table, [`ModelError::UnknownCell`] for an
         /// index past the end, and the store's error.
         fn insert_row(&mut self, id: &TableId, at: usize) -> Result<AxisId> {
-            let map = self.map_of(id)?;
-            if at > map.height() {
-                return Err(ModelError::UnknownCell(format!("row index {at}")));
-            }
-            let row_id = fresh_id();
-            let name = id.object_name();
-            let reference = reference_axis(at, map.height(), |i| map.row_is_header(i));
-            let (mut cursor, chain) = self.cell_place(&map, at.min(map.height()), 0);
-
-            let mut grow: Vec<(CellRef, usize)> = Vec::new();
-            let mut make: Vec<(String, bool)> = Vec::new();
-            let mut col = 0;
-            while col < map.width() {
-                let cell = map.cell_at(at.min(map.height().saturating_sub(1)), col);
-                let crosses = at > 0 && at < map.height() && map.slot(at, col) == map.slot(at - 1, col);
-                if crosses && let Some(cell) = cell {
-                    grow.push((cell.cell.clone(), cell.rowspan() + 1));
-                    col += cell.colspan();
-                    continue;
-                }
-                let header = reference.is_some_and(|offset| {
-                    let row = at.saturating_add_signed(offset);
-                    map.cell_at(row, col).is_some_and(|c| c.header)
-                });
-                make.push((map.cols()[col].clone(), header));
-                col += 1;
-            }
-
-            self.grouped_cells(|d| {
-                d.list_insert(&[name.as_str(), ROWS_KEY], at, row_id.as_str())?;
-                for (cell, rowspan) in &grow {
-                    d.write_cell_attr(id, cell, ROWSPAN_ATTR, AttrValue::Int(*rowspan as i64))?;
-                }
-                for (col, header) in &make {
-                    let mut block = d.cell_block(&chain, id, &row_id, col);
-                    if *header {
-                        block = block.with_attr(HEADER_ATTR, true);
-                    }
-                    d.open_block_at(cursor, block)?;
-                    cursor += 1;
-                }
-                Ok(())
-            })?;
-            Ok(row_id)
+            self.insert_line(id, Axis::Horizontal, at)
         }
     }
 
@@ -877,55 +845,87 @@ impl Document {
         ///
         /// [`ModelError::UnknownTable`] for an id with no table, [`ModelError::UnknownCell`] for an
         /// index past the end, and the store's error.
-        #[cfg_attr(
-            feature = "internals",
-            expect(
-                clippy::missing_panics_doc,
-                reason = "the expects state invariants of the table map; no argument reaches them"
-            )
-        )]
         fn insert_column(&mut self, id: &TableId, at: usize) -> Result<AxisId> {
-            let map = self.map_of(id)?;
-            if at > map.width() {
-                return Err(ModelError::UnknownCell(format!("column index {at}")));
-            }
-            let col_id = fresh_id();
-            let name = id.object_name();
-            let reference = reference_axis(at, map.width(), |i| map.column_is_header(i));
-
-            let mut grow: Vec<(CellRef, usize)> = Vec::new();
-            let mut make: Vec<(usize, Block)> = Vec::new();
-            let mut row = 0;
-            while row < map.height() {
-                let crosses = at > 0 && at < map.width() && map.slot(row, at) == map.slot(row, at - 1);
-                if crosses {
-                    let cell = map.cell_at(row, at).expect("in the grid");
-                    grow.push((cell.cell.clone(), cell.colspan() + 1));
-                    row += cell.rowspan();
-                    continue;
-                }
-                let (pos, chain) = self.cell_place(&map, row, at);
-                let header = reference.is_some_and(|offset| {
-                    let col = at.saturating_add_signed(offset);
-                    map.cell_at(row, col).is_some_and(|c| c.header)
-                });
-                let mut block = self.cell_block(&chain, id, &map.rows()[row], &col_id);
-                if header {
-                    block = block.with_attr(HEADER_ATTR, true);
-                }
-                make.push((pos, block));
-                row += 1;
-            }
-
-            self.grouped_cells(|d| {
-                d.list_insert(&[name.as_str(), COLS_KEY], at, col_id.as_str())?;
-                for (cell, colspan) in &grow {
-                    d.write_cell_attr(id, cell, COLSPAN_ATTR, AttrValue::Int(*colspan as i64))?;
-                }
-                d.open_cells(make)
-            })?;
-            Ok(col_id)
+            self.insert_line(id, Axis::Vertical, at)
         }
+    }
+
+    fn insert_line(&mut self, id: &TableId, axis: Axis, at: usize) -> Result<AxisId> {
+        let rows = axis == Axis::Horizontal;
+        let map = self.map_of(id)?;
+        let (what, span_attr, list_key, extent, across) = if rows {
+            ("row", ROWSPAN_ATTR, ROWS_KEY, map.height(), map.width())
+        } else {
+            ("column", COLSPAN_ATTR, COLS_KEY, map.width(), map.height())
+        };
+        if at > extent {
+            return Err(ModelError::UnknownCell(format!("{what} index {at}")));
+        }
+        let slot = |line: usize, k: usize| if rows { (line, k) } else { (k, line) };
+        let cell_at = |line: usize, k: usize| {
+            let (row, col) = slot(line, k);
+            map.cell_at(row, col)
+        };
+        let line_id = fresh_id();
+        let reference = reference_axis(at, extent, |i| {
+            if rows {
+                map.row_is_header(i)
+            } else {
+                map.column_is_header(i)
+            }
+        });
+        let row_start = rows.then(|| self.cell_place(&map, at, 0));
+
+        let mut grow: Vec<(CellRef, usize)> = Vec::new();
+        let mut make: Vec<(usize, Block)> = Vec::new();
+        let mut k = 0;
+        while k < across {
+            let (row, col) = slot(at, k);
+            let crosses = at > 0 && at < extent && {
+                let (above, before) = slot(at - 1, k);
+                map.slot(row, col) == map.slot(above, before)
+            };
+            if crosses && let Some(cell) = cell_at(at, k) {
+                let (span, step) = if rows {
+                    (cell.rowspan(), cell.colspan())
+                } else {
+                    (cell.colspan(), cell.rowspan())
+                };
+                grow.push((cell.cell.clone(), span + 1));
+                k += step;
+                continue;
+            }
+            let header = reference.is_some_and(|offset| {
+                cell_at(at.saturating_add_signed(offset), k).is_some_and(|c| c.header)
+            });
+            let (pos, chain) = match &row_start {
+                Some((start, chain)) => (start + make.len(), chain.clone()),
+                None => self.cell_place(&map, row, col),
+            };
+            let (row_id, col_id) = if rows {
+                (line_id.as_str(), map.cols()[col].as_str())
+            } else {
+                (map.rows()[row].as_str(), line_id.as_str())
+            };
+            make.push((pos, self.cell_block(&chain, id, row_id, col_id, header)));
+            k += 1;
+        }
+
+        let name = id.object_name();
+        self.grouped_cells(|d| {
+            d.list_insert(&[name.as_str(), list_key], at, line_id.as_str())?;
+            for (cell, span) in &grow {
+                d.write_cell_attr(id, cell, span_attr, AttrValue::Int(*span as i64))?;
+            }
+            if !rows {
+                return d.open_cells(make);
+            }
+            for (pos, block) in make {
+                d.open_block_at(pos, block)?;
+            }
+            Ok(())
+        })?;
+        Ok(line_id)
     }
 
     pub_for_internals_item! {
@@ -1244,10 +1244,7 @@ impl Document {
                 let map = d.map_of(id)?;
                 let (pos, chain) = d.cell_place(&map, *row, *col);
                 drop(map);
-                let mut block = d.cell_block(&chain, id, &rows[*row], &cols[*col]);
-                if *header {
-                    block = block.with_attr(HEADER_ATTR, true);
-                }
+                let block = d.cell_block(&chain, id, &rows[*row], &cols[*col], *header);
                 d.open_block_at(pos, block)?;
             }
             Ok(())
@@ -1263,11 +1260,11 @@ impl Document {
                     continue;
                 };
                 let (pos, chain) = self.cell_place(&map, row, col);
-                let mut block = self.cell_block(&chain, id, &map.rows()[row], &map.cols()[col]);
-                if cell.header {
-                    block = block.with_attr(HEADER_ATTR, true);
-                }
-                make.push((pos, block));
+                let (row_id, col_id) = (&map.rows()[row], &map.cols()[col]);
+                make.push((
+                    pos,
+                    self.cell_block(&chain, id, row_id, col_id, cell.header),
+                ));
             }
         }
         drop(map);
@@ -1562,11 +1559,8 @@ impl Document {
                         continue;
                     }
                     let (pos, chain) = self.cell_place(&map, row, col);
-                    let mut block = self.cell_block(&chain, id, &map.rows()[row], &map.cols()[col]);
-                    if header {
-                        block = block.with_attr(HEADER_ATTR, true);
-                    }
-                    make.push((pos, block));
+                    let (row_id, col_id) = (&map.rows()[row], &map.cols()[col]);
+                    make.push((pos, self.cell_block(&chain, id, row_id, col_id, header)));
                 }
             }
 
@@ -1644,15 +1638,12 @@ impl Document {
 
             self.grouped_cells(|d| {
                 d.write_cell_attr(id, cell, kept.0, AttrValue::Int(kept.1 as i64))?;
-                let mut block = d.cell_block(&chain, id, &row_id, &col_id);
+                let mut block = d.cell_block(&chain, id, &row_id, &col_id, header);
                 if rest.1 > 1 {
                     block = block.with_attr(rest.0, rest.1 as i64);
                 }
                 if span_along.1 > 1 {
                     block = block.with_attr(span_along.0, span_along.1 as i64);
-                }
-                if header {
-                    block = block.with_attr(HEADER_ATTR, true);
                 }
                 d.open_block_at(pos, block)?;
                 Ok(())
@@ -1784,12 +1775,9 @@ impl Document {
         if wanted.bottom > map.height() || wanted.right > map.width() {
             return refused("the span reaches past the table");
         }
-        let inside = |r: &CellRect, row: usize, col: usize| {
-            (r.top..r.bottom).contains(&row) && (r.left..r.right).contains(&col)
-        };
         for row in wanted.top..wanted.bottom {
             for col in wanted.left..wanted.right {
-                if !inside(&rect, row, col)
+                if !rect.contains(row, col)
                     && map.cell_at(row, col).is_some_and(|other| !other.phantom)
                 {
                     return refused("the span reaches over another cell");
@@ -1804,15 +1792,12 @@ impl Document {
             let mut make: Vec<(usize, Block)> = Vec::new();
             for row in rect.top..rect.bottom {
                 for col in rect.left..rect.right {
-                    if inside(&wanted, row, col) {
+                    if wanted.contains(row, col) {
                         continue;
                     }
                     let (pos, chain) = d.cell_place(&map, row, col);
-                    let mut block = d.cell_block(&chain, id, &map.rows()[row], &map.cols()[col]);
-                    if header {
-                        block = block.with_attr(HEADER_ATTR, true);
-                    }
-                    make.push((pos, block));
+                    let (row_id, col_id) = (&map.rows()[row], &map.cols()[col]);
+                    make.push((pos, d.cell_block(&chain, id, row_id, col_id, header)));
                 }
             }
             drop(map);

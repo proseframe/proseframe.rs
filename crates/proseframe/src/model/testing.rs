@@ -309,13 +309,10 @@ crate::model::pub_for_internals_item! {
         }
         doc.store.commit();
         let store = doc.store.clone_with_new_actor();
-        let mut copy = Document::wrap(store, Arc::clone(&doc.schema))
+        let mut copy = doc
+            .wrap_like(store)
             .expect("a copy of a document's store is a document");
-        copy.expansion = doc.expansion.clone();
-        copy.group_window_ms = doc.group_window_ms;
-        copy.history_depth = doc.history_depth;
         copy.undo.off = doc.undo.off;
-        copy.now_ms = doc.now_ms;
         copy
     }
 }

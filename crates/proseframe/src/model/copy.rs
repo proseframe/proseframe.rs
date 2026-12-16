@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use crate::store::read::value_of;
 use crate::store::{At, Entry, Kind, MarkSet, ObjectId, Scalar, Segment, Store, Value};
@@ -91,41 +90,23 @@ impl Document {
             }
             store.commit();
 
-            let mut copy = Document::wrap(store, Arc::clone(&self.schema))?;
-            copy.expansion = self.expansion.clone();
-            copy.group_window_ms = self.group_window_ms;
-            copy.history_depth = self.history_depth;
-            copy.now_ms = self.now_ms;
-            Ok(copy)
+            self.wrap_like(store)
         }
     }
 
     fn copy_sequence(&self, target: &mut dyn Store) -> Result<()> {
-        let spans = self.store.spans();
-        let mut pos = 0;
-        for span in &spans {
-            match span {
-                Segment::Block { map, .. } => {
-                    target.insert_block(pos, map)?;
-                    pos += 1;
-                }
-                Segment::Text { text, .. } => {
-                    target.insert_text(pos, text)?;
-                    pos += text.chars().count();
-                }
-            }
-        }
-
         let mut runs = Runs::default();
         let mut pos = 0;
-        for span in &spans {
+        for span in &self.store.spans() {
             match span {
-                Segment::Block { marks, .. } => {
+                Segment::Block { map, marks, .. } => {
                     runs.step(marks, pos);
+                    target.insert_block(pos, map)?;
                     pos += 1;
                 }
                 Segment::Text { text, marks } => {
                     runs.step(marks, pos);
+                    target.insert_text(pos, text)?;
                     pos += text.chars().count();
                 }
             }

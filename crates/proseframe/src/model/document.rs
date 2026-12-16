@@ -401,6 +401,15 @@ impl Document {
         Ok(())
     }
 
+    pub(crate) fn wrap_like(&self, store: Box<dyn Store>) -> Result<Document> {
+        let mut d = Document::wrap(store, Arc::clone(&self.schema))?;
+        d.expansion = self.expansion.clone();
+        d.group_window_ms = self.group_window_ms;
+        d.history_depth = self.history_depth;
+        d.now_ms = self.now_ms;
+        Ok(d)
+    }
+
     pub(crate) fn wrap(mut store: Box<dyn Store>, schema: Arc<Schema>) -> Result<Document> {
         let root = ObjectId::root();
         let id = match store.get(&root, At::Key("id")) {
@@ -517,12 +526,8 @@ impl Document {
                 ));
             }
             let store = self.store.replicated()?.fork()?;
-            let mut d = Document::wrap(store, Arc::clone(&self.schema))?;
-            d.expansion = self.expansion.clone();
-            d.group_window_ms = self.group_window_ms;
-            d.history_depth = self.history_depth;
+            let mut d = self.wrap_like(store)?;
             d.undo.off = self.undo.off;
-            d.now_ms = self.now_ms;
             Ok(d)
         }
     }

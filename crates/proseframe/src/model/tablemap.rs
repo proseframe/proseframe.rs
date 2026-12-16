@@ -530,12 +530,13 @@ impl TableMap {
             }
 
             let mut owner: Vec<Option<CellRef>> = vec![None; width * height];
+            let mut header_rows: Vec<Option<bool>> = vec![None; height];
             for key in &placed {
-                let index = row_index[key.row.as_str()] * width + col_index[key.col.as_str()];
-                owner[index] = Some(key.clone());
+                let row = row_index[key.row.as_str()];
+                owner[row * width + col_index[key.col.as_str()]] = Some(key.clone());
+                header_rows[row].get_or_insert(merged[key].header);
             }
 
-            let mut rects: BTreeMap<CellRef, CellRect> = BTreeMap::new();
             for key in &placed {
                 let stored = &merged[key];
                 let top = row_index[key.row.as_str()];
@@ -566,19 +567,11 @@ impl TableMap {
                         effective: (rowspan, colspan),
                     });
                 }
-                rects.insert(
-                    key.clone(),
-                    CellRect::new(left, top, left + colspan, top + rowspan),
-                );
-            }
-
-            for key in &placed {
-                let stored = &merged[key];
                 cells.insert(
                     key.clone(),
                     Cell {
                         cell: key.clone(),
-                        rect: rects[key],
+                        rect: CellRect::new(left, top, left + colspan, top + rowspan),
                         stored_colspan: stored.colspan.max(1),
                         stored_rowspan: stored.rowspan.max(1),
                         header: stored.header,
@@ -586,13 +579,6 @@ impl TableMap {
                         phantom: false,
                     },
                 );
-            }
-            let mut header_rows: Vec<Option<bool>> = vec![None; height];
-            for key in &placed {
-                let first = &mut header_rows[row_index[key.row.as_str()]];
-                if first.is_none() {
-                    *first = Some(merged[key].header);
-                }
             }
             for (row, header_row) in header_rows.into_iter().enumerate() {
                 let header_row = header_row.unwrap_or(false);
