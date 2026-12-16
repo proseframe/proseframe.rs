@@ -63,6 +63,22 @@ fn references_doc(schema: Schema) -> (Document, InlineRef) {
     (testing::without_history(&mut d), group)
 }
 
+fn ab_with_mention(spec: impl FnOnce(InlineSpec) -> InlineSpec) -> (Document, InlineRef) {
+    let mut schema = Schema::builtin();
+    schema
+        .add_inline(spec(
+            InlineSpec::container("mention").content("text*").unwrap(),
+        ))
+        .unwrap();
+    let mut d = testing::fresh_with_schema(schema);
+    d.insert(1, "ab").unwrap();
+    let id = d
+        .insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
+        .unwrap();
+    let node = d.inline(&id).unwrap();
+    (testing::without_history(&mut d), node)
+}
+
 fn editor(doc: Document, selection: Selection) -> Editor {
     let mut ed = Editor::with_document(doc, SurfaceConfig::rich_text());
     ed.set_selection(selection).unwrap();
@@ -281,34 +297,32 @@ fn by_default_every_position_inside_is_a_caret_and_each_token_one_press() {
 }
 
 #[test]
-fn distinct_tokens_cost_a_press_each_and_typing_lands_on_the_side_it_is_on() {
-    let mut schema = Schema::builtin();
-    schema
-        .add_inline(InlineSpec::container("mention").content("text*").unwrap())
-        .unwrap();
-    let mut d = testing::fresh_with_schema(schema);
-    d.insert(1, "ab").unwrap();
-    let id = d
-        .insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
-        .unwrap();
-    let node = d.inline(&id).unwrap();
+fn distinct_tokens_cost_a_press_each_and_typing_or_composing_lands_on_the_side_it_is_on() {
+    let (doc, node) = ab_with_mention(std::convert::identity);
     assert_eq!((node.open, node.close), (2, 5));
-    let mut ed = editor(testing::without_history(&mut d), Selection::caret(1));
+    let mut ed = editor(doc.scratch_copy(), Selection::caret(1));
     let mut seen = Vec::new();
     for _ in 0..6 {
         right(&mut ed);
         seen.push(ed.selection().head());
     }
     assert_eq!(seen, vec![2, 3, 4, 5, 6, 7]);
-    for (pos, typed, want) in [
-        (2, "O", "aO[mxy]mb"),
-        (3, "I", "a[mIxy]mb"),
-        (5, "E", "a[mxyE]mb"),
-        (6, "A", "a[mxy]mAb"),
+    for (pos, want) in [
+        (2, "aé[mxy]mb"),
+        (3, "a[méxy]mb"),
+        (5, "a[mxyé]mb"),
+        (6, "a[mxy]méb"),
     ] {
-        let mut e = editor(ed.document().scratch_copy(), Selection::caret(pos));
-        e.execute(Command::InsertText(typed.into())).unwrap();
-        assert_eq!(show(&e).replace('|', ""), want, "typed at {pos}");
+        let mut typed = editor(doc.scratch_copy(), Selection::caret(pos));
+        typed.execute(Command::InsertText("é".into())).unwrap();
+        assert_eq!(show(&typed).replace('|', ""), want, "typed at {pos}");
+        let mut composed = editor(doc.scratch_copy(), Selection::caret(pos));
+        composed.begin_composition().unwrap();
+        composed.update_composition("e", 1).unwrap();
+        composed.update_composition("é", 1).unwrap();
+        composed.end_composition().unwrap();
+        assert_eq!(show(&composed).replace('|', ""), want, "composed at {pos}");
+        assert_eq!(composed.selection(), Selection::caret(pos + 1));
     }
 }
 
@@ -318,20 +332,10 @@ fn a_merge_token_folds_on_the_side_it_prefers_or_the_only_valid_one() {
         (TokenSide::Outside, 2, "-"),
         (TokenSide::Inside, 3, "mention"),
     ] {
-        let mut schema = Schema::builtin();
-        schema
-            .add_inline(
-                InlineSpec::container("mention")
-                    .content("text*")
-                    .unwrap()
-                    .boundaries(TokenBoundary::Merge { prefer }, TokenBoundary::Distinct),
-            )
-            .unwrap();
-        let mut d = testing::fresh_with_schema(schema);
-        d.insert(1, "ab").unwrap();
-        d.insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
-            .unwrap();
-        let mut ed = editor(testing::without_history(&mut d), Selection::caret(2));
+        let (doc, _) = ab_with_mention(|spec| {
+            spec.boundaries(TokenBoundary::Merge { prefer }, TokenBoundary::Distinct)
+        });
+        let mut ed = editor(doc, Selection::caret(2));
         assert_eq!(ed.selection(), Selection::caret(stop_at), "{prefer:?}");
         assert!(!ed.is_caret_stop(if stop_at == 2 { 3 } else { 2 }));
         assert_eq!(typing_lands_in(&ed, stop_at), lands);
@@ -405,15 +409,8 @@ fn shift_into_a_node_that_covers_whole_crosses_it_and_back_out_lets_it_go() {
 
 #[test]
 fn by_default_a_range_may_cover_part_of_a_node() {
-    let mut schema = Schema::builtin();
-    schema
-        .add_inline(InlineSpec::container("mention").content("text*").unwrap())
-        .unwrap();
-    let mut d = testing::fresh_with_schema(schema);
-    d.insert(1, "ab").unwrap();
-    d.insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
-        .unwrap();
-    let mut ed = editor(testing::without_history(&mut d), Selection::caret(2));
+    let (doc, _) = ab_with_mention(std::convert::identity);
+    let mut ed = editor(doc, Selection::caret(2));
     press(&mut ed, MoveUnit::Grapheme, true, true);
     assert_eq!(ed.selection(), Selection::new(2, 3), "the open token alone");
     press(&mut ed, MoveUnit::Grapheme, true, true);
@@ -494,20 +491,8 @@ fn selecting_the_parent_from_a_members_text_takes_the_member_then_the_group() {
 
 #[test]
 fn a_type_that_is_not_selectable_is_never_node_selected() {
-    let mut schema = Schema::builtin();
-    schema
-        .add_inline(
-            InlineSpec::container("mention")
-                .content("text*")
-                .unwrap()
-                .selectable(false),
-        )
-        .unwrap();
-    let mut d = testing::fresh_with_schema(schema);
-    d.insert(1, "ab").unwrap();
-    d.insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
-        .unwrap();
-    let mut ed = editor(testing::without_history(&mut d), Selection::caret(4));
+    let (doc, _) = ab_with_mention(|spec| spec.selectable(false));
+    let mut ed = editor(doc, Selection::caret(4));
     let out = ed
         .execute(Command::SelectNode {
             pos: 2,
@@ -610,17 +595,9 @@ impl HiddenText for Fixed {
 
 #[test]
 fn a_broken_token_is_stepped_over_as_no_character() {
-    let mut schema = Schema::builtin();
-    schema
-        .add_inline(InlineSpec::container("mention").content("text*").unwrap())
-        .unwrap();
-    let mut d = testing::fresh_with_schema(schema);
-    d.insert(1, "ab").unwrap();
-    let id = d
-        .insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
-        .unwrap();
+    let (mut d, node) = ab_with_mention(std::convert::identity);
     d.delete(5..6).unwrap();
-    assert!(d.inline(&id).is_none());
+    assert!(d.inline(&node.id).is_none());
     assert!(!d.inline_token_at(2).unwrap().paired);
     let mut ed = editor(testing::without_history(&mut d), Selection::caret(1));
     let mut seen = Vec::new();
@@ -636,15 +613,8 @@ fn a_broken_token_is_stepped_over_as_no_character() {
 
 #[test]
 fn a_hidden_token_is_stepped_over_with_its_neighbor() {
-    let mut schema = Schema::builtin();
-    schema
-        .add_inline(InlineSpec::container("mention").content("text*").unwrap())
-        .unwrap();
-    let mut d = testing::fresh_with_schema(schema);
-    d.insert(1, "ab").unwrap();
-    d.insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
-        .unwrap();
-    let mut ed = editor(testing::without_history(&mut d), Selection::caret(1));
+    let (doc, _) = ab_with_mention(std::convert::identity);
+    let mut ed = editor(doc, Selection::caret(1));
     ed.set_hidden_text("open", Rc::new(Fixed(vec![HiddenRange::omitted(2..3)])));
     let mut seen = Vec::new();
     for _ in 0..4 {
@@ -796,33 +766,6 @@ fn a_word_move_from_a_labels_end_crosses_its_folded_close() {
         back.push(ed.selection().head());
     }
     assert_eq!(back, vec![group.close + 2, o + 9, o + 3, 1]);
-}
-
-#[test]
-fn a_composition_at_each_side_of_a_token_composes_on_that_side() {
-    let mut schema = Schema::builtin();
-    schema
-        .add_inline(InlineSpec::container("mention").content("text*").unwrap())
-        .unwrap();
-    let mut d = testing::fresh_with_schema(schema);
-    d.insert(1, "ab").unwrap();
-    d.insert_inline_with(2, "mention", &no_attrs(), &InlineFragment::new().text("xy"))
-        .unwrap();
-    let doc = testing::without_history(&mut d);
-    for (pos, want) in [
-        (2, "aé[mxy]mb"),
-        (3, "a[méxy]mb"),
-        (5, "a[mxyé]mb"),
-        (6, "a[mxy]méb"),
-    ] {
-        let mut ed = editor(doc.scratch_copy(), Selection::caret(pos));
-        ed.begin_composition().unwrap();
-        ed.update_composition("e", 1).unwrap();
-        ed.update_composition("é", 1).unwrap();
-        ed.end_composition().unwrap();
-        assert_eq!(show(&ed).replace('|', ""), want, "composed at {pos}");
-        assert_eq!(ed.selection(), Selection::caret(pos + 1));
-    }
 }
 
 #[test]
