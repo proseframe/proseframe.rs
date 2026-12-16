@@ -761,35 +761,29 @@ impl Editor {
                     paragraph,
                 )));
             }
-            let cell = |block: &crate::model::Block| {
-                Some((block.cell_table()?, block.cell_row()?, block.cell_col()?))
-                    .map(|(t, r, c)| (t.to_owned(), r.to_owned(), c.to_owned()))
-            };
             let starts_parent = self.starts_its_parent(&atom)
                 || (atom.block.is_cell()
                     && atom
                         .index
                         .checked_sub(1)
                         .and_then(|i| self.doc.block(i))
-                        .is_none_or(|before| cell(&before.block) != cell(&atom.block)));
+                        .is_none_or(|before| before.block.cell_key() != atom.block.cell_key()));
             let followed = self.doc.block(atom.index + 1).is_some_and(|next| {
-                next.block.parents == atom.block.parents && cell(&next.block) == cell(&atom.block)
+                next.block.parents == atom.block.parents
+                    && next.block.cell_key() == atom.block.cell_key()
             });
-            let (paragraph, atom_after) = if starts_parent && followed {
-                (paragraph, blocks::not_cell_start(atom.block.clone()))
-            } else {
-                (blocks::not_cell_start(paragraph), atom.block.clone())
-            };
             return self.grouped(|ed| {
                 if starts_parent && followed {
+                    let atom_after = blocks::not_cell_start(atom.block.clone());
                     if atom_after != atom.block {
-                        ed.doc.set_block_type(atom.index, atom_after.clone())?;
+                        ed.doc.set_block_type(atom.index, atom_after)?;
                     }
-                    ed.doc.open_block_at(atom.range.start, paragraph.clone())?;
+                    ed.doc.open_block_at(atom.range.start, paragraph)?;
                     let inserted = ed.doc.block(atom.index).expect("the paragraph");
                     ed.move_selection(Selection::caret(inserted.range.start + 1));
                 } else {
-                    ed.doc.split_block(atom.range.end, paragraph.clone())?;
+                    ed.doc
+                        .split_block(atom.range.end, blocks::not_cell_start(paragraph))?;
                     ed.move_selection(Selection::caret(atom.range.end + 1));
                 }
                 Ok(CommandStep::scroll())
@@ -1032,9 +1026,7 @@ impl Editor {
     }
 
     pub(crate) fn set_block_type(&mut self, wanted: Block) -> Result<CommandStep> {
-        if let Err(reason) = self.block_type_gate(&wanted) {
-            return Ok(CommandStep::Rejected(reason));
-        }
+        decided!(self.block_type_gate(&wanted));
         let touched = self.touched_indices();
         self.grouped(|ed| {
             ed.retype_each(&touched, false, |ed, info| {
@@ -1048,10 +1040,7 @@ impl Editor {
         &mut self,
         alignment: crate::model::Alignment,
     ) -> Result<CommandStep> {
-        let targets = match self.decide_set_alignment() {
-            Ok(targets) => targets,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let targets = decided!(self.decide_set_alignment());
         self.grouped(|ed| {
             for index in targets {
                 let Some(info) = ed.doc.block(index) else {
@@ -1077,10 +1066,7 @@ impl Editor {
         &mut self,
         direction: crate::model::TextDirection,
     ) -> Result<CommandStep> {
-        let targets = match self.decide_set_direction() {
-            Ok(targets) => targets,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let targets = decided!(self.decide_set_direction());
         self.grouped(|ed| {
             for index in targets {
                 let Some(info) = ed.doc.block(index) else {
@@ -1197,10 +1183,7 @@ impl Editor {
     }
 
     pub(crate) fn outdent_list_item(&mut self) -> Result<CommandStep> {
-        let indices = match self.decide_outdent()? {
-            Ok(indices) => indices,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let indices = decided!(self.decide_outdent()?);
         self.grouped(|ed| {
             ed.lift_items(&indices)?;
             Ok(CommandStep::done())
@@ -1308,14 +1291,7 @@ impl Editor {
     }
 
     pub(crate) fn selected_blocks(&self) -> (usize, usize) {
-        if let Some(run) = self.node_selection_blocks() {
-            return (run.start, run.end - 1);
-        }
-        let range = self.selection.range();
-        (
-            self.caret_block(range.start).index,
-            self.caret_block(range.end).index,
-        )
+        self.block_span_of(self.selection.range())
     }
 
     pub(crate) fn wrap_in_list(&mut self, item_type: &str) -> Result<bool> {
@@ -1396,9 +1372,7 @@ impl Editor {
 
     pub(crate) fn toggle_format(&mut self, mark: Mark) -> Result<CommandStep> {
         let mark = self.doc.schema().normalize_mark(&mark);
-        if let Err(reason) = self.decide_toggle_format(&mark) {
-            return Ok(CommandStep::Rejected(reason));
-        }
+        decided!(self.decide_toggle_format(&mark));
         if self.cell_selection().is_some() {
             return self.toggle_format_over_cells(mark);
         }
@@ -1535,9 +1509,7 @@ impl Editor {
     }
 
     pub(crate) fn clear_formatting(&mut self) -> Result<CommandStep> {
-        if let Err(reason) = self.decide_clear_formatting() {
-            return Ok(CommandStep::Rejected(reason));
-        }
+        decided!(self.decide_clear_formatting());
         let range = self.selection.range();
         if range.is_empty() {
             self.stored_marks = Some(BTreeSet::new());

@@ -1,4 +1,5 @@
 use crate::model::Document;
+use crate::model::tablemap::Axis;
 
 use crate::engine::blocks;
 use crate::engine::command::{Command, Effect, Outcome};
@@ -154,8 +155,8 @@ impl Editor {
             AddRowBefore | AddRowAfter | AddColumnBefore | AddColumnAfter => {
                 self.decide_table_rect().is_ok()
             }
-            DeleteRow => self.decide_delete_row().is_ok(),
-            DeleteColumn => self.decide_delete_column().is_ok(),
+            DeleteRow => self.decide_delete_line(Axis::Horizontal).is_ok(),
+            DeleteColumn => self.decide_delete_line(Axis::Vertical).is_ok(),
             DeleteTable => self.decide_delete_table().is_ok(),
             MergeCells => self.decide_merge_cells().is_ok(),
             SplitCell => self.decide_split_cell().is_ok(),
@@ -169,14 +170,11 @@ impl Editor {
     }
 
     fn toggle_format_writes(&self) -> bool {
-        if self.cell_selection().is_some() {
-            return self
-                .selected_cell_ranges()
-                .iter()
-                .any(|r| !self.clipped_runs(*r).is_empty());
-        }
-        let range = self.selection.range();
-        !range.is_empty() && !self.clipped_runs(range).is_empty()
+        let ranges = match self.cell_selection() {
+            Some(_) => self.selected_cell_ranges(),
+            None => vec![self.selection.range()],
+        };
+        ranges.iter().any(|r| !self.clipped_runs(*r).is_empty())
     }
 
     fn decide_toggle_block_type(&self, wanted: &crate::model::Block) -> Option<bool> {
@@ -189,33 +187,26 @@ impl Editor {
         let Some(wrapper) = wanted.parents.last() else {
             return Some(true);
         };
-        let span = self.block_span_of(self.selection.range());
+        let span = self.selected_blocks();
         if !self.wrap_active_over(span, wrapper) {
             return Some(self.wrap_fits_selection());
         }
         let tree = self.tree();
-        if tree
-            .lift_target(&self.selected_block_range(&tree))
+        tree.lift_target(&self.selected_block_range(&tree))
             .is_none()
-        {
-            return Some(false);
-        }
-        None
+            .then_some(false)
     }
 
     fn decide_toggle_list(&self, item_type: &str) -> Option<bool> {
         use crate::engine::editing::ListBranch;
         match self.toggle_list_branch(item_type) {
             Err(_) => Some(false),
-            Ok(ListBranch::Lift) => Some(match self.list_items_to_lift() {
-                None => false,
-                Some(items) => {
-                    matches!(
-                        self.would_retype_any(&items, crate::engine::editing::lifted_item),
-                        Ok(true)
-                    )
-                }
-            }),
+            Ok(ListBranch::Lift) => Some(self.list_items_to_lift().is_some_and(|items| {
+                matches!(
+                    self.would_retype_any(&items, crate::engine::editing::lifted_item),
+                    Ok(true)
+                )
+            })),
             Ok(ListBranch::Retype(_)) => Some(true),
             Ok(ListBranch::Wrap) => None,
         }

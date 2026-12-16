@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
+use crate::model::tablemap::Axis;
 use crate::model::{
     Change, Cursor, Document, Expansion, Mark, PositionedBlock, Range, Result, TextRun, TokenRole,
 };
@@ -734,10 +735,7 @@ impl Editor {
         &mut self,
         edit: impl FnOnce(&mut Editor) -> Result<T>,
     ) -> Result<T> {
-        if self.composition.is_some() {
-            self.commit_composition()?;
-            self.nested_changes.clear();
-        }
+        self.commit_composition_before_write()?;
         self.prepare_write();
         self.doc.close_history();
         let out = self.grouped(edit);
@@ -749,10 +747,7 @@ impl Editor {
         &mut self,
         edit: impl FnOnce(&mut Editor) -> Result<T>,
     ) -> Result<T> {
-        if self.composition.is_some() {
-            self.commit_composition()?;
-            self.nested_changes.clear();
-        }
+        self.commit_composition_before_write()?;
         if !self.doc.reopen_undo_group() {
             return self.write_undoable(edit);
         }
@@ -787,17 +782,20 @@ impl Editor {
         &mut self,
         edit: impl FnOnce(&mut Editor) -> Result<T>,
     ) -> Result<T> {
-        self.prepare_write();
-        let only_a_composition = self.composition.is_some() && self.doc.undo_group_depth() == 1;
-        let was = self.doc.begin_unrecorded(only_a_composition);
-        self.doc.begin_unrecorded_log();
-        let out = match edit(self) {
-            Err(e) => Err(self.doc.roll_back_unrecorded_log(e)),
-            ok => ok,
-        };
-        self.doc.end_unrecorded_log();
-        self.doc.end_unrecorded(was);
-        self.settle_write(out)
+        self.write_unrecorded(|ed| {
+            ed.doc.begin_unrecorded_log();
+            let out = edit(ed).map_err(|e| ed.doc.roll_back_unrecorded_log(e));
+            ed.doc.end_unrecorded_log();
+            out
+        })
+    }
+
+    fn commit_composition_before_write(&mut self) -> Result<()> {
+        if self.composition.is_some() {
+            self.commit_composition()?;
+            self.nested_changes.clear();
+        }
+        Ok(())
     }
 
     fn prepare_write(&mut self) {
@@ -1100,17 +1098,11 @@ impl Editor {
             match self.intercept(cmd) {
                 Ok(cmd) => cmd,
                 Err(reason) => {
-                    self.last_input_rule = None;
-                    self.depth -= 1;
-                    self.settle_selection();
-                    self.sync_doc_selection();
-                    changes.extend(self.doc.take_changes());
-                    self.fold_changes(changes);
-                    let outcome = Outcome::Rejected(reason);
-                    if let Some(requested) = &requested {
-                        self.finished(&Request::Command(requested), &outcome);
-                    }
-                    return Ok(outcome);
+                    return Ok(self.turn_back(
+                        changes,
+                        requested.as_ref(),
+                        Outcome::Rejected(reason),
+                    ));
                 }
             }
         } else {
@@ -1130,17 +1122,7 @@ impl Editor {
                     .cloned()
             };
             if let Some(reason) = refused {
-                self.last_input_rule = None;
-                self.depth -= 1;
-                self.settle_selection();
-                self.sync_doc_selection();
-                changes.extend(self.doc.take_changes());
-                self.fold_changes(changes);
-                let outcome = Outcome::Rejected(reason);
-                if let Some(requested) = &requested {
-                    self.finished(&Request::Command(requested), &outcome);
-                }
-                return Ok(outcome);
+                return Ok(self.turn_back(changes, requested.as_ref(), Outcome::Rejected(reason)));
             }
             held
         } else {
@@ -1149,23 +1131,13 @@ impl Editor {
         if self.bound.is_some() && self.depth == 1 {
             let passed = matches!(cmd, Command::Undo | Command::Redo);
             if passed || self.bound_refuses(&cmd) {
-                self.last_input_rule = None;
-                self.depth -= 1;
-                self.settle_selection();
-                self.sync_doc_selection();
-                changes.extend(self.doc.take_changes());
-                self.fold_changes(changes);
                 let outcome = if passed {
                     Outcome::Forward(cmd)
                 } else {
                     Outcome::Rejected(Rejection::FormattingDisabled)
                 };
-                if outcome.forwarded().is_some()
-                    && let Some(requested) = &requested
-                {
-                    self.finished(&Request::Command(requested), &outcome);
-                }
-                return Ok(outcome);
+                let requested = requested.as_ref().filter(|_| passed);
+                return Ok(self.turn_back(changes, requested, outcome));
             }
         }
         if let Some(requested) = &requested {
@@ -1219,23 +1191,15 @@ impl Editor {
             self.depth -= 1;
             let undone = self.doc.cancel_groups_to(groups_before);
             self.selection = before;
-            self.settle_selection();
-            self.sync_doc_selection();
-            changes.extend(self.doc.take_changes());
-            self.fold_changes(changes);
+            self.unwind(changes);
             undone?;
-            let outcome = Outcome::Rejected(reason);
-            if let Some(requested) = &requested {
-                self.finished(&Request::Command(requested), &outcome);
-            }
-            return Ok(outcome);
+            return Ok(self.report(requested.as_ref(), Outcome::Rejected(reason)));
         }
         let step = match ran {
             Ok(step) => step,
             Err(e) => {
                 self.depth -= 1;
-                let e = self.doc.roll_back_to(groups_before, e);
-                let rejection = match e {
+                let rejection = match self.doc.roll_back_to(groups_before, e) {
                     crate::model::ModelError::InlineContent { family, id } => {
                         Rejection::InlineContent { family, id }
                     }
@@ -1243,23 +1207,13 @@ impl Editor {
                         Rejection::InlineSplit { family, id }
                     }
                     e => {
-                        self.settle_selection();
-                        self.sync_doc_selection();
-                        changes.extend(self.doc.take_changes());
-                        self.fold_changes(changes);
+                        self.unwind(changes);
                         return Err(e);
                     }
                 };
                 self.selection = before;
-                self.settle_selection();
-                self.sync_doc_selection();
-                changes.extend(self.doc.take_changes());
-                self.fold_changes(changes);
-                let outcome = Outcome::Rejected(rejection);
-                if let Some(requested) = &requested {
-                    self.finished(&Request::Command(requested), &outcome);
-                }
-                return Ok(outcome);
+                self.unwind(changes);
+                return Ok(self.report(requested.as_ref(), Outcome::Rejected(rejection)));
             }
         };
         if transaction {
@@ -1269,18 +1223,38 @@ impl Editor {
         if let Some(held) = held {
             self.follow_held_container(held);
         }
-        self.settle_selection();
-        self.sync_doc_selection();
-        changes.extend(self.doc.take_changes());
-        let changes = self.fold_changes(changes);
+        let changes = self.unwind(changes);
         let outcome = match step {
             CommandStep::Rejected(r) => Outcome::Rejected(r),
             CommandStep::Done(fx) => self.applied(before, fx, changes),
         };
-        if let Some(requested) = &requested {
+        Ok(self.report(requested.as_ref(), outcome))
+    }
+
+    fn turn_back(
+        &mut self,
+        changes: Vec<Change>,
+        requested: Option<&Command>,
+        outcome: Outcome,
+    ) -> Outcome {
+        self.last_input_rule = None;
+        self.depth -= 1;
+        self.unwind(changes);
+        self.report(requested, outcome)
+    }
+
+    fn unwind(&mut self, mut changes: Vec<Change>) -> Vec<Change> {
+        self.settle_selection();
+        self.sync_doc_selection();
+        changes.extend(self.doc.take_changes());
+        self.fold_changes(changes)
+    }
+
+    fn report(&mut self, requested: Option<&Command>, outcome: Outcome) -> Outcome {
+        if let Some(requested) = requested {
             self.finished(&Request::Command(requested), &outcome);
         }
-        Ok(outcome)
+        outcome
     }
 
     fn fold_changes(&mut self, mut changes: Vec<Change>) -> Vec<Change> {
@@ -1421,7 +1395,7 @@ impl Editor {
                 extend,
                 end_of_textblock,
             } => {
-                let step = if axis == crate::model::tablemap::Axis::Horizontal {
+                let step = if axis == Axis::Horizontal {
                     self.select_horizontally(direction, extend)
                 } else {
                     self.select_vertically(direction, extend, end_of_textblock)
@@ -1456,8 +1430,8 @@ impl Editor {
             AddRowAfter => self.table_command(|ed| ed.add_row(true)),
             AddColumnBefore => self.table_command(|ed| ed.add_column(false)),
             AddColumnAfter => self.table_command(|ed| ed.add_column(true)),
-            DeleteRow => self.table_command(Editor::delete_row),
-            DeleteColumn => self.table_command(Editor::delete_column),
+            DeleteRow => self.table_command(|ed| ed.delete_line(Axis::Horizontal)),
+            DeleteColumn => self.table_command(|ed| ed.delete_line(Axis::Vertical)),
             DeleteTable => self.table_command(Editor::delete_table),
             MergeCells => self.table_command(Editor::merge_cells),
             SplitCell => self.table_command(Editor::split_cell),
@@ -1563,16 +1537,9 @@ impl Editor {
             if outermost && index < carried_until {
                 continue;
             }
-            let Some(info) = self.doc.block(index) else {
+            let Some(wanted) = self.retype_candidate(index, &next) else {
                 continue;
             };
-            let Some(wanted) = next(self, &info) else {
-                continue;
-            };
-            let wanted = crate::engine::blocks::retyped(self.doc.schema(), &info.block, wanted);
-            if wanted == info.block || self.doc.validate_block(&wanted).is_err() {
-                continue;
-            }
             let end = self.doc.subtree(index).end;
             if self.retype_block(index, wanted)? {
                 done += 1;
@@ -1588,21 +1555,24 @@ impl Editor {
         next: impl Fn(&Editor, &PositionedBlock) -> Option<crate::model::Block>,
     ) -> Result<bool> {
         for &index in indices {
-            let Some(info) = self.doc.block(index) else {
-                continue;
-            };
-            let Some(wanted) = next(self, &info) else {
-                continue;
-            };
-            let wanted = crate::engine::blocks::retyped(self.doc.schema(), &info.block, wanted);
-            if wanted == info.block || self.doc.validate_block(&wanted).is_err() {
-                continue;
-            }
-            if self.retype_verdict(index, wanted)?.is_some() {
+            if let Some(wanted) = self.retype_candidate(index, &next)
+                && self.retype_verdict(index, wanted)?.is_some()
+            {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn retype_candidate(
+        &self,
+        index: usize,
+        next: &impl Fn(&Editor, &PositionedBlock) -> Option<crate::model::Block>,
+    ) -> Option<crate::model::Block> {
+        let info = self.doc.block(index)?;
+        let wanted =
+            crate::engine::blocks::retyped(self.doc.schema(), &info.block, next(self, &info)?);
+        (wanted != info.block && self.doc.validate_block(&wanted).is_ok()).then_some(wanted)
     }
 
     pub(crate) fn delete_range(&mut self, range: crate::model::Range) -> Result<usize> {

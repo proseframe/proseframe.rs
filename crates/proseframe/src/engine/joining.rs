@@ -583,7 +583,7 @@ impl Editor {
             .last()
             .expect("a wrap names its wrapper")
             .clone();
-        let (from, to) = self.selected_block_span();
+        let (from, to) = self.selected_blocks();
         let active = self.wrap_active_over((from, to), &wrapper);
         if active {
             let tree = self.tree();
@@ -633,9 +633,5 @@ impl Editor {
             | Kind::Textblock
             | Kind::Atom => false,
         }
-    }
-
-    fn selected_block_span(&self) -> (usize, usize) {
-        self.block_span_of(self.selection.range())
     }
 }

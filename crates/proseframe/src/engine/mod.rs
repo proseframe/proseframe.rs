@@ -69,6 +69,15 @@
 //! (MIT, Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
 //! and others); `NOTICE` has its license too.
 
+macro_rules! decided {
+    ($decision:expr) => {
+        match $decision {
+            Ok(value) => value,
+            Err(reason) => return Ok($crate::engine::CommandStep::Rejected(reason)),
+        }
+    };
+}
+
 mod active;
 pub(crate) mod binding;
 pub mod block_cache;

@@ -4,7 +4,7 @@ use std::ops::Range as Indices;
 use crate::model::{AttrRef, Change};
 use crate::model::{Result, Splice};
 
-use crate::engine::command::{Applied, Command, Outcome};
+use crate::engine::command::{Applied, Command, Effect, Outcome, Writes};
 use crate::engine::config::Rejection;
 use crate::engine::editor::Editor;
 use crate::engine::selection::Selection;
@@ -150,16 +150,8 @@ impl Editor {
 
     pub(crate) fn bound_refuses(&self, cmd: &Command) -> bool {
         self.bound.is_some()
-            && matches!(
-                cmd,
-                Command::ToggleFormat(_)
-                    | Command::ClearFormatting
-                    | Command::SetLink { .. }
-                    | Command::UnsetLink
-                    | Command::ToggleLink { .. }
-                    | Command::SetAlignment(_)
-                    | Command::SetTextDirection(_)
-            )
+            && (cmd.effect() == Effect::Writes(Writes::Formatting)
+                || matches!(cmd, Command::SetTextDirection(_)))
     }
 }
 

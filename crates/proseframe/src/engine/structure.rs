@@ -74,12 +74,9 @@ impl Editor {
     }
 
     fn followed_in_its_parent(&self, node: &crate::model::PositionedBlock) -> bool {
-        fn cell(b: &Block) -> (Option<&str>, Option<&str>, Option<&str>) {
-            (b.cell_table(), b.cell_row(), b.cell_col())
-        }
         self.doc.block(node.index + 1).is_some_and(|next| {
             next.block.parents.starts_with(&node.block.parents)
-                && (!node.block.is_cell() || cell(&next.block) == cell(&node.block))
+                && (!node.block.is_cell() || next.block.cell_key() == node.block.cell_key())
         })
     }
 
@@ -95,9 +92,7 @@ impl Editor {
             let name = wanted.type_name.clone();
             return self.toggle_list(&name);
         }
-        if let Err(reason) = self.block_type_gate(&wanted) {
-            return Ok(CommandStep::Rejected(reason));
-        }
+        decided!(self.block_type_gate(&wanted));
         if !wanted.parents.is_empty() {
             return self.toggle_wrap(wanted);
         }
@@ -132,10 +127,7 @@ impl Editor {
     }
 
     pub(crate) fn lift(&mut self) -> Result<CommandStep> {
-        let (indices, in_list) = match self.decide_lift()? {
-            Ok(plan) => plan,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let (indices, in_list) = decided!(self.decide_lift()?);
         if in_list {
             self.grouped(|ed| ed.lift_items(&indices))?;
             return Ok(CommandStep::done());
@@ -436,10 +428,7 @@ impl Editor {
     }
 
     pub(crate) fn set_link(&mut self, href: &str) -> Result<CommandStep> {
-        let range = match self.decide_set_link(href) {
-            Ok(range) => range,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let range = decided!(self.decide_set_link(href));
         if self.clipped_runs(range).is_empty() {
             return Ok(CommandStep::done());
         }
@@ -462,9 +451,7 @@ impl Editor {
     }
 
     pub(crate) fn unset_link(&mut self) -> Result<CommandStep> {
-        if let Err(reason) = self.decide_unset_link() {
-            return Ok(CommandStep::Rejected(reason));
-        }
+        decided!(self.decide_unset_link());
         let range = self.link_range();
         let existing = self.links_in(range);
         if existing.is_empty() {

@@ -231,9 +231,8 @@ impl Tree {
                 || self.is_item_block(node.start))
     }
 
-    fn cell_key(&self, index: usize) -> (Option<&str>, Option<&str>, Option<&str>) {
-        let b = self.block(index);
-        (b.cell_table(), b.cell_row(), b.cell_col())
+    fn cell_key(&self, index: usize) -> Option<(&str, &str, &str)> {
+        self.block(index).cell_key()
     }
 
     fn run(
@@ -260,7 +259,7 @@ impl Tree {
             let mut full = owner.parents.clone();
             full.push(owner.type_name.clone());
             let key = self.cell_key(index);
-            let in_table = key.0.is_some();
+            let in_table = key.is_some();
             let mut end = index + 1;
             while end < self.len()
                 && self.block(end).parents.starts_with(&full)
