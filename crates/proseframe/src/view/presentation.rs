@@ -15,8 +15,8 @@
 //! # What each part does
 //!
 //! - **Opacity** ([`NodeLook::opacity`]) is paint only: the node's blocks,
-//!   its tables and its node view's drawing are painted through
-//!   [`crate::adapter::front_end::paint::Faded`], and a hosted element reads it from
+//!   its tables and its node view's drawing are painted faded
+//!   ([`crate::adapter::front_end::paint::Step::Fade`]), and a hosted element reads it from
 //!   [`crate::extension::node::NodeInfo::opacity`]. At 0 the node keeps its room
 //!   and draws nothing. It changes no layout and starts no motion; a host
 //!   that wants a dim to animate sets the opacity frame by frame.

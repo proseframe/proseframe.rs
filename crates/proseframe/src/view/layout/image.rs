@@ -17,10 +17,9 @@ use super::{BlockLayout, DocumentLayout, Rect, StackItem};
 /// element, and nothing the presentation does to the node (it is painted
 /// whole and opaque; the host picks the opacity).
 ///
-/// Paint it with [`paint::run_image`], through a painter that hands out
-/// [`NodeImage::blocks`] as its exposed blocks and puts node-local
-/// `(0, 0)` where the host wants it, and hooks whose
-/// [`paint::PaintParts::nodes`] are [`NodeImage::nodes`]: what GPUI's
+/// Paint it with [`crate::adapter::front_end::paint::draw_image`], which
+/// draws its steps with [`NodeImage::blocks`] and [`NodeImage::nodes`] and
+/// puts node-local `(0, 0)` where the host wants it: what GPUI's
 /// `NodeImageElement` and egui's `EditorWidget::paint_node_image` do.
 #[derive(Clone, Debug)]
 pub struct NodeImage {

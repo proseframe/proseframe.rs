@@ -16,6 +16,8 @@ pub use doors::{A11yAction, Accessible, Framed, Response};
 #[allow(unused_imports, reason = "the GPUI adapter uses them")]
 pub(crate) use paint::{Painting, Piece};
 pub use paint::{Scene, draw, draw_image, draw_part};
+#[cfg(feature = "reflow")]
+pub(crate) use paint::{SurfacePainter, run};
 #[cfg(any(test, feature = "testing"))]
 pub use recording::Drawn;
 #[cfg(any(test, feature = "testing"))]

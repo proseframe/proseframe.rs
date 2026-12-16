@@ -351,9 +351,9 @@ pub(crate) fn is_quote(view: &dyn NodeView) -> bool {
     any.is::<QuoteView>()
 }
 
-/// One node with a view, on screen this frame: what a front end paints
-/// through ([`crate::adapter::front_end::paint::Hooks::node`]) and hosts its live
-/// element at, in document space.
+/// One node with a view, on screen this frame: what
+/// [`crate::adapter::front_end::paint::Step::Node`] paints and a front end
+/// hosts its live element at, in document space.
 ///
 /// The owned twin of [`NodeInfo`], which [`ExposedNode::info`] lends.
 #[derive(Clone)]

@@ -82,8 +82,8 @@ pub enum Drawn {
         block: usize,
     },
     /// What follows, up to the matching [`Drawn::ClipEnd`], is clipped to
-    /// `rect` ([`crate::adapter::front_end::paint::Hooks::clip`]): a part of a line
-    /// clamp's ([`crate::view::fit::LineClamp`]).
+    /// `rect` ([`crate::adapter::front_end::Surface::clip`]): a part of a
+    /// line clamp's ([`crate::view::fit::LineClamp`]).
     Clip {
         /// What may be drawn on, document space.
         rect: Rect,
@@ -94,7 +94,7 @@ pub enum Drawn {
     /// The end of a [`Drawn::Clip`].
     ClipEnd,
     /// One glyph painted on its own while text moves after a change of
-    /// what is hidden ([`crate::adapter::front_end::paint::Hooks::paint_glyphs`]).
+    /// what is hidden ([`crate::adapter::front_end::Glyphs::Moving`]).
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     Glyph {

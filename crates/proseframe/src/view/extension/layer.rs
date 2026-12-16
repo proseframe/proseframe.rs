@@ -85,8 +85,9 @@ crate::model::pub_for_internals_item! {
     /// the indices of the extensions that declared it, in installation
     /// order.
     ///
-    /// [`crate::adapter::front_end::paint::Hooks::paint_layer`] walks exactly this; it is public
-    /// so a test can pin the order without a window.
+    /// [`crate::adapter::front_end::paint::draw`] paints a
+    /// [`crate::adapter::front_end::paint::Step::Layer`] in exactly this
+    /// order; it is public so a test can pin the order without a window.
     pub fn slot_groups(layer: Layer, extensions: &[Box<dyn Extension>]) -> Vec<(Slot, Vec<usize>)> {
         let mut groups: Vec<(Slot, Vec<usize>)> = Vec::new();
         for (index, extension) in extensions.iter().enumerate() {

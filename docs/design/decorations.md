@@ -49,7 +49,7 @@ annotation kind), and a page-wide one has no use on a reading surface.
 | `DecorationStyle::{underline_style, strikethrough_style, underline_below_descenders, skip_ink}` | four fields; the struct is `#[non_exhaustive]` |
 | `extension::shaper::Shaper::face` | optional, default `None`: the face a `FontDescriptor` is drawn from, with its bytes |
 | `adapter::front_end::paint::Step::{Polyline, Shadow}` | two new steps |
-| `adapter::front_end::paint::{TextShadow, Hooks::text_shadow, Decorations::shadows}` | what a front end draws a shadow from; the hook defaults to drawing nothing |
+| `adapter::front_end::paint::{TextShadow, Decorations::shadows}`, `adapter::front_end::Glyphs::Shadow` | what a front end draws a shadow from; a surface that ignores `Glyphs::Shadow` draws the text without it |
 | `adapter::front_end::Glyphs::Shadow`, `Drawn::Shadow` (testing) | the toolkit seam's shadow |
 
 No method a caller of the document, the view or the layout has to call. The geometry of a wave,

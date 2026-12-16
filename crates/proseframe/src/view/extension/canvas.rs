@@ -191,7 +191,6 @@ impl Painter for Canvas<'_> {
         self.painter.backend()
     }
 
-    #[cfg(feature = "reflow")]
     fn opacity(&self) -> f32 {
         self.painter.opacity()
     }

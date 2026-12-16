@@ -825,7 +825,7 @@ pub trait Shaper {
 
     /// Whether the front end this shaper serves can paint one glyph of a
     /// line it shaped on its own, at any place and opacity
-    /// ([`crate::adapter::front_end::paint::Hooks::paint_glyphs`]): what animating
+    /// ([`crate::adapter::front_end::Glyphs::Moving`]): what animating
     /// hiding and showing needs ([`crate::view::reflow`]).
     ///
     /// The default answers `false`, and then hiding and showing snap even

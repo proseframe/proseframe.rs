@@ -179,7 +179,7 @@ Understand what the framework-neutral view does and what a front end adds, so yo
 
 Sections: What the view is; Layout and virtualization; Shaping; Painting; The front end state; Theme and typography; View extensions; Hidden text; Fitting content; What a front end adds.
 
-One short paragraph each: document space and the geometry contracts (`view/layout.rs`); only blocks near the viewport are shaped; `Shaper` and `ShapeRequest` (`view/shaper.rs`); `paint::steps`, `paint::run`, the frame order (`view/paint.rs`, `view/frame.rs`); `FrontEnd` (`view/front_end.rs`); `Theme` and `Typography` as host style data with plain defaults; `Extension`, `Layer`, `Slot`, `Canvas`, `Host`, `Bundle`, `BlockRenderer`, `InlineRenderer`, `TextColors`, `InputOwner` (`view/extension.rs`); `HiddenText` (`engine/hidden.rs`) and the `reflow` feature; `Sizing::FitContent` (`view/fit.rs`); the five things a front end implements and the four it calls (`view/mod.rs`); left to right only, said once.
+One short paragraph each: document space and the geometry contracts (`view/layout.rs`); only blocks near the viewport are shaped; `Shaper` and `ShapeRequest` (`view/shaper.rs`); `paint::steps`, `paint::draw`, the frame order (`view/paint.rs`, `view/frame.rs`); `FrontEnd` (`view/front_end.rs`); `Theme` and `Typography` as host style data with plain defaults; `Extension`, `Layer`, `Slot`, `Canvas`, `Host`, `Bundle`, `BlockRenderer`, `InlineRenderer`, `TextColors`, `InputOwner` (`view/extension.rs`); `HiddenText` (`engine/hidden.rs`) and the `reflow` feature; `Sizing::FitContent` (`view/fit.rs`); the four things a front end implements and the four it calls (`view/mod.rs`); left to right only, said once.
 
 One `rust` doctest: `TestHost` installs an empty bundle and draws a frame (`testing`).
 
@@ -289,11 +289,11 @@ No motion tuning. Links: `concepts/view-and-front-ends.md#hidden-text`, `concept
 
 ### integrations/write-a-front-end.md, "Write a front end"
 
-Connect a framework Proseframe has no front end for by implementing five things and calling four. Framework contributors. 750 words, 40 lines. Replaces `getting-started/other-frameworks.md`, moved with `git mv`.
+Connect a framework Proseframe has no front end for by implementing four things and calling four. Framework contributors. 750 words, 40 lines. Replaces `getting-started/other-frameworks.md`, moved with `git mv`.
 
-Sections: What is already done; The five things you implement; The four calls you make; The order to work in; Test it without a window; The two front ends to copy from; Tell us.
+Sections: What is already done; The four things you implement; The four calls you make; The order to work in; Test it without a window; The two front ends to copy from; Tell us.
 
-The lists from `view/mod.rs` "Writing an adapter" and `gpui/mod.rs`: `Shaper`, `Painter`, `paint::Hooks`, `Pasteboard`, the platform objects (element, focus, input method on `view/ime.rs`, accessibility nodes from `view/a11y.rs`); `frame::prepare`, `paint::run`, `control::Controller`, `blink`; `FrontEnd::bind` and the `MyWidget` sample in `view/front_end.rs`; the shaped-line facts from `docs/proseframe-plan.md` phase B; `view::test_host`; the archive's "The order to work in" (`docs/archive/proseframe-docs-2026-09-25/editor-view/ADAPTERS.md`) checked against the current API; egui's pattern for a clipboard the framework pushes (`egui/clipboard.rs`).
+The lists from `view/mod.rs` "Writing an adapter" and `gpui/mod.rs`: `Shaper`, `Surface`, `Pasteboard`, the platform objects (element, focus, input method on `view/ime.rs`, accessibility nodes from `view/a11y.rs`); `frame::prepare`, `paint::draw`, `control::Controller`, `blink`; `FrontEnd::bind` and the `MyWidget` sample in `view/front_end.rs`; the shaped-line facts from `docs/proseframe-plan.md` phase B; `view::test_host`; the archive's "The order to work in" (`docs/archive/proseframe-docs-2026-09-25/editor-view/ADAPTERS.md`) checked against the current API; egui's pattern for a clipboard the framework pushes (`egui/clipboard.rs`).
 
 The `MyWidget` doctest from `view/front_end.rs` as a `rust` block.
 

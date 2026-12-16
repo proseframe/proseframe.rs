@@ -8,7 +8,6 @@ use proseframe::adapter::front_end::paint::{Decorations, ExposedBlock, Step};
 use proseframe::extension::layout::{BlockLayout, DocumentLayout};
 use proseframe::model::{BlockType, Document, Mark, builtin, testing};
 use proseframe::view::theme::Theme;
-use proseframe::view::typography::Typography;
 use proseframe::view::{MonoShaper, Rect};
 
 type Placed = (usize, (f32, f32), Rc<BlockLayout>);
@@ -344,8 +343,9 @@ fn a_claimed_block_gets_its_renderer_and_no_decoration_of_the_views_own() {
 
 use std::cell::RefCell;
 
-use proseframe::adapter::front_end::paint::{Hooks, PaintParts, Quad};
-use proseframe::extension::{Frame, Layer, Painter, Slot};
+use proseframe::adapter::front_end::paint::{PaintParts, Quad, Scene};
+use proseframe::adapter::front_end::{Glyphs, PartKey, Surface};
+use proseframe::extension::{Canvas, Extension, Frame, Layer, Painter, Slot};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Draw {
@@ -353,8 +353,9 @@ enum Draw {
     Quad(Quad),
     Polyline(Vec<(f32, f32)>, f32, proseframe::view::theme::Color),
     BlockRenderer(usize, Rect),
-    Marker(usize, (f32, f32)),
-    Text(usize, (f32, f32)),
+    Marker(usize),
+    Text(usize),
+    Label(String),
     Atom(usize, usize, Rect, bool),
     Paint(Layer),
 }
@@ -365,10 +366,10 @@ struct Log {
 }
 
 impl Log {
-    fn new() -> Log {
-        Log {
+    fn new() -> Rc<Log> {
+        Rc::new(Log {
             open: RefCell::new(vec![Vec::new()]),
-        }
+        })
     }
 
     fn push(&self, draw: Draw) {
@@ -391,27 +392,9 @@ impl Log {
     }
 }
 
-struct RecordingPainter<'a> {
-    log: &'a Log,
-    frame: Frame,
-    blocks: Vec<Placed>,
-}
+struct RecordingSurface(Rc<Log>);
 
-impl Painter for RecordingPainter<'_> {
-    fn frame(&self) -> &Frame {
-        &self.frame
-    }
-
-    fn origin(&self) -> (f32, f32) {
-        (0.0, 0.0)
-    }
-
-    fn exposed_blocks(&self) -> &[Placed] {
-        &self.blocks
-    }
-
-    fn request_animation_frame(&mut self) {}
-
+impl Surface for RecordingSurface {
     fn fill_rect(&mut self, rect: Rect, radius: f32, color: proseframe::view::theme::Color) {
         self.fill_bordered_rect(
             rect,
@@ -430,28 +413,13 @@ impl Painter for RecordingPainter<'_> {
         border_width: f32,
         border: proseframe::view::theme::Color,
     ) {
-        let quad = Quad {
+        self.0.push(Draw::Quad(Quad {
             rect,
             radius,
             fill,
             border_width,
             border,
-        };
-        self.log.push(Draw::Quad(quad));
-    }
-
-    fn draw_label(
-        &mut self,
-        _rect: Rect,
-        _text: &str,
-        _family: &str,
-        _size: f32,
-        _color: proseframe::view::theme::Color,
-    ) {
-    }
-
-    fn measure_label(&self, text: &str, _family: &str, _size: f32) -> f32 {
-        text.chars().count() as f32 * SHAPER.advance
+        }));
     }
 
     fn stroke_polyline(
@@ -460,69 +428,51 @@ impl Painter for RecordingPainter<'_> {
         width: f32,
         color: proseframe::view::theme::Color,
     ) {
-        if !proseframe::extension::polyline_is_drawable(points, width, color) {
-            return;
-        }
-        self.log.push(Draw::Polyline(points.to_vec(), width, color));
+        self.0.push(Draw::Polyline(points.to_vec(), width, color));
     }
 
-    fn backend(&mut self) -> &mut dyn std::any::Any {
-        unimplemented!("the recording painter has no backend")
-    }
-}
-
-struct RecordingHooks<'a> {
-    log: &'a Log,
-    typography: Typography,
-    caret_visible: bool,
-}
-
-impl Hooks for RecordingHooks<'_> {
-    fn layer(
-        &mut self,
-        painter: &mut dyn Painter,
-        body: &mut dyn FnMut(&mut dyn Painter, &mut dyn Hooks),
-    ) {
-        self.log.open_layer();
-        body(painter, self);
-        self.log.close_layer();
-    }
-
-    fn parts(&mut self) -> PaintParts<'_> {
-        PaintParts {
-            extensions: &mut [],
-            annotations: &[],
-            typography: &self.typography,
-            caret_visible: self.caret_visible,
-            nodes: &[],
+    fn draw_glyphs(&mut self, glyphs: Glyphs<'_>) {
+        match glyphs {
+            Glyphs::Text(text) => self.0.push(Draw::Text(text.block)),
+            Glyphs::Marker { block, .. } => self.0.push(Draw::Marker(block)),
+            Glyphs::Label(label) => self.0.push(Draw::Label(label.text.to_owned())),
+            _ => {}
         }
     }
 
-    fn block_renderer(&mut self, exposed: usize, bounds: Rect, _painter: &mut dyn Painter) {
-        self.log.push(Draw::BlockRenderer(exposed, bounds));
+    fn clip(&mut self, _: Rect, paint: &mut dyn FnMut(&mut dyn Surface)) {
+        paint(self);
     }
 
-    fn marker(&mut self, exposed: usize, origin: (f32, f32), _painter: &mut dyn Painter) {
-        self.log.push(Draw::Marker(exposed, origin));
+    fn part(&mut self, part: PartKey, paint: &mut dyn FnMut(&mut dyn Surface)) {
+        if part.layer {
+            self.0.open_layer();
+        }
+        paint(self);
+        if part.layer {
+            self.0.close_layer();
+        }
     }
 
-    fn text(&mut self, exposed: usize, origin: (f32, f32), _painter: &mut dyn Painter) {
-        self.log.push(Draw::Text(exposed, origin));
+    fn set_opacity(&mut self, _: f32) {}
+}
+
+struct LayerMarks(Rc<Log>);
+
+impl Extension for LayerMarks {
+    fn slots(&self) -> Vec<Slot> {
+        [
+            Layer::BelowSelection,
+            Layer::BelowText,
+            Layer::AboveText,
+            Layer::AboveCaret,
+        ]
+        .map(Slot::from)
+        .to_vec()
     }
 
-    fn atom(
-        &mut self,
-        exposed: usize,
-        offset: usize,
-        bounds: Rect,
-        selected: bool,
-        _painter: &mut dyn Painter,
-    ) {
-        self.log.push(Draw::Atom(exposed, offset, bounds, selected));
-    }
-
-    fn paint_layer(&mut self, layer: Layer, _painter: &mut dyn Painter) {
-        self.log.push(Draw::Paint(layer));
+    fn paint(&mut self, slot: Slot, _canvas: &mut Canvas<'_>) {
+        self.0.push(Draw::Paint(slot.layer));
     }
 }
 
@@ -532,20 +482,42 @@ fn frame() -> Frame {
     frame
 }
 
-fn drive(steps: &[Step], blocks: &[Placed], caret_visible: bool) -> Vec<Draw> {
-    let log = Log::new();
-    let mut painter = RecordingPainter {
-        log: &log,
+fn scene() -> Scene<'static> {
+    Scene {
         frame: frame(),
-        blocks: blocks.to_vec(),
-    };
-    let mut hooks = RecordingHooks {
-        log: &log,
-        typography: Typography::default(),
+        origin: (0.0, 0.0),
+        shaper: &SHAPER,
+    }
+}
+
+fn draw(
+    steps: &[Step],
+    blocks: &[Placed],
+    extensions: &mut [Box<dyn Extension>],
+    (annotations, caret_visible): (&[proseframe::extension::frame::MeasuredAnnotation], bool),
+    log: &Rc<Log>,
+) -> Vec<Draw> {
+    let typography = typography();
+    let parts = PaintParts {
+        extensions,
+        annotations,
+        typography: &typography,
         caret_visible,
+        nodes: &[],
     };
-    paint::run(steps, &mut painter, &mut hooks);
+    paint::draw(
+        steps,
+        blocks,
+        scene(),
+        parts,
+        &mut RecordingSurface(log.clone()),
+    );
     log.finish()
+}
+
+fn drive(steps: &[Step], blocks: &[Placed], caret_visible: bool, log: &Rc<Log>) -> Vec<Draw> {
+    let mut extensions: Vec<Box<dyn Extension>> = vec![Box::new(LayerMarks(log.clone()))];
+    draw(steps, blocks, &mut extensions, (&[], caret_visible), log)
 }
 
 fn drawn(draws: &[Draw]) -> Vec<String> {
@@ -558,25 +530,41 @@ fn drawn(draws: &[Draw]) -> Vec<String> {
             Draw::BlockRenderer(..) => "block-renderer".to_owned(),
             Draw::Marker(..) => "marker".to_owned(),
             Draw::Text(..) => "text".to_owned(),
+            Draw::Label(..) => "label".to_owned(),
             Draw::Atom(..) => "atom".to_owned(),
             Draw::Paint(layer) => format!("paint-{layer:?}").to_lowercase(),
         })
         .collect()
 }
 
-struct Claim;
+struct Claim(Rc<Log>);
 
 impl proseframe::extension::BlockRenderer for Claim {
     fn paint(
         &self,
-        _block: &proseframe::extension::BlockInfo<'_>,
-        _bounds: Rect,
+        block: &proseframe::extension::BlockInfo<'_>,
+        bounds: Rect,
         _painter: &mut dyn Painter,
     ) {
+        self.0.push(Draw::BlockRenderer(block.index, bounds));
     }
 }
 
-fn every_kind() -> (DocumentLayout, Vec<Placed>) {
+struct Cited(Rc<Log>);
+
+impl proseframe::extension::InlineRenderer for Cited {
+    fn paint(
+        &self,
+        atom: &proseframe::extension::AtomInfo<'_>,
+        bounds: Rect,
+        _painter: &mut dyn Painter,
+    ) {
+        self.0
+            .push(Draw::Atom(atom.block, atom.offset, bounds, atom.selected));
+    }
+}
+
+fn every_kind(log: &Rc<Log>) -> (DocumentLayout, Vec<Placed>) {
     let mut schema = proseframe::model::Schema::builtin();
     schema
         .add_mark(proseframe::model::MarkSpec::flag("citation").atomic())
@@ -610,7 +598,11 @@ fn every_kind() -> (DocumentLayout, Vec<Placed>) {
 
     let mut layout = DocumentLayout::new(typography());
     layout.set_width(400.0);
-    layout.set_block_renderer(proseframe::model::builtin::HEADING, Rc::new(Claim));
+    layout.set_block_renderer(
+        proseframe::model::builtin::HEADING,
+        Rc::new(Claim(log.clone())),
+    );
+    layout.set_inline_renderer("citation", Rc::new(Cited(log.clone())));
     layout.sync(&doc);
     layout.layout_all(&doc, &SHAPER);
     let blocks = layout
@@ -703,8 +695,9 @@ fn drawn_quads(draws: &[Draw]) -> Vec<Quad> {
 }
 
 #[test]
-fn the_driver_draws_every_kind_of_step_in_the_list_s_order() {
-    let (_layout, blocks) = every_kind();
+fn the_paint_draws_every_kind_of_step_in_the_list_s_order() {
+    let log = Log::new();
+    let (_layout, blocks) = every_kind(&log);
     let steps = paint::steps(
         &exposed(&blocks),
         &every_decoration(),
@@ -743,7 +736,7 @@ fn the_driver_draws_every_kind_of_step_in_the_list_s_order() {
         ]
     );
 
-    let draws = drive(&steps, &blocks, true);
+    let draws = drive(&steps, &blocks, true, &log);
     assert_eq!(
         drawn(&draws),
         vec![
@@ -751,10 +744,10 @@ fn the_driver_draws_every_kind_of_step_in_the_list_s_order() {
             "quad".to_owned(),
             "quad".to_owned(),
             "quad".to_owned(),
-            "paint-belowselection".to_owned(),
+            "layer[paint-belowselection]".to_owned(),
             "quad".to_owned(),
             "quad".to_owned(),
-            "paint-belowtext".to_owned(),
+            "layer[paint-belowtext]".to_owned(),
             "text".to_owned(),
             "text".to_owned(),
             "quad".to_owned(),
@@ -764,11 +757,11 @@ fn the_driver_draws_every_kind_of_step_in_the_list_s_order() {
             "text".to_owned(),
             "text".to_owned(),
             "atom".to_owned(),
-            "paint-abovetext".to_owned(),
+            "layer[paint-abovetext]".to_owned(),
             "quad".to_owned(),
             "quad".to_owned(),
             "quad".to_owned(),
-            "paint-abovecaret".to_owned(),
+            "layer[paint-abovecaret]".to_owned(),
         ]
     );
 
@@ -776,16 +769,17 @@ fn the_driver_draws_every_kind_of_step_in_the_list_s_order() {
 }
 
 #[test]
-fn the_hooks_decide_whether_the_caret_is_drawn_and_nothing_else_moves() {
-    let (_layout, blocks) = every_kind();
+fn the_parts_decide_whether_the_caret_is_drawn_and_nothing_else_moves() {
+    let log = Log::new();
+    let (_layout, blocks) = every_kind(&log);
     let steps = paint::steps(
         &exposed(&blocks),
         &every_decoration(),
         &Theme::light(),
         &typography(),
     );
-    let with = drive(&steps, &blocks, true);
-    let without = drive(&steps, &blocks, false);
+    let with = drive(&steps, &blocks, true, &log);
+    let without = drive(&steps, &blocks, false, &log);
     let caret = step_quads(&steps).len() - 1;
     assert_eq!(drawn_quads(&with).len(), caret + 1);
     assert_eq!(
@@ -800,15 +794,16 @@ fn the_hooks_decide_whether_the_caret_is_drawn_and_nothing_else_moves() {
 }
 
 #[test]
-fn the_hooks_are_told_which_block_and_which_atom_each_step_is_for() {
-    let (_layout, blocks) = every_kind();
+fn the_renderers_are_told_which_block_and_which_atom_each_step_is_for() {
+    let log = Log::new();
+    let (_layout, blocks) = every_kind(&log);
     let steps = paint::steps(
         &exposed(&blocks),
         &every_decoration(),
         &Theme::light(),
         &typography(),
     );
-    let draws = drive(&steps, &blocks, true);
+    let draws = drive(&steps, &blocks, true, &log);
     let flat = |draws: &[Draw]| -> Vec<Draw> {
         draws
             .iter()
@@ -822,7 +817,7 @@ fn the_hooks_are_told_which_block_and_which_atom_each_step_is_for() {
     let renderer = draws
         .iter()
         .find_map(|d| match d {
-            Draw::BlockRenderer(exposed, bounds) => Some((*exposed, *bounds)),
+            Draw::BlockRenderer(block, bounds) => Some((*block, *bounds)),
             _ => None,
         })
         .expect("the claimed block's renderer");
@@ -832,16 +827,16 @@ fn the_hooks_are_told_which_block_and_which_atom_each_step_is_for() {
     let marker = draws
         .iter()
         .find_map(|d| match d {
-            Draw::Marker(exposed, at) => Some((*exposed, *at)),
+            Draw::Marker(block) => Some(*block),
             _ => None,
         })
         .expect("the list item's marker");
-    assert_eq!(marker.0, 3);
+    assert_eq!(marker, 3);
     let atom = draws
         .iter()
         .find_map(|d| match d {
-            Draw::Atom(exposed, offset, bounds, selected) => {
-                Some((*exposed, *offset, *bounds, *selected))
+            Draw::Atom(block, offset, bounds, selected) => {
+                Some((*block, *offset, *bounds, *selected))
             }
             _ => None,
         })
@@ -959,36 +954,6 @@ fn the_view_draws_the_rules_for_a_shaper_that_does_not() {
     );
 }
 
-struct BareHooks {
-    typography: Typography,
-    annotations: Vec<proseframe::extension::frame::MeasuredAnnotation>,
-    extensions: Vec<Box<dyn proseframe::extension::Extension>>,
-}
-
-impl Hooks for BareHooks {
-    fn layer(
-        &mut self,
-        painter: &mut dyn Painter,
-        body: &mut dyn FnMut(&mut dyn Painter, &mut dyn Hooks),
-    ) {
-        body(painter, self);
-    }
-
-    fn marker(&mut self, _exposed: usize, _origin: (f32, f32), _painter: &mut dyn Painter) {}
-
-    fn text(&mut self, _exposed: usize, _origin: (f32, f32), _painter: &mut dyn Painter) {}
-
-    fn parts(&mut self) -> PaintParts<'_> {
-        PaintParts {
-            extensions: &mut self.extensions,
-            annotations: &self.annotations,
-            typography: &self.typography,
-            caret_visible: false,
-            nodes: &[],
-        }
-    }
-}
-
 #[derive(Default)]
 struct Calls(RefCell<Vec<&'static str>>);
 
@@ -1053,7 +1018,7 @@ impl proseframe::extension::Extension for MarkingSlots {
 }
 
 #[test]
-fn the_hooks_dispatch_the_renderers_and_the_extensions_by_themselves() {
+fn the_paint_dispatches_the_renderers_and_the_extensions_by_itself() {
     let calls = Rc::new(Calls::default());
     let mut schema = proseframe::model::Schema::builtin();
     schema
@@ -1096,35 +1061,32 @@ fn the_hooks_dispatch_the_renderers_and_the_extensions_by_themselves() {
         &typography(),
     );
 
-    let log = Log::new();
-    let mut painter = RecordingPainter {
-        log: &log,
-        frame: frame(),
-        blocks: blocks.clone(),
-    };
-    let mut hooks = BareHooks {
-        typography: typography(),
-        annotations: vec![proseframe::extension::frame::MeasuredAnnotation {
-            id: proseframe::model::InstanceId::new("comment"),
-            kind: "comment".to_owned(),
-            payload: proseframe::model::Payload::new(),
-            range: proseframe::model::Range::new(1, 3),
-            rows: vec![proseframe::extension::layout::RangeRow {
-                row: proseframe::extension::layout::RowRef { block: 0, row: 0 },
-                line: Rect::new(0.0, 0.0, 20.0, 20.0),
-                ink: Rect::new(0.0, 5.0, 20.0, 10.0),
-                baseline: 13.0,
-                ascent: 8.0,
-                descent: 2.0,
-                font_size: 10.0,
-            }],
+    let annotations = vec![proseframe::extension::frame::MeasuredAnnotation {
+        id: proseframe::model::InstanceId::new("comment"),
+        kind: "comment".to_owned(),
+        payload: proseframe::model::Payload::new(),
+        range: proseframe::model::Range::new(1, 3),
+        rows: vec![proseframe::extension::layout::RangeRow {
+            row: proseframe::extension::layout::RowRef { block: 0, row: 0 },
+            line: Rect::new(0.0, 0.0, 20.0, 20.0),
+            ink: Rect::new(0.0, 5.0, 20.0, 10.0),
+            baseline: 13.0,
+            ascent: 8.0,
+            descent: 2.0,
+            font_size: 10.0,
         }],
-        extensions: vec![
-            Box::new(MarkingExtension(calls.clone())),
-            Box::new(MarkingSlots(calls.clone())),
-        ],
-    };
-    paint::run(&steps, &mut painter, &mut hooks);
+    }];
+    let mut extensions: Vec<Box<dyn Extension>> = vec![
+        Box::new(MarkingExtension(calls.clone())),
+        Box::new(MarkingSlots(calls.clone())),
+    ];
+    draw(
+        &steps,
+        &blocks,
+        &mut extensions,
+        (&annotations, false),
+        &Log::new(),
+    );
 
     assert_eq!(
         *calls.0.borrow(),
@@ -1145,7 +1107,7 @@ fn the_hooks_dispatch_the_renderers_and_the_extensions_by_themselves() {
 }
 
 #[test]
-fn an_atom_with_no_renderer_gets_a_chip_drawn_through_the_neutral_painter() {
+fn an_atom_with_no_renderer_gets_a_chip_and_its_label_drawn_on_the_surface() {
     let mut schema = proseframe::model::Schema::builtin();
     schema
         .add_mark(proseframe::model::MarkSpec::flag("date").atomic())
@@ -1169,22 +1131,12 @@ fn an_atom_with_no_renderer_gets_a_chip_drawn_through_the_neutral_painter() {
         &typography(),
     );
 
-    let log = Log::new();
-    let mut painter = RecordingPainter {
-        log: &log,
-        frame: frame(),
-        blocks: blocks.clone(),
-    };
-    let mut hooks = BareHooks {
-        typography: typography(),
-        annotations: Vec::new(),
-        extensions: Vec::new(),
-    };
-    paint::run(&steps, &mut painter, &mut hooks);
-    let quads = drawn_quads(&log.finish());
+    let draws = draw(&steps, &blocks, &mut [], (&[], false), &Log::new());
+    let quads = drawn_quads(&draws);
     let chip = quads.last().expect("the chip's box");
     assert_eq!(chip.radius, typography().chip.radius);
     assert_eq!(chip.fill, theme.code_background);
+    assert_eq!(draws.last(), Some(&Draw::Label("4 April".to_owned())));
 }
 
 fn parts_frame() -> (Vec<Step>, Vec<Placed>) {
@@ -1203,15 +1155,11 @@ fn parts_frame() -> (Vec<Step>, Vec<Placed>) {
     (steps, blocks)
 }
 
-fn marking_hooks(calls: &Rc<Calls>) -> BareHooks {
-    BareHooks {
-        typography: typography(),
-        annotations: Vec::new(),
-        extensions: vec![
-            Box::new(MarkingExtension(calls.clone())),
-            Box::new(MarkingSlots(calls.clone())),
-        ],
-    }
+fn marking(calls: &Rc<Calls>) -> Vec<Box<dyn Extension>> {
+    vec![
+        Box::new(MarkingExtension(calls.clone())),
+        Box::new(MarkingSlots(calls.clone())),
+    ]
 }
 
 #[test]
@@ -1219,27 +1167,29 @@ fn the_parts_in_order_draw_what_the_whole_list_draws() {
     let (steps, blocks) = parts_frame();
     let whole = {
         let calls = Rc::new(Calls::default());
-        let log = Log::new();
-        let mut painter = RecordingPainter {
-            log: &log,
-            frame: frame(),
-            blocks: blocks.clone(),
-        };
-        let mut hooks = marking_hooks(&calls);
-        paint::run(&steps, &mut painter, &mut hooks);
-        (log.finish(), calls.0.borrow().clone())
+        let draws = draw(
+            &steps,
+            &blocks,
+            &mut marking(&calls),
+            (&[], false),
+            &Log::new(),
+        );
+        (draws, calls.0.borrow().clone())
     };
     let calls = Rc::new(Calls::default());
     let log = Log::new();
-    let mut painter = RecordingPainter {
-        log: &log,
-        frame: frame(),
-        blocks: blocks.clone(),
-    };
-    let mut hooks = marking_hooks(&calls);
-    let parts = paint::parts(&steps, &hooks.extensions);
-    for part in &parts {
-        paint::run_part(&steps, part, &mut painter, &mut hooks);
+    let mut extensions = marking(&calls);
+    let typography = typography();
+    for part in paint::parts(&steps, &extensions) {
+        let parts = PaintParts {
+            extensions: &mut extensions,
+            annotations: &[],
+            typography: &typography,
+            caret_visible: false,
+            nodes: &[],
+        };
+        let mut surface = RecordingSurface(log.clone());
+        paint::draw_part(&steps, &part, &blocks, scene(), parts, &mut surface);
     }
     assert_eq!((log.finish(), calls.0.borrow().clone()), whole);
     assert!(!whole.0.is_empty() && !whole.1.is_empty());
@@ -1249,8 +1199,7 @@ fn the_parts_in_order_draw_what_the_whole_list_draws() {
 fn a_layer_becomes_its_slot_groups_and_the_steps_between_are_the_views() {
     let (steps, _) = parts_frame();
     let calls = Rc::new(Calls::default());
-    let hooks = marking_hooks(&calls);
-    let parts = paint::parts(&steps, &hooks.extensions);
+    let parts = paint::parts(&steps, &marking(&calls));
     let shape: Vec<String> = parts
         .iter()
         .map(|part| match part {

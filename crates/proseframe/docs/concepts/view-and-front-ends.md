@@ -18,7 +18,7 @@ A front-end adapter implements [`Shaper`](https://docs.rs/proseframe/latest/pros
 
 ## Painting
 
-`frame::prepare` takes the scroll anchor, shapes the visible blocks, runs the extensions, clamps the scroll and reveals the caret. `paint::steps` turns the result into one ordered list in document space, and `paint::run` walks it through the front-end adapter's `Painter`, calling `paint::Hooks` only for what needs the platform, such as a shaped row.
+`frame::prepare` takes the scroll anchor, shapes the visible blocks, runs the extensions, clamps the scroll and reveals the caret. `paint::steps` turns the result into one ordered list in document space, and `paint::draw` walks it onto the front-end adapter's `Surface`. It calls the renderers, node views and extensions itself, through one `Painter` over that surface, and hands the surface only rectangles, lines and glyphs its own shaper made.
 
 ## The front-end adapter's state
 
@@ -61,6 +61,6 @@ A view fills its host's box and scrolls inside, or, with `Sizing::FitContent`, t
 
 ## What a front-end adapter adds
 
-A front-end adapter implements five things: a `Shaper`, a `Painter`, `paint::Hooks`, a `Pasteboard`, and the platform's objects for the element, focus, the input method and accessibility. It uses four shared components, `frame::prepare`, `paint::run`, `control::Controller` and `blink`. [Write a front-end adapter](../integrations/write-a-front-end.md) walks through them.
+A front-end adapter implements four things: a `Shaper`, a `Surface`, a `Pasteboard`, and the platform's objects for the element, focus, the input method and accessibility. It uses four shared components, `frame::prepare`, `paint::draw`, `control::Controller` and `blink`. [Write a front-end adapter](../integrations/write-a-front-end.md) walks through them.
 
 This page left out the geometry contracts and the shipped adapters' event mapping. Read [Build a toolbar](../how-to/build-a-toolbar.md) next.

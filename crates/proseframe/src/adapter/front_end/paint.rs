@@ -14,12 +14,15 @@
 //! [`crate::extension::Painter`] already draws in; the adapter adds its
 //! origin.
 //!
-//! The adapter does not walk the list: [`run`] does, and it is the same
-//! walk for every backend. A quad and the caret go through the
+//! The adapter does not walk the list: [`draw`] does, onto the toolkit's
+//! [`crate::adapter::front_end::Surface`], and it is the same walk for
+//! every toolkit. A quad and the caret go through the
 //! [`crate::extension::Painter`] the extensions already paint through —
-//! one painting vocabulary, not two — and only what genuinely needs the
-//! backend (a shaped line, a list marker, an atom's label, a renderer, a
-//! decorator, an extension's layer) comes back out through [`Hooks`].
+//! one painting vocabulary, not two — and that painter puts them on the
+//! surface. What only the toolkit's text system can draw (a shaped line,
+//! a list marker, a label) reaches it as
+//! [`crate::adapter::front_end::Glyphs`]; the renderers, the views and the
+//! extensions are dispatched here, never by the toolkit.
 //!
 //! # The order, and why it is this one
 //!
@@ -65,8 +68,9 @@
 //! 9. **The composition underline**, then a column resize's preview
 //!    hairline, then **the caret**, then **`Layer::AboveCaret`**.
 //!
-//! The four layer positions are [`Step::Layer`] in the list; [`run`]
-//! paints each through [`Hooks::paint_layer`].
+//! The four layer positions are [`Step::Layer`] in the list; [`draw`]
+//! paints each slot group in a compositing layer of its own (a
+//! [`crate::adapter::front_end::PartKey`] whose `layer` is set).
 //!
 //! **A line clamp** ([`crate::view::fit::LineClamp`], [`ClampCut`])
 //! changes no order. What a block, a table, an atom or an inline node draws
@@ -74,7 +78,8 @@
 //! shown; that line up to its cut; past the cut, at the clamp's tail
 //! opacity; below the line, at its after opacity (nothing at 0). The
 //! ellipsis ([`Step::Ellipsis`]) follows the atoms, over the text. A
-//! front end that cannot clip ([`Hooks::clip`]) draws each region whole.
+//! surface that cannot clip ([`crate::adapter::front_end::Surface::clip`])
+//! draws each region whole.
 //!
 //! **Node views** ([`crate::extension::node`]) add two steps of their own,
 //! [`Step::Node`]: each exposed node's [`NodeView::paint`] before step 1,
@@ -95,18 +100,13 @@
 //!   a plain quad): whether its window holds the platform's focus is the
 //!   adapter's to say, and
 //!   [`crate::adapter::front_end::FrontEnd::caret_visible`] is the rule.
-//! - **How to draw a glyph run, a marker and a chip's label**, which is
-//!   its text system's ([`Step::Text`], [`Step::Marker`],
-//!   [`chip`] and [`chip_label_origin`] give the boxes and the sizes).
-//! - **Blending a selected chip's background in a color space of its
-//!   own**, if it has one ([`Chip::blend_with_selection`]): the default
-//!   [`Hooks::chip`] blends in the editor's ([`over`]), and GPUI's
-//!   overrides it to blend in its own.
+//! - **How to draw a glyph run, a marker and a label**, which is its
+//!   text system's ([`crate::adapter::front_end::Glyphs`]; [`chip`] and
+//!   [`chip_label_origin`] give a chip's boxes and sizes).
 
 pub use crate::view::paint::{
-    Chip, ClampCut, Decorations, Ellipsis, ExposedBlock, Faded, Hooks, ImageRefusal,
-    ImageTransform, PaintParts, Part, Quad, Step, Table, TextShadow, chip, chip_label_origin, over,
-    parts, run, run_image, run_part, steps,
+    Chip, ClampCut, Decorations, Ellipsis, ExposedBlock, ImageRefusal, ImageTransform, PaintParts,
+    Part, Quad, Step, Table, TextShadow, chip, chip_label_origin, over, parts, steps,
 };
 #[cfg(feature = "internals")]
 pub use crate::view::paint::{atom_cell, marker_gap, quote_bar};

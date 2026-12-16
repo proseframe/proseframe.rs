@@ -423,7 +423,7 @@ impl FrontEnd {
     }
 
     /// What the paint borrows from this front end for one frame
-    /// ([`crate::adapter::front_end::paint::Hooks::parts`]): the extensions, the
+    /// ([`crate::adapter::front_end::paint::draw`]): the extensions, the
     /// frame's `annotations` ([`Prepared::annotations`]), the layout's
     /// typography, and whether the caret is drawn
     /// ([`FrontEnd::caret_visible`] with `window_focused`). Its

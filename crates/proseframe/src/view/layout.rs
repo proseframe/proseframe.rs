@@ -1461,8 +1461,8 @@ impl BlockLayout {
     }
 
     /// Document-space y of a row's baseline given the block's **text**
-    /// top, which is what [`crate::adapter::front_end::paint::Step::Text`] and
-    /// [`crate::adapter::front_end::paint::Hooks::text`] hand a front end.
+    /// top, which is what [`crate::adapter::front_end::paint::Step::Text`]
+    /// and [`crate::adapter::front_end::BlockText`] hand a front end.
     ///
     /// [`baseline_y`] is the authority for where the ink of a row goes,
     /// and it wants the block's top; the step list speaks in text

@@ -990,11 +990,6 @@ pub trait Painter {
     /// downcast there is.
     fn backend(&mut self) -> &mut dyn Any;
 
-    #[doc(hidden)]
-    fn surface(&mut self) -> Option<&mut dyn crate::view::seam::Surface> {
-        None
-    }
-
     /// The document-space viewport rectangle.
     fn viewport(&self) -> Rect {
         self.frame().viewport
@@ -1008,9 +1003,8 @@ pub trait Painter {
     /// How opaque what is drawn through this painter ends up, 0..1: 1 but
     /// while a node the presentation dims is painted
     /// ([`crate::view::presentation`]), or a block that fades during a
-    /// motion of hiding and showing (both through
-    /// [`crate::adapter::front_end::paint::Faded`]). What goes through the verbs above is
-    /// faded for you; a hook or a renderer that draws with its own backend
+    /// motion of hiding and showing. What goes through the verbs above is
+    /// faded for you; a renderer that draws with its own backend
     /// ([`Painter::backend`]) multiplies its own ink by this to fade with
     /// the block.
     fn opacity(&self) -> f32 {

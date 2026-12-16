@@ -283,19 +283,18 @@
 //!
 //! Proseframe computes every glyph's place and opacity; a front end needs
 //! one ability to draw them, painting one glyph of a line it shaped at a
-//! place and an opacity ([`crate::adapter::front_end::paint::Hooks::paint_glyphs`]), and
-//! says it has it ([`crate::extension::shaper::Shaper::paints_glyphs`]). Both
-//! have defaults that cannot: a front end that implements neither still
-//! compiles, and snaps. GPUI's and egui's do both.
+//! place and an opacity ([`crate::adapter::front_end::Glyphs::Moving`]),
+//! and says it has it ([`crate::extension::shaper::Shaper::paints_glyphs`]).
+//! A front end whose shaper says it cannot is never asked, and snaps.
+//! GPUI's and egui's do both.
 //!
 //! While a motion runs, the front end core's frame
 //! ([`crate::adapter::front_end::Bound::prepare`]) hands back
 //! [`crate::extension::frame::Prepared::reflow`], a [`ReflowFrame`], and the
-//! front end paints it with [`paint`](crate::adapter::front_end::reflow::paint) (through a painter whose exposed
-//! blocks are [`ReflowFrame::blocks`]) instead of the frame's steps. A
-//! block that fades is painted through [`Faded`]; a hook or a renderer
-//! that draws with its own backend rather than the painter reads
-//! [`crate::extension::Painter::opacity`] to fade with it.
+//! front end paints it with [`paint`](crate::adapter::front_end::reflow::paint)
+//! instead of the frame's steps. What a block that fades draws is faded;
+//! a renderer that draws with its own backend rather than the painter's
+//! verbs reads [`crate::extension::Painter::opacity`] to fade with it.
 //!
 //! # The height of a view fitted to its content
 //!
@@ -316,7 +315,6 @@ pub(crate) mod motion;
 pub(crate) mod paint;
 mod timing;
 
-pub use crate::view::paint::Faded;
 pub use curve::{Curve, CustomCurve, MAX_SPRING_MS, Spring};
 pub use driver::{Driver, ReflowClock};
 pub use edit::EditMap;
