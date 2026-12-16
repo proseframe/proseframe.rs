@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use super::*;
 use crate::model::{BlockSpec, Range as Positions, builtin, testing};
-use crate::view::node::NodeView;
+use crate::view::extension::MeasureText;
+use crate::view::node::{NodeInfo, NodeView};
 use crate::view::presentation::{Gap, NodeLook};
 use crate::view::typography::Typography;
 

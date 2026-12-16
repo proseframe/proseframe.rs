@@ -34,7 +34,6 @@ use crate::view::typography::{BlockStyle, FontFeatures, LineStyle, Typography};
 mod aligned;
 pub(crate) mod bidi;
 mod cased;
-mod counted;
 mod drawn;
 mod hung;
 mod hyphenated;
@@ -160,6 +159,26 @@ pub struct LaidOutToken {
 }
 
 impl LaidOutToken {
+    fn unpaired(offset: usize, id: InstanceId, role: TokenRole) -> LaidOutToken {
+        LaidOutToken {
+            offset,
+            id,
+            role,
+            node: None,
+            asked: 0.0,
+            unit: 0.0,
+            placeholders: 0,
+            slack: Slack::default(),
+            wrap_inside: true,
+            break_after: false,
+            invisible_stop: false,
+            boundary: TokenBoundary::default(),
+            text: None,
+            needs_caret_look: false,
+            attrs: None,
+        }
+    }
+
     /// True when the token pairs with its partner in the derived tree.
     pub fn paired(&self) -> bool {
         self.node.is_some()
@@ -725,20 +744,23 @@ fn shape_parts(
     if !tabs.is_empty() {
         return shape_tabbed_parts(shaper, request, (cuts, &tabs), (indent, setting));
     }
-    let (mut lines, first_rows) = shape_parts_from_the_start(
+    let shaped = shape_parts_from_the_start(
         shaper,
         request,
         cuts,
         (indent, setting.wrapping, setting.hyphenating),
     );
-    let set = aligned::set_rows(
-        shaper,
-        request,
-        &mut lines,
-        &first_rows,
-        indent,
-        (setting, request.text),
-    );
+    set_parts(shaper, request, shaped, indent, (setting, request.text))
+}
+
+fn set_parts(
+    shaper: &dyn Shaper,
+    request: &ShapeRequest<'_>,
+    (mut lines, first_rows): (hyphenated::Lines, Vec<usize>),
+    indent: Indent,
+    setting: (aligned::Setting<'_>, &str),
+) -> Parts {
+    let set = aligned::set_rows(shaper, request, &mut lines, &first_rows, indent, setting);
     Parts {
         shaped: lines.shaped,
         first_rows,
@@ -794,25 +816,18 @@ fn shape_tabbed_parts(
         true,
     );
     let runs = tabbed::runs_with(request.runs, tabs, &placed);
-    let set = aligned::set_rows(
+    let spaced = ShapeRequest {
+        text: &text,
+        runs: &runs,
+        ..*request
+    };
+    set_parts(
         shaper,
-        &ShapeRequest {
-            text: &text,
-            runs: &runs,
-            ..*request
-        },
-        &mut lines,
-        &first_rows,
+        &spaced,
+        (lines, first_rows),
         indent,
         (setting, request.text),
-    );
-    Parts {
-        shaped: lines.shaped,
-        first_rows,
-        lefts: set.lefts,
-        visual: set.visual,
-        opening: indent.opening,
-    }
+    )
 }
 
 fn shape_parts_from_the_start(
@@ -1349,6 +1364,20 @@ impl BlockLayout {
 }
 
 impl BlockLayout {
+    pub(crate) fn placed_range_row(&self, row: &MarkRow, block: usize, at: (f32, f32)) -> RangeRow {
+        let measured = self.block_range_row(row);
+        RangeRow {
+            row: RowRef {
+                block,
+                row: row.row,
+            },
+            line: measured.line.translated(at.0, at.1),
+            ink: measured.ink.translated(at.0, at.1),
+            baseline: measured.baseline + at.1,
+            ..measured
+        }
+    }
+
     pub(crate) fn block_range_row(&self, row: &MarkRow) -> RangeRow {
         let top = self.text_y + self.row_top(row.row);
         RangeRow {
@@ -1804,10 +1833,14 @@ struct Slot {
 }
 
 impl Slot {
-    fn reread(&mut self, stamp: u64) {
+    fn drop_layout(&mut self, stamp: u64) {
         self.layout = None;
-        self.spoken = None;
         self.layout_generation = stamp;
+    }
+
+    fn reread(&mut self, stamp: u64) {
+        self.drop_layout(stamp);
+        self.spoken = None;
         self.reread = true;
         #[cfg(feature = "reflow")]
         {
@@ -1854,6 +1887,35 @@ struct NodeSlot {
     bottom: f32,
 }
 
+impl NodeSlot {
+    fn new(
+        view: Rc<dyn NodeView>,
+        type_name: String,
+        (level, index): (usize, usize),
+        cell: Option<CellSlot>,
+        key: u64,
+    ) -> NodeSlot {
+        NodeSlot {
+            view,
+            type_name,
+            entry: None,
+            attrs: None,
+            level,
+            blocks: index..index + 1,
+            shown: None,
+            own: None,
+            fade: 1.0,
+            cell,
+            dx: 0.0,
+            dwidth: 0.0,
+            insets: Insets::ZERO,
+            key,
+            top: 0.0,
+            bottom: 0.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct KeptInsets {
     insets: Insets,
@@ -1869,6 +1931,15 @@ impl MeasureText for EstimateText {
     fn label_width(&self, text: &str, _family: &str, size: f32) -> f32 {
         text.chars().count() as f32 * self.per_char * size / self.body_size.max(1.0)
     }
+}
+
+fn range_ends(range: crate::model::Range) -> Option<(TextEnd, TextEnd)> {
+    let (a, b) = if range.start <= range.end {
+        (range.start, range.end)
+    } else {
+        (range.end, range.start)
+    };
+    (a < b).then(|| (TextEnd::new(a, usize::MAX), TextEnd::at(b)))
 }
 
 fn marks_at(marks: &[(usize, usize)], slot: usize) -> &[(usize, usize)] {
@@ -2187,6 +2258,38 @@ struct NodeEdges {
     closes: Vec<(usize, usize)>,
     vopens: Vec<(usize, usize)>,
     vcloses: Vec<(usize, usize)>,
+}
+
+impl NodeEdges {
+    fn clear(&mut self) {
+        for edges in [
+            &mut self.opens,
+            &mut self.closes,
+            &mut self.vopens,
+            &mut self.vcloses,
+        ] {
+            edges.clear();
+        }
+    }
+
+    fn rebuild(&mut self, nodes: &[NodeSlot]) {
+        self.clear();
+        for (n, node) in nodes.iter().enumerate() {
+            let (ends, opens, closes) = match (node.shown, node.own) {
+                (Some(ends), _) => (ends, &mut self.opens, &mut self.closes),
+                (None, Some(ends)) => (ends, &mut self.vopens, &mut self.vcloses),
+                (None, None) => continue,
+            };
+            opens.push((ends.0, n));
+            closes.push((ends.1, n));
+        }
+        for opens in [&mut self.opens, &mut self.vopens] {
+            opens.sort_by_key(|&(slot, n)| (slot, nodes[n].level));
+        }
+        for closes in [&mut self.closes, &mut self.vcloses] {
+            closes.sort_by_key(|&(slot, n)| (slot, std::cmp::Reverse(nodes[n].level)));
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -2760,9 +2863,8 @@ impl DocumentLayout {
                 continue;
             }
             let slot = &mut self.slots[index];
-            slot.layout = None;
+            slot.drop_layout(stamp);
             slot.colored = None;
-            slot.layout_generation = stamp;
             dropped += 1;
         }
         if dropped > 0 {
@@ -3398,8 +3500,7 @@ impl DocumentLayout {
         self.tally.invalidations += 1;
         let stamp = self.tally.invalidations;
         for slot in &mut self.slots {
-            slot.layout = None;
-            slot.layout_generation = stamp;
+            slot.drop_layout(stamp);
         }
         self.places_dirty = true;
     }
@@ -3819,8 +3920,7 @@ impl DocumentLayout {
                     || layout.tokens.iter().any(|token| named(&token.id))
             });
             if shows_changed_atom {
-                slot.layout = None;
-                slot.layout_generation = stamp;
+                slot.drop_layout(stamp);
                 dropped = true;
             }
             if slot.spoken.as_ref().is_some_and(|spoken| {
@@ -3950,7 +4050,7 @@ impl DocumentLayout {
         let mut resynced = self.resynced;
         let mut work = work.iter().copied().peekable();
         let mut counters = crate::model::list::ListCounters::default();
-        let mut unsettled = counted::Unsettled::default();
+        let mut unsettled = Unsettled::default();
         let mut opening = true;
         let mut index = 0;
         let mut must_end = 0;
@@ -3962,7 +4062,7 @@ impl DocumentLayout {
                 must_end = must_end.max(run.end);
                 if !(run.at < index || run.carried) {
                     same = false;
-                    unsettled = counted::Unsettled::EVERY;
+                    unsettled = Unsettled::EVERY;
                 }
             }
             if !(walking && index < n && (index < must_end || !same)) {
@@ -3975,9 +4075,9 @@ impl DocumentLayout {
                     must_end = run.end;
                     same = run.carried;
                     unsettled = if run.carried {
-                        counted::Unsettled::default()
+                        Unsettled::default()
                     } else {
-                        counted::Unsettled::EVERY
+                        Unsettled::EVERY
                     };
                     counters = self.counters_before(schema, index);
                     opening = self.opening_at(schema, index);
@@ -4003,8 +4103,7 @@ impl DocumentLayout {
                     self.starts.resize(index, 1 + slot.chars, 1 + chars);
                 }
                 if slot.block != info.block || slot.chars != chars {
-                    slot.layout = None;
-                    slot.layout_generation = stamp;
+                    slot.drop_layout(stamp);
                     dropped = true;
                 }
                 let set = slot.block != info.block;
@@ -4075,8 +4174,7 @@ impl DocumentLayout {
             if renumbered {
                 slot.number = number;
                 if shows_count {
-                    slot.layout = None;
-                    slot.layout_generation = stamp;
+                    slot.drop_layout(stamp);
                     dropped = true;
                 }
             }
@@ -4084,8 +4182,7 @@ impl DocumentLayout {
             if reopened {
                 slot.opens = opening;
                 if self.typography.first_line_indent > 0.0 && !self.typography.indent_openings {
-                    slot.layout = None;
-                    slot.layout_generation = stamp;
+                    slot.drop_layout(stamp);
                     dropped = true;
                 }
             }
@@ -4343,8 +4440,7 @@ impl DocumentLayout {
             }
             let slot = &mut self.slots[index];
             slot.parts = parts;
-            slot.layout = None;
-            slot.layout_generation = stamp;
+            slot.drop_layout(stamp);
             self.slots[index].height = self.slot_estimate(schema, index);
             changed = true;
         }
@@ -4630,16 +4726,8 @@ impl DocumentLayout {
                 None => return (0.0, 0.0),
             },
         };
-        let (mut left, mut right) = (0.0, 0.0);
-        for (level, entry) in parents.iter().enumerate().take(boxed).skip(table) {
-            if is_list_entry(schema, entry) {
-                left += self.typography.list_indent;
-            } else if self.container_view(schema, entry).is_some() {
-                let insets = self.cached_insets(&self.container_key(entry, level));
-                left += insets.left;
-                right += insets.right;
-            }
-        }
+        let entries = parents.iter().enumerate().take(boxed).skip(table);
+        let (mut left, mut right) = self.chain_padding(schema, entries);
         if let Some(own) = own {
             left += own.left;
             right += own.right;
@@ -4746,10 +4834,7 @@ impl DocumentLayout {
         self.nodes_unmeasured = false;
         self.places_dirty = true;
         self.nodes.clear();
-        self.edges.opens.clear();
-        self.edges.closes.clear();
-        self.edges.vopens.clear();
-        self.edges.vcloses.clear();
+        self.edges.clear();
         if self.registry.node_views.is_empty() || self.slots.is_empty() {
             self.node_cache.attrs.clear();
             self.repad(schema);
@@ -4829,45 +4914,26 @@ impl DocumentLayout {
                         .clone()
                 });
                 open[level] = Some(nodes.len());
+                let cell = if in_cell { slot.cell } else { None };
+                let key = slot.key.wrapping_mul(64).wrapping_add(level as u64);
                 nodes.push(NodeSlot {
-                    view: view.clone(),
-                    type_name: name.to_owned(),
                     entry: Some(entry.clone()),
                     attrs,
-                    level,
-                    blocks: index..index + 1,
-                    shown: None,
-                    own: None,
-                    fade: 1.0,
-                    cell: if in_cell { slot.cell } else { None },
-                    dx: 0.0,
-                    dwidth: 0.0,
-                    insets: Insets::ZERO,
-                    key: slot.key.wrapping_mul(64).wrapping_add(level as u64),
-                    top: 0.0,
-                    bottom: 0.0,
+                    ..NodeSlot::new(view.clone(), name.to_owned(), (level, index), cell, key)
                 });
             }
             if has_block_views && let Some(view) = self.block_view(schema, &slot.block.type_name) {
                 let in_cell = last_table.is_some() && slot.cell.is_some();
-                nodes.push(NodeSlot {
-                    view: view.clone(),
-                    type_name: slot.block.type_name.clone(),
-                    entry: None,
-                    attrs: None,
-                    level: chain.len(),
-                    blocks: index..index + 1,
-                    shown: None,
-                    own: None,
-                    fade: 1.0,
-                    cell: if in_cell { slot.cell } else { None },
-                    dx: 0.0,
-                    dwidth: 0.0,
-                    insets: Insets::ZERO,
-                    key: slot.key.wrapping_mul(64).wrapping_add(63),
-                    top: 0.0,
-                    bottom: 0.0,
-                });
+                let cell = if in_cell { slot.cell } else { None };
+                let key = slot.key.wrapping_mul(64).wrapping_add(63);
+                let name = slot.block.type_name.clone();
+                nodes.push(NodeSlot::new(
+                    view.clone(),
+                    name,
+                    (chain.len(), index),
+                    cell,
+                    key,
+                ));
             }
             previous_chain = chain;
             previous_cell = slot.cell;
@@ -4884,10 +4950,6 @@ impl DocumentLayout {
     fn settle_nodes(&mut self, schema: &Schema, shaper: Option<&dyn Shaper>) {
         self.nodes_unmeasured = false;
         self.places_dirty = true;
-        self.edges.opens.clear();
-        self.edges.closes.clear();
-        self.edges.vopens.clear();
-        self.edges.vcloses.clear();
         let mut nodes = std::mem::take(&mut self.nodes);
         let mut moved: Vec<Range<usize>> = Vec::new();
         for node in &mut nodes {
@@ -4899,31 +4961,21 @@ impl DocumentLayout {
                     self.nodes_unmeasured = true;
                     kept.insets
                 }
-                (_, Some(shaper)) => {
-                    let insets = self.ask_insets(node, &ShaperText(shaper));
-                    self.node_cache.insets.insert(
-                        key,
-                        KeptInsets {
-                            insets,
-                            measured: true,
-                        },
-                    );
-                    insets
-                }
-                (None, None) => {
-                    self.nodes_unmeasured = true;
-                    let text = EstimateText {
-                        per_char: self.avg_char_width,
-                        body_size: self.typography.body_size,
+                (_, shaper) => {
+                    let insets = match shaper {
+                        Some(shaper) => self.ask_insets(node, node.level, &ShaperText(shaper)),
+                        None => {
+                            self.nodes_unmeasured = true;
+                            let text = EstimateText {
+                                per_char: self.avg_char_width,
+                                body_size: self.typography.body_size,
+                            };
+                            self.ask_insets(node, node.level, &text)
+                        }
                     };
-                    let insets = self.ask_insets(node, &text);
-                    self.node_cache.insets.insert(
-                        key,
-                        KeptInsets {
-                            insets,
-                            measured: false,
-                        },
-                    );
+                    let measured = shaper.is_some();
+                    let kept = KeptInsets { insets, measured };
+                    self.node_cache.insets.insert(key, kept);
                     insets
                 }
             };
@@ -4948,27 +5000,7 @@ impl DocumentLayout {
             node.dx = dx;
             node.dwidth = dwidth;
         }
-        for (n, node) in nodes.iter().enumerate() {
-            if let Some((first, last)) = node.shown {
-                self.edges.opens.push((first, n));
-                self.edges.closes.push((last, n));
-            } else if let Some((first, last)) = node.own {
-                self.edges.vopens.push((first, n));
-                self.edges.vcloses.push((last, n));
-            }
-        }
-        self.edges
-            .opens
-            .sort_by_key(|&(slot, n)| (slot, nodes[n].level));
-        self.edges
-            .closes
-            .sort_by_key(|&(slot, n)| (slot, std::cmp::Reverse(nodes[n].level)));
-        self.edges
-            .vopens
-            .sort_by_key(|&(slot, n)| (slot, nodes[n].level));
-        self.edges
-            .vcloses
-            .sort_by_key(|&(slot, n)| (slot, std::cmp::Reverse(nodes[n].level)));
+        self.edges.rebuild(&nodes);
         self.nodes = nodes;
         self.fade_nodes();
         if self.node_cache.insets.len() > self.nodes.len() {
@@ -5010,14 +5042,14 @@ impl DocumentLayout {
         }
     }
 
-    fn ask_insets(&self, node: &NodeSlot, text: &dyn MeasureText) -> Insets {
+    fn ask_insets(&self, node: &NodeSlot, level: usize, text: &dyn MeasureText) -> Insets {
         let first = &self.slots[node.blocks.start];
         let info = NodeInfo {
             type_name: &node.type_name,
             node: self.node_ref(node),
             entry: node.entry.as_deref(),
             attrs: node.attrs.as_deref(),
-            level: node.level,
+            level,
             block: node.entry.is_none().then_some(&first.block),
             blocks: node.blocks.clone(),
             selected: false,
@@ -5043,11 +5075,19 @@ impl DocumentLayout {
                 .map_or(0, |t| t + 1),
             None => 0,
         };
+        let entries = chain.iter().enumerate().skip(from);
+        let (left, right) =
+            self.chain_padding(schema, entries.take_while(|(_, e)| *e != builtin::TABLE));
+        (left, left + right)
+    }
+
+    fn chain_padding<'e>(
+        &self,
+        schema: &Schema,
+        entries: impl Iterator<Item = (usize, &'e String)>,
+    ) -> (f32, f32) {
         let (mut left, mut right) = (0.0, 0.0);
-        for (level, entry) in chain.iter().enumerate().skip(from) {
-            if entry == builtin::TABLE {
-                break;
-            }
+        for (level, entry) in entries {
             if is_list_entry(schema, entry) {
                 left += self.typography.list_indent;
             } else if self.container_view(schema, entry).is_some() {
@@ -5056,7 +5096,7 @@ impl DocumentLayout {
                 right += insets.right;
             }
         }
-        (left, left + right)
+        (left, right)
     }
 
     fn node_ref(&self, node: &NodeSlot) -> NodeRef {
@@ -5213,8 +5253,7 @@ impl DocumentLayout {
             let slot = &mut self.slots[index];
             slot.place.x = x;
             slot.place.width = width;
-            slot.layout = None;
-            slot.layout_generation = stamp;
+            slot.drop_layout(stamp);
             if slot.hiding.whole {
                 slot.height = hidden_height(&slot.hiding);
             } else if let Some(style) = slot.style {
@@ -6104,20 +6143,7 @@ impl DocumentLayout {
             let spaced = spaced::word_spaced(&text, &styled, word, |_| false, false);
             let parts = shape_parts(
                 shaper,
-                &ShapeRequest {
-                    text: &text,
-                    runs: &spaced,
-                    font_size: style.font_size,
-                    line_height: style.line_height,
-                    bold: style.bold,
-                    mono: style.mono,
-                    ink: self.theme.text,
-                    marks: self.theme.marks(),
-                    wrap_width: text_width,
-                    scale: self.scale,
-                    direction: crate::model::TextDirection::Auto,
-                    no_break: &[],
-                },
+                &self.shape_request(&style, &text, &spaced, text_width, &[]),
                 &cuts,
                 (indent, setting),
             );
@@ -6521,23 +6547,7 @@ impl DocumentLayout {
                 .is_some_and(|token| token.paired);
             let node = if paired { doc.inline(id) } else { None };
             let Some(node) = node else {
-                out.push(LaidOutToken {
-                    offset: *offset,
-                    id: id.clone(),
-                    role: *role,
-                    node: None,
-                    asked: 0.0,
-                    unit: 0.0,
-                    placeholders: 0,
-                    slack: Slack::default(),
-                    wrap_inside: true,
-                    break_after: false,
-                    invisible_stop: false,
-                    boundary: TokenBoundary::default(),
-                    text: None,
-                    needs_caret_look: false,
-                    attrs: None,
-                });
+                out.push(LaidOutToken::unpaired(*offset, id.clone(), *role));
                 continue;
             };
             let answer = asked.entry(id.clone()).or_insert_with(|| {
@@ -6602,13 +6612,8 @@ impl DocumentLayout {
             };
             let costs_a_press = crate::view::inline::token_costs_a_press(doc, start + offset);
             out.push(LaidOutToken {
-                offset: *offset,
-                id: id.clone(),
-                role: *role,
                 node: Some(answer.node.clone()),
                 asked: width,
-                unit: 0.0,
-                placeholders: 0,
                 slack,
                 wrap_inside: answer.wrap_inside,
                 break_after,
@@ -6620,6 +6625,7 @@ impl DocumentLayout {
                     .map_or_else(TokenBoundary::default, |spec| spec.boundary(*role)),
                 text,
                 attrs: answer.attrs.clone(),
+                ..LaidOutToken::unpaired(*offset, id.clone(), *role)
             });
         }
         out
@@ -6856,14 +6862,6 @@ impl DocumentLayout {
             .map(|token| token.offset)
             .collect();
         let ends_in_space = |i: usize| !hiding.hides(i) && breaking.contains(&i);
-        let room_bytes = |i: usize, n: usize| {
-            let space = if n > 0 && ends_in_space(i) {
-                ATOM_PLACEHOLDER.len_utf8() - ' '.len_utf8()
-            } else {
-                0
-            };
-            n * ATOM_PLACEHOLDER.len_utf8() - space
-        };
 
         let mut substituted = String::with_capacity(text.len());
         let mut sub_of_real: Vec<usize> = Vec::with_capacity(text.chars().count() + 1);
@@ -6872,7 +6870,7 @@ impl DocumentLayout {
         let mut real_byte = 0usize;
         let mut no_break: Vec<Range<usize>> =
             Vec::with_capacity(atoms.len() + placeholders.len() + tokens.len());
-        let mut sub_byte_of_real: Vec<usize> = Vec::new();
+        let mut sub_byte_of_real: Vec<usize> = Vec::with_capacity(text.len() + 1);
         let mut soft: Vec<usize> = Vec::new();
         let recased_at: HashMap<usize, &str> = recased
             .iter()
@@ -6884,9 +6882,7 @@ impl DocumentLayout {
             if ch == hyphenated::SOFT_HYPHEN && !hiding.hides(i) {
                 soft.push(substituted.len());
             }
-            if !tokens.is_empty() {
-                sub_byte_of_real.push(substituted.len());
-            }
+            sub_byte_of_real.push(substituted.len());
             match width_of(i, ch) {
                 Some(n) => {
                     let from = substituted.len();
@@ -6926,8 +6922,8 @@ impl DocumentLayout {
             real_byte += ch.len_utf8();
         }
         sub_of_real.push(sub_index);
+        sub_byte_of_real.push(substituted.len());
         if !tokens.is_empty() {
-            sub_byte_of_real.push(substituted.len());
             no_break = token_glue(text, hiding, &tokens, &sub_byte_of_real, no_break);
         }
         let mut sub_runs = Vec::with_capacity(runs.len());
@@ -6935,17 +6931,9 @@ impl DocumentLayout {
         let mut chars = 0usize;
         for run in runs {
             let end = (byte + run.len).min(text.len());
-            let piece = text.get(byte..end).unwrap_or("");
-            let mut len = 0usize;
-            for (k, ch) in piece.chars().enumerate() {
-                len += match width_of(chars + k, ch) {
-                    Some(n) => room_bytes(chars + k, n),
-                    None => recased_at
-                        .get(&(chars + k))
-                        .map_or(ch.len_utf8(), |s| s.len()),
-                };
-            }
-            chars += piece.chars().count();
+            let count = text.get(byte..end).map_or(0, |piece| piece.chars().count());
+            let len = sub_byte_of_real[chars + count] - sub_byte_of_real[chars];
+            chars += count;
             byte = end;
             if len == 0 && run.len > 0 {
                 continue;
@@ -6969,20 +6957,7 @@ impl DocumentLayout {
             opening,
         } = shape_parts(
             shaper,
-            &ShapeRequest {
-                text: &substituted,
-                runs: &sub_runs,
-                font_size: style.font_size,
-                line_height: style.line_height,
-                bold: style.bold,
-                mono: style.mono,
-                ink: self.theme.text,
-                marks: self.theme.marks(),
-                wrap_width,
-                scale: self.scale,
-                direction: crate::model::TextDirection::Auto,
-                no_break: &no_break,
-            },
+            &self.shape_request(style, &substituted, &sub_runs, wrap_width, &no_break),
             &sub_cuts,
             (indent, setting.with_soft(&soft, &glued)),
         );
@@ -7460,7 +7435,6 @@ impl DocumentLayout {
                     block,
                     row: frag.row,
                 };
-                let top = place.y + layout.text_y + layout.row_top(frag.row);
                 let x = place.x + layout.text_x + x0;
                 let width = x1 - x0;
                 if let Some(last) = rows.last_mut()
@@ -7477,20 +7451,12 @@ impl DocumentLayout {
                     }
                     return;
                 }
-                rows.push(RangeRow {
-                    row,
-                    line: Rect::new(x, top, width, layout.style.line_height),
-                    ink: Rect::new(
-                        x,
-                        top + layout.glyph_box_top(),
-                        width,
-                        layout.glyph_box_height(),
-                    ),
-                    baseline: layout.baseline_from_text_top(place.y + layout.text_y, frag.row),
-                    ascent: layout.ascent,
-                    descent: layout.descent,
-                    font_size: layout.style.font_size,
-                });
+                let mark = MarkRow {
+                    row: frag.row,
+                    x: layout.text_x + x0,
+                    width,
+                };
+                rows.push(layout.placed_range_row(&mark, block, (place.x, place.y)));
             },
         );
         rows
@@ -7503,10 +7469,20 @@ impl DocumentLayout {
         shaper: &dyn Shaper,
         measure: Measure,
     ) -> Vec<Rect> {
+        range_ends(range).map_or_else(Vec::new, |ends| self.end_rects(doc, ends, shaper, measure))
+    }
+
+    fn end_rects(
+        &mut self,
+        doc: &Document,
+        ends: (TextEnd, TextEnd),
+        shaper: &dyn Shaper,
+        measure: Measure,
+    ) -> Vec<Rect> {
         let mut rects = Vec::new();
-        self.for_each_row_span_of(
+        self.for_each_end_span(
             doc,
-            range,
+            ends,
             shaper,
             (measure, Breaks::Boxed),
             |_, layout, place, frag, x0, x1| {
@@ -7539,21 +7515,9 @@ impl DocumentLayout {
         how: (Measure, Breaks),
         f: impl FnMut(usize, &BlockLayout, Place, &LineFragment, f32, f32),
     ) {
-        let (a, b) = if range.start <= range.end {
-            (range.start, range.end)
-        } else {
-            (range.end, range.start)
-        };
-        if a >= b {
-            return;
+        if let Some(ends) = range_ends(range) {
+            self.for_each_end_span(doc, ends, shaper, how, f);
         }
-        self.for_each_end_span(
-            doc,
-            (TextEnd::new(a, usize::MAX), TextEnd::at(b)),
-            shaper,
-            how,
-            f,
-        );
     }
 
     fn for_each_end_span(
@@ -7653,22 +7617,7 @@ impl DocumentLayout {
         to: TextEnd,
         shaper: &dyn Shaper,
     ) -> Vec<Rect> {
-        let mut rects = Vec::new();
-        self.for_each_end_span(
-            doc,
-            (from, to),
-            shaper,
-            (Measure::AlreadyLaidOut, Breaks::Boxed),
-            |_, layout, place, frag, x0, x1| {
-                rects.push(Rect::new(
-                    place.x + layout.text_x + x0,
-                    place.y + layout.text_y + layout.row_top(frag.row),
-                    x1 - x0,
-                    layout.style.line_height,
-                ));
-            },
-        );
-        rects
+        self.end_rects(doc, (from, to), shaper, Measure::AlreadyLaidOut)
     }
 
     /// Selection rectangles between two ends with offsets into the runs
@@ -7683,22 +7632,7 @@ impl DocumentLayout {
         to: TextEnd,
         shaper: &dyn Shaper,
     ) -> Vec<Rect> {
-        let mut rects = Vec::new();
-        self.for_each_end_span(
-            doc,
-            (from, to),
-            shaper,
-            (Measure::LayingOut, Breaks::Boxed),
-            |_, layout, place, frag, x0, x1| {
-                rects.push(Rect::new(
-                    place.x + layout.text_x + x0,
-                    place.y + layout.text_y + layout.row_top(frag.row),
-                    x1 - x0,
-                    layout.style.line_height,
-                ));
-            },
-        );
-        rects
+        self.end_rects(doc, (from, to), shaper, Measure::LayingOut)
     }
 
     /// Glyph-box-tall rectangles for a range, one per row holding at least
@@ -9131,23 +9065,9 @@ impl DocumentLayout {
             }
             None => (0.0, 0.0),
         };
-        let place = slot.place;
-        let top = place.y + layout.text_y + layout.row_top(row);
-        let x = place.x + layout.text_x + x0;
-        Some(RangeRow {
-            row: RowRef { block: index, row },
-            line: Rect::new(x, top, width, layout.style.line_height),
-            ink: Rect::new(
-                x,
-                top + layout.glyph_box_top(),
-                width,
-                layout.glyph_box_height(),
-            ),
-            baseline: layout.baseline_from_text_top(place.y + layout.text_y, row),
-            ascent: layout.ascent,
-            descent: layout.descent,
-            font_size: layout.style.font_size,
-        })
+        let x = layout.text_x + x0;
+        let at = (slot.place.x, slot.place.y);
+        Some(layout.placed_range_row(&MarkRow { row, x, width }, index, at))
     }
 }
 
@@ -9186,8 +9106,7 @@ impl DocumentLayout {
             && slot.layout.is_some()
         {
             self.tally.invalidations += 1;
-            slot.layout = None;
-            slot.layout_generation = self.tally.invalidations;
+            slot.drop_layout(self.tally.invalidations);
         }
     }
 
@@ -9267,9 +9186,32 @@ impl DocumentLayout {
         if shows == wants {
             return false;
         }
-        slot.layout = None;
-        slot.layout_generation = stamp;
+        slot.drop_layout(stamp);
         true
+    }
+
+    fn shape_request<'r>(
+        &self,
+        style: &BlockStyle,
+        text: &'r str,
+        runs: &'r [StyledRun],
+        wrap_width: f32,
+        no_break: &'r [Range<usize>],
+    ) -> ShapeRequest<'r> {
+        ShapeRequest {
+            text,
+            runs,
+            font_size: style.font_size,
+            line_height: style.line_height,
+            bold: style.bold,
+            mono: style.mono,
+            ink: self.theme.text,
+            marks: self.theme.marks(),
+            wrap_width,
+            scale: self.scale,
+            direction: crate::model::TextDirection::Auto,
+            no_break,
+        }
     }
 
     fn shape_empty_hint(
@@ -9307,18 +9249,8 @@ impl DocumentLayout {
         } = shape_parts(
             shaper,
             &ShapeRequest {
-                text,
-                runs: &runs,
-                font_size: style.font_size,
-                line_height: style.line_height,
-                bold: style.bold,
-                mono: style.mono,
                 ink: self.theme.empty_hint,
-                marks: self.theme.marks(),
-                wrap_width: text_width,
-                scale: self.scale,
-                direction: crate::model::TextDirection::Auto,
-                no_break: &[],
+                ..self.shape_request(style, text, &runs, text_width, &[])
             },
             &[],
             (
@@ -9712,10 +9644,7 @@ fn run_decorations(
                 continue;
             }
             let row_runs = visual.get(frag.row).map_or(&[][..], Vec::as_slice);
-            for (x0, x1) in visible_stretches(hiding, start, end)
-                .into_iter()
-                .flat_map(|(start, end)| bidi::spans(frag, row_runs, start..end))
-            {
+            for (x0, x1) in visible_spans(frag, row_runs, hiding, start..end) {
                 if backgrounds && run.has_background() {
                     out.push(RunDecoration {
                         rect: Rect::new(
@@ -9795,10 +9724,7 @@ fn mark_rows(layout: &BlockLayout, chars: Range<usize>) -> Vec<MarkRow> {
             continue;
         }
         let runs = layout.visual.row(frag.row);
-        for (x0, x1) in visible_stretches(&layout.hiding, start, end)
-            .into_iter()
-            .flat_map(|(start, end)| bidi::spans(frag, runs, start..end))
-        {
+        for (x0, x1) in visible_spans(frag, runs, &layout.hiding, start..end) {
             let x0 = layout.text_x + x0;
             let x1 = layout.text_x + x1;
             let (x0, x1) = (x0.min(x1), x0.max(x1));
@@ -9824,6 +9750,17 @@ fn mark_rows(layout: &BlockLayout, chars: Range<usize>) -> Vec<MarkRow> {
     out
 }
 
+fn visible_spans<'f>(
+    frag: &'f LineFragment,
+    runs: &'f [bidi::Run],
+    hiding: &BlockHiding,
+    chars: Range<usize>,
+) -> impl Iterator<Item = (f32, f32)> + 'f {
+    visible_stretches(hiding, chars.start, chars.end)
+        .into_iter()
+        .flat_map(move |(start, end)| bidi::spans(frag, runs, start..end))
+}
+
 fn visible_stretches(hiding: &BlockHiding, start: usize, end: usize) -> Vec<(usize, usize)> {
     if hiding.spans.is_empty() {
         return vec![(start, end)];
@@ -9846,6 +9783,31 @@ fn visible_stretches(hiding: &BlockHiding, start: usize, end: usize) -> Vec<(usi
         out.push((at, end));
     }
     out
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Unsettled(u64);
+
+impl Unsettled {
+    const EVERY: Unsettled = Unsettled(u64::MAX);
+
+    fn bit(depth: usize) -> u64 {
+        1 << depth.min(63)
+    }
+
+    fn add(&mut self, depth: usize) {
+        self.0 |= Unsettled::bit(depth);
+    }
+
+    fn settle(&mut self, depth: usize) {
+        if depth < 63 {
+            self.0 &= !Unsettled::bit(depth);
+        }
+    }
+
+    fn is_settled(self) -> bool {
+        self.0 == 0
+    }
 }
 
 #[cfg(test)]

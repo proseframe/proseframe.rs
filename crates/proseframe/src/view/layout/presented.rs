@@ -3,14 +3,12 @@ use std::rc::Rc;
 
 use crate::engine::{Boundary, NodeRef};
 use crate::model::{Block, Document, Schema};
-use crate::view::extension::{MeasureText, ShaperText};
-use crate::view::node::{Insets, NodeInfo};
+use crate::view::extension::ShaperText;
+use crate::view::node::Insets;
 use crate::view::presentation::{GapHeight, NodeLook, Presentation};
 use crate::view::shaper::Shaper;
 
-use super::{
-    DocumentLayout, InsetsKey, KeptInsets, NodeSlot, Rect, Resynced, SameAttrs, Slot, is_list_entry,
-};
+use super::{DocumentLayout, InsetsKey, KeptInsets, NodeSlot, Rect, Resynced, SameAttrs, Slot};
 use crate::engine::moving::PlaceFinder;
 
 #[cfg(test)]
@@ -555,16 +553,7 @@ impl DocumentLayout {
             }
         };
         if viewed {
-            let (mut left, mut right) = (0.0, 0.0);
-            for (level, entry) in chain.iter().enumerate() {
-                if is_list_entry(schema, entry) {
-                    left += self.typography.list_indent;
-                } else if self.container_view(schema, entry).is_some() {
-                    let insets = self.cached_insets(&self.container_key(entry, level));
-                    left += insets.left;
-                    right += insets.right;
-                }
-            }
+            let (left, right) = self.chain_padding(schema, chain.iter().enumerate());
             return (left, (self.width - left - right).max(0.0));
         }
         let moved = self.moved_block(node, chain, node.blocks.start);
@@ -760,7 +749,7 @@ impl DocumentLayout {
             let insets = match self.node_cache.insets.get(&key) {
                 Some(kept) if kept.measured => kept.insets,
                 _ => {
-                    let insets = self.ask_insets_at(n, level, &ShaperText(shaper));
+                    let insets = self.ask_insets(&self.nodes[n], level, &ShaperText(shaper));
                     self.node_cache.insets.insert(
                         key,
                         KeptInsets {
@@ -803,30 +792,6 @@ impl DocumentLayout {
                     .map_or(self.nodes[n].insets, |(_, insets)| *insets)
             },
         )
-    }
-
-    fn ask_insets_at(&self, n: usize, level: usize, text: &dyn MeasureText) -> Insets {
-        let node = &self.nodes[n];
-        let first = &self.slots[node.blocks.start];
-        let info = NodeInfo {
-            type_name: &node.type_name,
-            node: self.node_ref(node),
-            entry: node.entry.as_deref(),
-            attrs: node.attrs.as_deref(),
-            level,
-            block: node.entry.is_none().then_some(&first.block),
-            blocks: node.blocks.clone(),
-            selected: false,
-            opacity: 1.0,
-            collapsed: false,
-            frame: Rect::default(),
-            text_frame: Rect::default(),
-            insets: Insets::ZERO,
-            first_row: None,
-            last_row: None,
-            typography: &self.typography,
-        };
-        node.view.insets(&info, text).sanitized()
     }
 
     fn look(&mut self) {

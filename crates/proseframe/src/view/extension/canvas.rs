@@ -101,14 +101,7 @@ impl<'a> Canvas<'a> {
                 let rows = run
                     .rows
                     .iter()
-                    .map(|row| {
-                        let mut measured = layout.block_range_row(row);
-                        measured.row.block = *index;
-                        measured.line = measured.line.translated(*bx, *by);
-                        measured.ink = measured.ink.translated(*bx, *by);
-                        measured.baseline += by;
-                        measured
-                    })
+                    .map(|row| layout.placed_range_row(row, *index, (*bx, *by)))
                     .collect();
                 out.push(MeasuredMark {
                     block: *index,
