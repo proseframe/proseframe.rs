@@ -1024,7 +1024,7 @@ pub(crate) fn prepare_on(
         })
         .collect();
     let steps = paint::steps_with_inline(
-        &exposed_blocks,
+        (0, &exposed_blocks),
         &decorations,
         &inline,
         &theme,

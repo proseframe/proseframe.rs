@@ -223,7 +223,7 @@ pub(crate) fn frame_presented(
     };
     let solid_inline: Vec<Rc<ExposedInline>> = (0..solid.len()).flat_map(inline_of).collect();
     let mut solid_steps = paint::steps_with_inline(
-        &exposed[..solid.len()],
+        (0, &exposed[..solid.len()]),
         &kept,
         &solid_inline,
         theme,
@@ -319,7 +319,7 @@ pub(crate) fn frame_presented(
         }
         let e = solid.len() + k;
         let own = paint::steps_with_inline(
-            &exposed[e..=e],
+            (e, &exposed[e..=e]),
             &Decorations::default(),
             &inline_of(e),
             theme,
@@ -327,7 +327,7 @@ pub(crate) fn frame_presented(
         );
         let mut steps: Vec<Step> = own
             .into_iter()
-            .filter_map(|s| renumbered(s, e))
+            .filter(|s| !matches!(s, Step::BeginLayer | Step::EndLayer | Step::Layer(_)))
             .filter(|s| !(in_pieces[e] && matches!(s, Step::Atom { .. })))
             .collect();
         let motion = &reflow.blocks[i];
@@ -437,60 +437,6 @@ fn rule_steps(rules: &[RunDecoration], origin: (f32, f32), theme: &Theme) -> Vec
             ))
         })
         .collect()
-}
-
-fn renumbered(step: Step, at: usize) -> Option<Step> {
-    Some(match step {
-        Step::BeginLayer | Step::EndLayer | Step::Layer(_) | Step::Caret(_) | Step::Node { .. } => {
-            return None;
-        }
-        Step::Inline { node, over } => Step::Inline { node, over },
-        Step::Quad(q) => Step::Quad(q),
-        step @ Step::Polyline { .. } => step,
-        Step::BlockRenderer { bounds, .. } => Step::BlockRenderer {
-            exposed: at,
-            bounds,
-        },
-        Step::Marker { origin, .. } => Step::Marker {
-            exposed: at,
-            origin,
-        },
-        Step::Shadow { origin, shadow, .. } => Step::Shadow {
-            exposed: at,
-            origin,
-            shadow,
-        },
-        Step::Text { origin, .. } => Step::Text {
-            exposed: at,
-            origin,
-        },
-        Step::Atom {
-            offset,
-            bounds,
-            selected,
-            ..
-        } => Step::Atom {
-            exposed: at,
-            offset,
-            bounds,
-            selected,
-        },
-        Step::Fade { opacity, steps } => Step::Fade {
-            opacity,
-            steps: steps
-                .into_iter()
-                .filter_map(|step| renumbered(step, at))
-                .collect(),
-        },
-        Step::Clip { rect, steps } => Step::Clip {
-            rect,
-            steps: steps
-                .into_iter()
-                .filter_map(|step| renumbered(step, at))
-                .collect(),
-        },
-        Step::Ellipsis(ellipsis) => Step::Ellipsis(ellipsis),
-    })
 }
 
 /// Paint one frame of a motion onto `surface`: every pass in order, faded

@@ -523,11 +523,11 @@ pub fn steps(
     theme: &Theme,
     typography: &Typography,
 ) -> Vec<Step> {
-    steps_with_inline(blocks, decorations, &[], theme, typography)
+    steps_with_inline((0, blocks), decorations, &[], theme, typography)
 }
 
 pub(crate) fn steps_with_inline(
-    blocks: &[ExposedBlock<'_>],
+    (first, blocks): (usize, &[ExposedBlock<'_>]),
     decorations: &Decorations,
     inline: &[Rc<ExposedInline>],
     theme: &Theme,
@@ -538,7 +538,7 @@ pub(crate) fn steps_with_inline(
     node_steps(&mut out, decorations, false);
 
     out.push(Step::BeginLayer);
-    for (exposed, block) in blocks.iter().enumerate() {
+    for (exposed, block) in (first..).zip(blocks) {
         let (bx, by) = block.origin;
         let layout = block.layout;
         if layout.hiding.whole {
@@ -627,7 +627,7 @@ pub(crate) fn steps_with_inline(
 
     out.push(Step::Layer(Layer::BelowText));
 
-    for (exposed, block) in blocks.iter().enumerate() {
+    for (exposed, block) in (first..).zip(blocks) {
         let (bx, by) = block.origin;
         let layout = block.layout;
         if layout.hiding.whole {
@@ -719,7 +719,7 @@ pub(crate) fn steps_with_inline(
         );
     }
 
-    for (exposed, block) in blocks.iter().enumerate() {
+    for (exposed, block) in (first..).zip(blocks) {
         let (bx, by) = block.origin;
         let layout = block.layout;
         let mut own = Vec::new();

@@ -190,7 +190,7 @@ impl DocumentLayout {
             },
         );
         let steps: Vec<Step> = paint::steps_with_inline(
-            &exposed,
+            (0, &exposed),
             &decorations,
             &inline,
             &self.theme,
