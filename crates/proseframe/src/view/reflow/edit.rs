@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::view::layout::{BlockLayout, DocumentLayout, Place, Rect, RunDecoration};
+use crate::view::layout::{BlockLayout, DocumentLayout, Place, Rect};
 
 use super::moment::Drawn;
 use super::motion::{
-    After, BlockMotion, BlockRole, Build, GapMotion, GapShot, Inks, Offset, PieceKind, Reflow,
-    RowGlyph, SAME_MOVE, Side, Snapshot, glyphs_of, keys, source, without_inline,
+    After, BlockMotion, BlockRole, Build, GapMotion, GapShot, Piece, PieceKind, PieceRows, Placed,
+    Reflow, RowGlyph, Side, Snapshot, glyphs_of, keys,
 };
 
 /// Which document positions of the page before an edit are which of the
@@ -463,19 +463,47 @@ struct Stretch {
     whole: HashSet<usize>,
 }
 
+impl StretchGlyph {
+    fn placed<'a>(&'a self, side: Side<'a>) -> Placed<'a> {
+        Placed {
+            block: self.block,
+            side,
+            row: self.row,
+            glyph: &self.glyph,
+            key: self.key,
+        }
+    }
+}
+
 type InPlay = (Place, Rc<BlockLayout>);
 
 #[derive(Clone, Debug)]
 struct Plan {
-    index: usize,
-    index_before: Option<usize>,
-    role: BlockRole,
-    layout: Rc<BlockLayout>,
-    before: Option<Rc<BlockLayout>>,
-    from: (f32, f32),
-    to: (f32, f32),
+    block: BlockMotion,
     heights: (f32, f32),
     glyphs: GlyphLevel,
+}
+
+impl Plan {
+    fn new(
+        block: BlockMotion,
+        index_before: Option<usize>,
+        heights: (f32, f32),
+        glyphs: GlyphLevel,
+    ) -> Plan {
+        Plan {
+            block: BlockMotion {
+                index_before,
+                ..block
+            },
+            heights,
+            glyphs,
+        }
+    }
+
+    fn shift(&self) -> f32 {
+        self.block.to.1 - self.block.from.1
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -554,15 +582,13 @@ impl Reflow {
             .map(|(j, place, block)| (j, (place, block)))
             .collect();
         let old_origin = |i: usize| (before.places[i].x, before.places[i].y + k);
-        let shows = |i: usize| !before.whole[i] && before.layouts[i].is_some();
-        let mut old_play: BTreeSet<usize> = (0..old_count)
-            .filter(|&i| {
-                let top = before.places[i].y + k;
-                shows(i) && top < band.1 && top + before.heights[i] > band.0
-            })
-            .collect();
+        let mut old_play: BTreeSet<usize> = before.in_band(k, band).collect();
         if let Some(drawn) = &drawn {
-            old_play.extend(drawn.block_indices().filter(|&i| i < old_count && shows(i)));
+            old_play.extend(
+                drawn
+                    .block_indices()
+                    .filter(|&i| i < old_count && before.shows(i)),
+            );
         }
 
         let key_to_new: HashMap<u64, usize> = new_keys
@@ -634,6 +660,7 @@ impl Reflow {
             identity_old.iter().map(|(&i, &j)| (j, i)).collect();
         let anchor_set: HashSet<usize> = anchors.iter().map(|&(_, j)| j).collect();
 
+        let mut build = Build::new(&after, &typography);
         let mut plans: Vec<(f64, Plan)> = Vec::new();
         let mut synthetic = count;
         let mut new_stretch: HashMap<usize, usize> = HashMap::new();
@@ -691,46 +718,43 @@ impl Reflow {
                 len: 1 + before.chars[i].min(layout.block_chars(j)),
             });
         }
+        let fades_in = |j: usize, index_before: Option<usize>, la: &Rc<BlockLayout>, to| {
+            let block = build.motion(
+                j,
+                BlockRole::FadesIn,
+                la.clone(),
+                None,
+                (f32::NAN, f32::NAN),
+                to,
+            );
+            Plan::new(block, index_before, (0.0, la.height), GlyphLevel::Fold)
+        };
+        let moved = |j: usize, i: usize, la: &Rc<BlockLayout>, to: (f32, f32), glyphs| {
+            let role = if glyphs == GlyphLevel::Same {
+                BlockRole::Pieces
+            } else {
+                BlockRole::Moves
+            };
+            let from = (to.0, before.places[i].y + k);
+            let block = build.motion(j, role, la.clone(), before.layouts[i].clone(), from, to);
+            Plan::new(block, Some(i), (before.heights[i], la.height), glyphs)
+        };
         let kept = |j: usize, i: usize, la: &Rc<BlockLayout>, to: (f32, f32), pieces: bool| {
-            let lb = before.layouts[i].clone();
             if before.whole[i] {
-                return Plan {
-                    index: j,
-                    index_before: Some(i),
-                    role: BlockRole::FadesIn,
-                    layout: la.clone(),
-                    before: None,
-                    from: (f32::NAN, f32::NAN),
-                    to,
-                    heights: (0.0, la.height),
-                    glyphs: GlyphLevel::Fold,
-                };
+                return fades_in(j, Some(i), la, to);
             }
             let glyph_level = pieces
                 && la.renderer.is_none()
-                && lb.as_ref().is_some_and(|lb| {
+                && before.layouts[i].as_ref().is_some_and(|lb| {
                     (!Rc::ptr_eq(lb, la) && lb.hiding != la.hiding)
                         || drawn.as_ref().is_some_and(|d| d.glyph_level(i))
                 });
-            Plan {
-                index: j,
-                index_before: Some(i),
-                role: if glyph_level {
-                    BlockRole::Pieces
-                } else {
-                    BlockRole::Moves
-                },
-                layout: la.clone(),
-                before: lb,
-                from: (to.0, before.places[i].y + k),
-                to,
-                heights: (before.heights[i], la.height),
-                glyphs: if glyph_level {
-                    GlyphLevel::Same
-                } else {
-                    GlyphLevel::No
-                },
-            }
+            let glyphs = if glyph_level {
+                GlyphLevel::Same
+            } else {
+                GlyphLevel::No
+            };
+            moved(j, i, la, to, glyphs)
         };
 
         for (&j, (place, la)) in &new_play {
@@ -742,16 +766,12 @@ impl Reflow {
                 .is_some_and(|&s| stretches[s].receives.contains(&j));
             let ident_in_play = ident.is_some_and(|i| old_play.contains(&i));
             let plan = if gone_after[j] {
-                Plan {
-                    index: j,
-                    index_before: ident,
-                    role: BlockRole::Moves,
-                    layout: la.clone(),
-                    before: ident.and_then(|i| before.layouts[i].clone()),
-                    from: ident.map_or(to, |i| (to.0, before.places[i].y + k)),
-                    to,
-                    heights: (ident.map_or(0.0, |i| before.heights[i]), la.height),
-                    glyphs: GlyphLevel::No,
+                match ident {
+                    Some(i) => moved(j, i, la, to, GlyphLevel::No),
+                    None => {
+                        let block = build.motion(j, BlockRole::Moves, la.clone(), None, to, to);
+                        Plan::new(block, None, (0.0, la.height), GlyphLevel::No)
+                    }
                 }
             } else if !in_stretch {
                 let i = ident.expect("an anchor has its block before");
@@ -768,17 +788,7 @@ impl Reflow {
                         .as_ref()
                         .is_some_and(|lb| looks_same(lb, la))
             }) {
-                Plan {
-                    index: j,
-                    index_before: Some(i),
-                    role: BlockRole::Moves,
-                    layout: la.clone(),
-                    before: before.layouts[i].clone(),
-                    from: (to.0, before.places[i].y + k),
-                    to,
-                    heights: (before.heights[i], la.height),
-                    glyphs: GlyphLevel::No,
-                }
+                moved(j, i, la, to, GlyphLevel::No)
             } else if ident_in_play || receives {
                 let from = match (ident, inherits(j)) {
                     (Some(i), _) => old_origin(i),
@@ -793,47 +803,20 @@ impl Reflow {
                     (None, None) => (f32::NAN, f32::NAN),
                 };
                 let source = ident.or_else(|| inherits(j));
-                Plan {
-                    index: j,
-                    index_before: ident,
-                    role: BlockRole::Pieces,
-                    layout: la.clone(),
-                    before: source.and_then(|i| before.layouts[i].clone()),
-                    from,
-                    to,
-                    heights: (source.map_or(0.0, |i| before.heights[i]), la.height),
-                    glyphs: GlyphLevel::Stretch,
-                }
+                let lb = source.and_then(|i| before.layouts[i].clone());
+                let block = build.motion(j, BlockRole::Pieces, la.clone(), lb, from, to);
+                let heights = (source.map_or(0.0, |i| before.heights[i]), la.height);
+                Plan::new(block, ident, heights, GlyphLevel::Stretch)
             } else if let Some(i) = ident.filter(|&i| !before.whole[i]) {
-                Plan {
-                    index: j,
-                    index_before: Some(i),
-                    role: BlockRole::Moves,
-                    layout: la.clone(),
-                    before: before.layouts[i].clone(),
-                    from: (to.0, before.places[i].y + k),
-                    to,
-                    heights: (before.heights[i], la.height),
-                    glyphs: GlyphLevel::No,
-                }
+                moved(j, i, la, to, GlyphLevel::No)
             } else {
-                Plan {
-                    index: j,
-                    index_before: ident,
-                    role: BlockRole::FadesIn,
-                    layout: la.clone(),
-                    before: None,
-                    from: (f32::NAN, f32::NAN),
-                    to,
-                    heights: (0.0, la.height),
-                    glyphs: GlyphLevel::Fold,
-                }
+                fades_in(j, ident, la, to)
             };
             plans.push((j as f64, plan));
         }
         let placed_before: HashSet<usize> = plans
             .iter()
-            .filter_map(|(_, plan)| plan.index_before)
+            .filter_map(|(_, plan)| plan.block.index_before)
             .collect();
         let new_place_of = |i: usize| -> f64 {
             (0..i)
@@ -868,46 +851,37 @@ impl Reflow {
                 continue;
             }
             let order = ident.map_or_else(|| new_place_of(i), |j| j as f64);
-            let plan = match ident {
-                Some(j) if !gone_after[j] => Plan {
-                    index: j,
-                    index_before: Some(i),
-                    role: BlockRole::Moves,
-                    layout: lb.clone(),
-                    before: Some(lb.clone()),
-                    from: origin,
-                    to: (origin.0, layout.block_top(j)),
-                    heights: (before.heights[i], layout.block_height(j)),
-                    glyphs: GlyphLevel::No,
-                },
+            let (role, index, to, heights, glyphs) = match ident {
+                Some(j) if !gone_after[j] => (
+                    BlockRole::Moves,
+                    j,
+                    (origin.0, layout.block_top(j)),
+                    (before.heights[i], layout.block_height(j)),
+                    GlyphLevel::No,
+                ),
                 _ => {
-                    let index = match ident {
-                        Some(j) => j,
-                        None => {
-                            synthetic += 1;
-                            synthetic - 1
-                        }
-                    };
-                    Plan {
+                    let index = ident.unwrap_or_else(|| {
+                        synthetic += 1;
+                        synthetic - 1
+                    });
+                    let to = (f32::NAN, f32::NAN);
+                    (
+                        BlockRole::FadesOut,
                         index,
-                        index_before: Some(i),
-                        role: BlockRole::FadesOut,
-                        layout: lb.clone(),
-                        before: Some(lb.clone()),
-                        from: origin,
-                        to: (f32::NAN, f32::NAN),
-                        heights: (before.heights[i], 0.0),
-                        glyphs: GlyphLevel::Fold,
-                    }
+                        to,
+                        (before.heights[i], 0.0),
+                        GlyphLevel::Fold,
+                    )
                 }
             };
-            plans.push((order, plan));
+            let block = build.motion(index, role, lb.clone(), Some(lb), origin, to);
+            plans.push((order, Plan::new(block, Some(i), heights, glyphs)));
         }
         plans.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         let old_to_motion: HashMap<usize, usize> = plans
             .iter()
-            .filter_map(|(_, plan)| Some((plan.index_before?, plan.index)))
+            .filter_map(|(_, plan)| Some((plan.block.index_before?, plan.block.index)))
             .collect();
         let successor = |i: usize| -> Option<usize> {
             if let Some(&j) = identity_old.get(&i) {
@@ -931,82 +905,56 @@ impl Reflow {
             .collect();
 
         let mut flow = 0.0f32;
-        for (_, plan) in &mut plans {
-            let opening = opening.get(&plan.index).copied().unwrap_or(0.0);
-            if plan.from.1.is_nan() {
-                plan.from = (plan.to.0, plan.to.1 - flow - opening);
+        for (_, Plan { block, heights, .. }) in &mut plans {
+            let opening = opening.get(&block.index).copied().unwrap_or(0.0);
+            if block.from.1.is_nan() {
+                block.from = (block.to.0, block.to.1 - flow - opening);
             }
-            if plan.to.1.is_nan() {
-                plan.to = (plan.from.0, plan.from.1 + flow);
+            if block.to.1.is_nan() {
+                block.to = (block.from.0, block.from.1 + flow);
             }
-            flow = (plan.to.1 + plan.heights.1) - (plan.from.1 + plan.heights.0);
+            flow = (block.to.1 + heights.1) - (block.from.1 + heights.0);
         }
         let plan_of: HashMap<usize, usize> = plans
             .iter()
             .enumerate()
-            .map(|(p, (_, plan))| (plan.index, p))
+            .map(|(p, (_, plan))| (plan.block.index, p))
             .collect();
 
-        let mut out = Reflow {
-            blocks: Vec::new(),
-            pieces: Vec::new(),
-            glyphs: Vec::new(),
-            lines: Vec::new(),
-            decorations: Vec::new(),
-            tables: Vec::new(),
-            words_growing: false,
-            blocks_growing: false,
-            folds: false,
-            height: after.fitted,
-            gaps: Vec::new(),
-            edit: Some(Rc::new(EditMap::finish(segments))),
-            starts: BTreeMap::new(),
-            glyph_origins: Vec::new(),
-            glyph_piece: Vec::new(),
-            block_pieces: HashMap::new(),
-            glyph_offsets: Vec::new(),
-            block_offsets: Vec::new(),
-            height_offset: Offset::default(),
-        };
-        let mut build = Build {
-            theme: after.theme,
-            typography: &typography,
-            rules: after.rules,
-            lines: HashMap::new(),
-        };
+        let mut out = Reflow::empty(after.fitted, Some(Rc::new(EditMap::finish(segments))));
         let (mut put_in, mut taken_out) = (0usize, 0usize);
         let (mut folded_in, mut folded_out) = (0usize, 0usize);
         for (_, plan) in &plans {
-            let shift = plan.to.1 - plan.from.1;
+            let block = &plan.block;
+            let shift = plan.shift();
             match plan.glyphs {
                 GlyphLevel::Fold => {
-                    let (kind, side_layout, origin) = if plan.role == BlockRole::FadesIn {
+                    let (kind, origin, old) = if block.role == BlockRole::FadesIn {
                         folded_in += 1;
-                        (PieceKind::FoldIn, &plan.layout, plan.to)
+                        (PieceKind::FoldIn, block.to, None)
                     } else {
                         folded_out += 1;
-                        (PieceKind::FoldOut, &plan.layout, plan.from)
+                        (PieceKind::FoldOut, block.from, block.index_before)
                     };
                     let first = out.glyphs.len();
-                    out.fold(&mut build, plan.index, kind, side_layout, origin, shift);
-                    let old = plan.index_before.filter(|_| kind == PieceKind::FoldOut);
+                    out.fold(&mut build, block.index, kind, &block.layout, origin, shift);
                     out.origins_for(first, old);
                 }
                 GlyphLevel::Same => {
-                    let (Some(lb), Some(i)) = (&plan.before, plan.index_before) else {
+                    let (Some(lb), Some(i)) = (&block.before, block.index_before) else {
                         continue;
                     };
                     let first = out.glyphs.len();
                     let (shown, hidden_now) = out.pieces_of(
                         &mut build,
-                        plan.index,
+                        block.index,
                         Side {
                             layout: lb,
-                            origin: (before.places[i].x, plan.from.1),
+                            origin: (before.places[i].x, block.from.1),
                         },
                         Side {
-                            layout: &plan.layout,
-                            origin: plan.to,
+                            layout: &block.layout,
+                            origin: block.to,
                         },
                         shift,
                     );
@@ -1023,37 +971,11 @@ impl Reflow {
             taken_out += del;
         }
         for (_, plan) in plans {
-            let rules = if matches!(plan.role, BlockRole::FadesIn | BlockRole::FadesOut) {
-                build.block_rules(&plan.layout)
-            } else {
-                Vec::new()
-            };
-            let paint = if plan.role == BlockRole::Pieces {
-                without_inline(&plan.layout)
-            } else {
-                plan.layout.clone()
-            };
-            if plan.index < count {
+            if plan.block.index < count {
                 out.starts
-                    .insert(plan.index, layout.block_start(plan.index));
+                    .insert(plan.block.index, layout.block_start(plan.block.index));
             }
-            out.blocks.push(BlockMotion {
-                index: plan.index,
-                layout: plan.layout,
-                before: plan.before,
-                paint,
-                role: plan.role,
-                from: plan.from,
-                to: plan.to,
-                opacity: if plan.role == BlockRole::FadesIn {
-                    0.0
-                } else {
-                    1.0
-                },
-                rules,
-                follows: None,
-                index_before: plan.index_before,
-            });
+            out.blocks.push(plan.block);
         }
         let opened = gaps.iter().filter(|g| g.before.is_none()).count();
         let closed = gaps.iter().filter(|g| g.after.is_none()).count();
@@ -1067,17 +989,7 @@ impl Reflow {
                 table.first_block = table.first_block.and_then(&successor);
             }
         }
-        if let Some(drawn) = &drawn {
-            out.take_over(drawn);
-        }
-        out.glyph_piece = vec![0; out.glyphs.len()];
-        for (p, piece) in out.pieces.iter().enumerate() {
-            for g in piece.glyphs.clone() {
-                out.glyph_piece[g] = p;
-            }
-            out.block_pieces.entry(piece.block).or_default().push(p);
-        }
-        out.moves().then_some(out)
+        out.settle(drawn.as_ref())
     }
 
     fn origins_for(&mut self, first: usize, old: Option<usize>) {
@@ -1098,259 +1010,149 @@ impl Reflow {
         new_play: &BTreeMap<usize, InPlay>,
     ) -> (usize, usize) {
         let plan = |index: usize| plan_of.get(&index).map(|&p| &plans[p].1);
-        let in_pieces = |index: usize| plan(index).is_some_and(|p| p.glyphs == GlyphLevel::Stretch);
-        let old_shift: Vec<f32> = (0..stretch.old_rows.len())
-            .map(|a| self.old_row_shift(stretch, a, &plan))
-            .collect();
-        let new_shift: Vec<f32> = (0..stretch.new_rows.len())
-            .map(|b| match stretch.pair_new[b] {
-                Some(a) => stretch.new_rows[b].top - stretch.old_rows[a].top,
-                None => plan(stretch.new_rows[b].block).map_or(0.0, |p| p.to.1 - p.from.1),
-            })
-            .collect();
-        let place_of = |a: usize| -> Option<f32> {
-            if let Some(b) = stretch.pair_old[a] {
-                return Some(b as f32);
-            }
-            if let Some(b) = (0..a).rev().find_map(|p| stretch.pair_old[p]) {
-                return Some(b as f32 + 0.5);
-            }
-            (a + 1..stretch.pair_old.len())
-                .find_map(|n| stretch.pair_old[n])
-                .map(|b| b as f32 - 0.5)
-        };
-        let fades_whole: HashSet<usize> = plans
+        let in_pieces: HashSet<usize> = plans
             .iter()
-            .filter(|(_, plan)| plan.glyphs == GlyphLevel::Fold)
-            .filter_map(|(_, plan)| plan.index_before)
+            .filter(|(_, plan)| plan.glyphs == GlyphLevel::Stretch)
+            .map(|(_, plan)| plan.block.index)
             .collect();
-        let first_piece = self.pieces.len();
-        let mut rests: Vec<(Rc<BlockLayout>, (f32, f32), usize)> = Vec::new();
-        let (mut put_in, mut taken_out) = (0, 0);
-        let mut piece_of_old: Vec<Option<usize>> = vec![None; stretch.old_glyphs.len()];
-
-        let mut current: Option<(usize, usize, usize)> = None;
-        let mut previous_old: Option<usize> = None;
-        let mut last_slide: Option<(usize, f32)> = None;
-        for (n, ng) in stretch.new_glyphs.iter().enumerate() {
-            if !in_pieces(ng.block) {
-                continue;
-            }
-            let Some((place, la)) = new_play.get(&ng.block) else {
-                continue;
-            };
-            let inks = Inks::new(la, build.theme);
-            let b = ng.row;
-            if last_slide.is_some_and(|(row, _)| row != b) {
-                last_slide = None;
-            }
-            match stretch.old_of[n] {
-                Some(o) => {
-                    let og = &stretch.old_glyphs[o];
-                    let a = og.row;
-                    let moves = (ng.glyph.x - og.glyph.x, ng.glyph.y - og.glyph.y);
-                    let continues = current.is_some_and(|(p, ca, cb)| {
-                        let piece = &self.pieces[p];
-                        matches!(
-                            piece.kind,
-                            PieceKind::Slide | PieceKind::Down | PieceKind::Up
-                        ) && (ca, cb) == (a, b)
-                            && previous_old.is_some_and(|prev| prev + 1 == o)
-                            && (piece.moves.0 - moves.0).abs() < SAME_MOVE
-                            && (piece.moves.1 - moves.1).abs() < SAME_MOVE
-                    });
-                    if !continues {
-                        let kind = match place_of(a) {
-                            Some(at) if (at - b as f32).abs() < 0.01 => PieceKind::Slide,
-                            Some(at) if (b as f32) > at => PieceKind::Down,
-                            Some(_) => PieceKind::Up,
-                            None => PieceKind::Slide,
-                        };
-                        let line = self.line(build, la, ng.glyph.line);
-                        self.start_piece(
-                            ng.block,
-                            kind,
-                            (stretch.old_rows[a].row, stretch.new_rows[b].row),
-                            moves,
-                            old_shift[a],
-                            line,
-                        );
-                        let p = self.pieces.len() - 1;
-                        self.pieces[p].enter_shift = new_shift[b];
-                        rests.push((la.clone(), (place.x, place.y), ng.glyph.row));
-                        current = Some((p, a, b));
-                    }
-                    let (p, _, _) = current.expect("a piece was just made or continued");
-                    if self.pieces[p].kind == PieceKind::Slide {
-                        last_slide = Some((b, self.pieces[p].moves.0));
-                    }
-                    self.glyphs.push(source(&ng.glyph, ng.key, &inks));
-                    self.glyph_origins
-                        .push(Some((og.block, og.key.0, og.key.1)));
-                    self.pieces[p].glyphs.end = self.glyphs.len();
-                    if self.pieces[p].line.is_none() {
-                        self.pieces[p].line = self.line(build, la, ng.glyph.line);
-                    }
-                    piece_of_old[o] = Some(p);
-                    previous_old = Some(o);
-                }
-                None => {
-                    put_in += 1;
-                    let continues = current.is_some_and(|(p, _, cb)| {
-                        self.pieces[p].kind == PieceKind::Insert && cb == b
-                    });
-                    if !continues {
-                        let ride = last_slide.map_or(0.0, |(_, along)| along);
-                        let line = self.line(build, la, ng.glyph.line);
-                        self.start_piece(
-                            ng.block,
-                            PieceKind::Insert,
-                            (stretch.new_rows[b].row, stretch.new_rows[b].row),
-                            (ride, new_shift[b]),
-                            new_shift[b],
-                            line,
-                        );
-                        rests.push((la.clone(), (place.x, place.y), ng.glyph.row));
-                        current = Some((self.pieces.len() - 1, usize::MAX, b));
-                    }
-                    let (p, _, _) = current.expect("a piece was just made or continued");
-                    self.glyphs.push(source(&ng.glyph, ng.key, &inks));
-                    self.glyph_origins.push(None);
-                    self.pieces[p].glyphs.end = self.glyphs.len();
-                    if self.pieces[p].line.is_none() {
-                        self.pieces[p].line = self.line(build, la, ng.glyph.line);
-                    }
-                    previous_old = None;
-                }
-            }
-        }
-
-        let mut current: Option<(usize, usize)> = None;
-        for (o, og) in stretch.old_glyphs.iter().enumerate() {
-            if stretch.kept[o] {
-                current = None;
-                continue;
-            }
-            if fades_whole.contains(&og.block) {
-                continue;
-            }
-            let a = og.row;
-            let same_row = |x: usize| stretch.old_glyphs[x].row == a;
-            let host_piece = (0..o)
-                .rev()
-                .take_while(|&x| same_row(x))
-                .find_map(|x| piece_of_old[x])
-                .or_else(|| {
-                    (o + 1..stretch.old_glyphs.len())
-                        .take_while(|&x| same_row(x))
-                        .find_map(|x| piece_of_old[x])
-                });
-            let host = host_piece
-                .map(|p| self.pieces[p].block)
-                .or_else(|| {
-                    stretch
-                        .old_identity
-                        .get(&og.block)
-                        .copied()
-                        .filter(|&j| in_pieces(j))
+        let rows = StretchRows {
+            stretch,
+            old_shift: (0..stretch.old_rows.len())
+                .map(|a| old_row_shift(stretch, a, &plan))
+                .collect(),
+            new_shift: (0..stretch.new_rows.len())
+                .map(|b| match stretch.pair_new[b] {
+                    Some(a) => stretch.new_rows[b].top - stretch.old_rows[a].top,
+                    None => plan(stretch.new_rows[b].block).map_or(0.0, Plan::shift),
                 })
-                .or_else(|| {
-                    stretch
-                        .image
-                        .get(&og.block)
-                        .copied()
-                        .filter(|&j| in_pieces(j))
-                });
-            let Some(host) = host else {
-                continue;
-            };
-            let Some((layout_before, origin)) = stretch.old_blocks.get(&og.block) else {
-                continue;
-            };
-            let (layout_before, origin) = (layout_before.clone(), *origin);
-            taken_out += 1;
-            let continues = current.is_some_and(|(p, ca)| {
-                self.pieces[p].kind == PieceKind::Delete && ca == a && self.pieces[p].block == host
-            });
-            let inks = Inks::new(&layout_before, build.theme);
-            if !continues {
-                let ride = o
-                    .checked_sub(1)
-                    .filter(|&prev| same_row(prev))
-                    .and_then(|prev| piece_of_old[prev])
-                    .map(|p| &self.pieces[p])
-                    .filter(|piece| piece.kind == PieceKind::Slide)
-                    .map_or(0.0, |piece| piece.moves.0);
-                let line = self.line(build, &layout_before, og.glyph.line);
-                self.start_piece(
-                    host,
-                    PieceKind::Delete,
-                    (stretch.old_rows[a].row, stretch.old_rows[a].row),
-                    (ride, old_shift[a]),
-                    old_shift[a],
-                    line,
-                );
-                rests.push((layout_before.clone(), origin, og.glyph.row));
-                current = Some((self.pieces.len() - 1, a));
-            }
-            let (p, _) = current.expect("a piece was just made or continued");
-            self.glyphs.push(source(&og.glyph, og.key, &inks));
-            self.glyph_origins
-                .push(Some((og.block, og.key.0, og.key.1)));
-            self.pieces[p].glyphs.end = self.glyphs.len();
-            if self.pieces[p].line.is_none() {
-                self.pieces[p].line = self.line(build, &layout_before, og.glyph.line);
-            }
-        }
-
-        let mut inline: HashMap<usize, Vec<RunDecoration>> = HashMap::new();
-        for (offset, (rest_layout, origin, row)) in rests.into_iter().enumerate() {
-            let p = first_piece + offset;
-            let key = Rc::as_ptr(&rest_layout) as usize;
-            let decorations = inline
-                .entry(key)
-                .or_insert_with(|| build.inline(&rest_layout))
-                .clone();
-            self.cut_decorations(
-                build,
-                p,
-                Side {
-                    layout: &rest_layout,
-                    origin,
-                },
-                row,
-                &decorations,
-            );
-        }
-        (put_in, taken_out)
-    }
-
-    fn old_row_shift<'p>(
-        &self,
-        stretch: &Stretch,
-        a: usize,
-        plan: &dyn Fn(usize) -> Option<&'p Plan>,
-    ) -> f32 {
-        let row = &stretch.old_rows[a];
-        if let Some(b) = stretch.pair_old[a] {
-            return stretch.new_rows[b].top - row.top;
-        }
-        if let Some(j) = stretch.old_identity.get(&row.block)
-            && let Some(p) = plan(*j)
-        {
-            return p.to.1 - p.from.1;
-        }
-        let same_block = |x: &usize| stretch.old_rows[*x].block == row.block;
-        (0..a)
-            .rev()
-            .filter(same_block)
-            .chain((a + 1..stretch.old_rows.len()).filter(same_block))
-            .find_map(|x| {
-                let b = stretch.pair_old[x]?;
-                Some(stretch.new_rows[b].top - stretch.old_rows[x].top)
+                .collect(),
+            fades_whole: plans
+                .iter()
+                .filter(|(_, plan)| plan.glyphs == GlyphLevel::Fold)
+                .filter_map(|(_, plan)| plan.block.index_before)
+                .collect(),
+            in_pieces: &in_pieces,
+        };
+        let new: Vec<(Placed<'_>, Option<usize>)> = stretch
+            .new_glyphs
+            .iter()
+            .zip(&stretch.old_of)
+            .filter(|(ng, _)| in_pieces.contains(&ng.block))
+            .filter_map(|(ng, &pair)| {
+                let (place, layout) = new_play.get(&ng.block)?;
+                let side = Side {
+                    layout,
+                    origin: (place.x, place.y),
+                };
+                Some((ng.placed(side), pair))
             })
-            .unwrap_or(0.0)
+            .collect();
+        let old: Vec<(Placed<'_>, bool)> = stretch
+            .old_glyphs
+            .iter()
+            .zip(&stretch.kept)
+            .map(|(og, &kept)| {
+                let (layout, origin) = &stretch.old_blocks[&og.block];
+                let side = Side {
+                    layout,
+                    origin: *origin,
+                };
+                (og.placed(side), kept)
+            })
+            .collect();
+        self.glyph_pieces(build, &rows, &new, &old)
     }
+}
+
+struct StretchRows<'s> {
+    stretch: &'s Stretch,
+    old_shift: Vec<f32>,
+    new_shift: Vec<f32>,
+    fades_whole: HashSet<usize>,
+    in_pieces: &'s HashSet<usize>,
+}
+
+impl PieceRows for StretchRows<'_> {
+    const EDIT: bool = true;
+
+    fn kind(&self, a: usize, b: usize) -> PieceKind {
+        let pair_old = &self.stretch.pair_old;
+        let place = pair_old[a].map(|b| b as f32).or_else(|| {
+            (0..a)
+                .rev()
+                .find_map(|p| pair_old[p])
+                .map(|b| b as f32 + 0.5)
+                .or_else(|| {
+                    (a + 1..pair_old.len())
+                        .find_map(|n| pair_old[n])
+                        .map(|b| b as f32 - 0.5)
+                })
+        });
+        match place {
+            Some(at) if (at - b as f32).abs() < 0.01 => PieceKind::Slide,
+            Some(at) if (b as f32) > at => PieceKind::Down,
+            Some(_) => PieceKind::Up,
+            None => PieceKind::Slide,
+        }
+    }
+
+    fn old_row(&self, a: usize) -> (usize, f32) {
+        (self.stretch.old_rows[a].row, self.old_shift[a])
+    }
+
+    fn new_row(&self, b: usize) -> (usize, f32) {
+        (self.stretch.new_rows[b].row, self.new_shift[b])
+    }
+
+    fn host(&self, o: usize, pieces: &[Piece], piece_of_old: &[Option<usize>]) -> Option<usize> {
+        let glyphs = &self.stretch.old_glyphs;
+        let og = &glyphs[o];
+        if self.fades_whole.contains(&og.block) {
+            return None;
+        }
+        let same_row = |x: &usize| glyphs[*x].row == og.row;
+        (0..o)
+            .rev()
+            .take_while(same_row)
+            .find_map(|x| piece_of_old[x])
+            .or_else(|| {
+                (o + 1..glyphs.len())
+                    .take_while(same_row)
+                    .find_map(|x| piece_of_old[x])
+            })
+            .map(|p| pieces[p].block)
+            .or_else(|| {
+                [&self.stretch.old_identity, &self.stretch.image]
+                    .into_iter()
+                    .find_map(|map| {
+                        map.get(&og.block)
+                            .copied()
+                            .filter(|j| self.in_pieces.contains(j))
+                    })
+            })
+    }
+}
+
+fn old_row_shift<'p>(stretch: &Stretch, a: usize, plan: &dyn Fn(usize) -> Option<&'p Plan>) -> f32 {
+    let row = &stretch.old_rows[a];
+    if let Some(b) = stretch.pair_old[a] {
+        return stretch.new_rows[b].top - row.top;
+    }
+    if let Some(j) = stretch.old_identity.get(&row.block)
+        && let Some(p) = plan(*j)
+    {
+        return p.shift();
+    }
+    let same_block = |x: &usize| stretch.old_rows[*x].block == row.block;
+    (0..a)
+        .rev()
+        .filter(same_block)
+        .chain((a + 1..stretch.old_rows.len()).filter(same_block))
+        .find_map(|x| {
+            let b = stretch.pair_old[x]?;
+            Some(stretch.new_rows[b].top - stretch.old_rows[x].top)
+        })
+        .unwrap_or(0.0)
 }
 
 fn whole_ids<'t>(texts: &[Option<&'t str>], interner: &mut Interner<'t>) -> Vec<u32> {
