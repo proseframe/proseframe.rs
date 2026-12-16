@@ -6,15 +6,15 @@ use gpui::{
 };
 
 use crate::engine::NodeRef;
-use crate::view::extension::{Extension, Frame};
+use crate::view::extension::Frame;
 use crate::view::layout::{NodeImage, Rect};
-use crate::view::paint::{self, ImageTransform, PaintParts};
+use crate::view::paint::ImageTransform;
 use crate::view::theme::Theme;
 use crate::view::typography::Typography;
 
 use super::EditorView;
-use super::paint_hooks::ElementHooks;
-use super::painter::GpuiPainter;
+use super::shaper::PaintShaper;
+use super::toolkit::GpuiSurface;
 
 /// One node of an [`EditorView`], painted on its own where a host places
 /// this element: in an overlay, a `deferred()`, or the view GPUI's own
@@ -246,24 +246,17 @@ impl Element for NodeImageElement {
             f32::from(center.x) - width * scale / 2.0,
             f32::from(center.y) - height * scale / 2.0,
         );
-        let frame = Frame::new(Rect::new(0.0, 0.0, width, height));
-        let mut no_extensions: Vec<Box<dyn Extension>> = Vec::new();
-        let mut hooks = ElementHooks {
-            frame,
-            origin,
-            bounds,
-            blocks: image.blocks(),
-            theme: *theme,
-            parts: PaintParts {
-                extensions: &mut no_extensions,
-                annotations: &[],
-                typography,
-                caret_visible: false,
-                nodes: image.nodes(),
-            },
-            animate: false,
-        };
-        let mut painter = GpuiPainter::new(window, cx, frame, origin, image.blocks()).scaled(scale);
-        paint::run_image(image, self.opacity, &mut painter, &mut hooks);
+        let mut frame = Frame::new(Rect::new(0.0, 0.0, width, height));
+        frame.theme = *theme;
+        let shaper = PaintShaper::of(window, typography.clone());
+        let mut surface =
+            GpuiSurface::new(window, cx, (frame, origin), bounds, typography).scaled(scale);
+        crate::view::seam::paint_image(
+            image,
+            (frame, origin, self.opacity),
+            typography,
+            &shaper,
+            &mut surface,
+        );
     }
 }

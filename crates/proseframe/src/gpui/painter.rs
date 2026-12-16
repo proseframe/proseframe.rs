@@ -1,25 +1,19 @@
 use std::any::Any;
-use std::rc::Rc;
 
-use gpui::{
-    App, BorderStyle, Bounds, PathBuilder, PathStyle, Pixels, Point, Window, point, px, quad, size,
-};
+use gpui::{App, BorderStyle, Bounds, Pixels, Point, Window, point, px, quad, size};
 
-use crate::gpui::compat::{paint_line, text_run};
-use crate::gpui::convert::{hsla, rgba};
-use crate::view::extension::{Frame, MITER_LIMIT, Painter, polyline_is_drawable};
-use crate::view::layout::{BlockLayout, Rect};
+use crate::gpui::convert::rgba;
+use crate::view::extension::{Frame, Painter};
+use crate::view::layout::Rect;
 use crate::view::paint::Quad;
-use crate::view::theme::Color;
 
 /// The painting context of one plane on a GPUI window: the window and the
-/// app, the frame, the exposed blocks (in document space, as
-/// [`Painter::exposed_blocks`] promises) and the document-to-window
-/// mapping.
+/// app, the frame and the document-to-window mapping. An extension that
+/// paints with GPUI itself reaches it through [`GpuiPainter::from`].
 ///
 /// # Editing this type
 ///
-/// [`Painter::backend`] erases this borrow's lifetime to `'static` to get
+/// [`GpuiPainter::backend`] erases this borrow's lifetime to `'static` to get
 /// past `dyn Any`. That is sound only while all of these hold, and none of
 /// them is checked by the compiler:
 ///
@@ -59,8 +53,6 @@ pub struct GpuiPainter<'a> {
     frame: Frame,
     origin: (f32, f32),
     scale: f32,
-    blocks: &'a [(usize, (f32, f32), Rc<BlockLayout>)],
-    animate: bool,
 }
 
 #[repr(transparent)]
@@ -93,7 +85,6 @@ impl<'a> GpuiPainter<'a> {
         cx: &'a mut App,
         frame: Frame,
         origin: (f32, f32),
-        blocks: &'a [(usize, (f32, f32), Rc<BlockLayout>)],
     ) -> GpuiPainter<'a> {
         GpuiPainter {
             window,
@@ -101,8 +92,6 @@ impl<'a> GpuiPainter<'a> {
             frame,
             origin,
             scale: 1.0,
-            blocks,
-            animate: false,
         }
     }
 
@@ -113,29 +102,6 @@ impl<'a> GpuiPainter<'a> {
 
     fn rect(&self, r: Rect) -> Bounds<Pixels> {
         to_scaled_rect(r, self.origin, self.scale)
-    }
-
-    fn quad(&self, q: &Quad) -> gpui::PaintQuad {
-        if self.scale == 1.0 {
-            return to_quad(q, self.origin);
-        }
-        to_quad(
-            &Quad {
-                rect: Rect::new(
-                    0.0,
-                    0.0,
-                    q.rect.width * self.scale,
-                    q.rect.height * self.scale,
-                ),
-                radius: q.radius * self.scale,
-                border_width: q.border_width * self.scale,
-                ..*q
-            },
-            (
-                self.origin.0 + q.rect.x * self.scale,
-                self.origin.1 + q.rect.y * self.scale,
-            ),
-        )
     }
 
     /// The window behind a neutral painter: what an extension that paints
@@ -156,16 +122,16 @@ impl<'a> GpuiPainter<'a> {
         GpuiTarget(erased)
     }
 
-    pub(crate) fn wants_animation(&self) -> bool {
-        self.animate
-    }
-
     pub(crate) fn window_and_app(&mut self) -> (&mut Window, &mut App) {
         (&mut *self.window, &mut *self.cx)
     }
 
     pub(crate) fn placed(&self) -> (Frame, (f32, f32)) {
         (self.frame, self.origin)
+    }
+
+    pub(crate) fn scale(&self) -> f32 {
+        self.scale
     }
 
     fn to_window_point(&self, x: f32, y: f32) -> Point<Pixels> {
@@ -242,93 +208,8 @@ pub(crate) fn to_quad(q: &Quad, origin: (f32, f32)) -> gpui::PaintQuad {
     )
 }
 
-impl Painter for GpuiPainter<'_> {
-    fn frame(&self) -> &Frame {
-        &self.frame
-    }
-
-    fn origin(&self) -> (f32, f32) {
-        self.origin
-    }
-
-    fn exposed_blocks(&self) -> &[(usize, (f32, f32), Rc<BlockLayout>)] {
-        self.blocks
-    }
-
-    fn request_animation_frame(&mut self) {
-        self.animate = true;
-    }
-
-    fn fill_rect(&mut self, rect: Rect, radius: f32, color: Color) {
-        let q = self.quad(&Quad::rounded(rect, radius, color));
-        self.window.paint_quad(q);
-    }
-
-    fn fill_bordered_rect(
-        &mut self,
-        rect: Rect,
-        radius: f32,
-        fill: Color,
-        border_width: f32,
-        border: Color,
-    ) {
-        let q = self.quad(&Quad {
-            rect,
-            radius,
-            fill,
-            border_width,
-            border,
-        });
-        self.window.paint_quad(q);
-    }
-
-    fn measure_label(&self, text: &str, family: &str, size: f32) -> f32 {
-        let run = text_run(
-            text.len(),
-            gpui::font(family.to_owned()),
-            hsla(Color::TRANSPARENT),
-        );
-        let line =
-            self.window
-                .text_system()
-                .shape_line(text.to_owned().into(), px(size), &[run], None);
-        f32::from(line.width)
-    }
-
-    fn draw_label(&mut self, rect: Rect, text: &str, family: &str, size: f32, color: Color) {
-        let bounds = self.rect(rect);
-        let size = size * self.scale;
-        let run = text_run(text.len(), gpui::font(family.to_owned()), hsla(color));
-        let line =
-            self.window
-                .text_system()
-                .shape_line(text.to_owned().into(), px(size), &[run], None);
-        let x = bounds.origin.x + (bounds.size.width - line.width) / 2.0;
-        let y = bounds.origin.y + bounds.size.height / 2.0 - px(size);
-        paint_line(&line, point(x, y), px(size * 2.0), self.window, self.cx);
-    }
-
-    fn stroke_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
-        if !polyline_is_drawable(points, width, color) {
-            return;
-        }
-        let mut builder = PathBuilder::default().with_style(PathStyle::Stroke(
-            crate::gpui::compat::stroke_options(width * self.scale, MITER_LIMIT),
-        ));
-        let mut points = points.iter().map(|(x, y)| self.to_window_point(*x, *y));
-        let Some(first) = points.next() else {
-            return;
-        };
-        builder.move_to(first);
-        for point in points {
-            builder.line_to(point);
-        }
-        if let Ok(path) = builder.build() {
-            self.window.paint_path(path, rgba(color));
-        }
-    }
-
-    fn backend(&mut self) -> &mut dyn Any {
+impl GpuiPainter<'_> {
+    pub(crate) fn backend(&mut self) -> &mut dyn Any {
         // SAFETY: a painter borrows the window for the length of one
         // paint call, so the type behind `dyn Any` cannot be `'static` on
         // its own and the lifetime is erased here. `Erased` is
@@ -356,6 +237,7 @@ impl Painter for GpuiPainter<'_> {
 mod tests {
     use super::*;
     use crate::view::paint;
+    use crate::view::theme::Color;
 
     #[test]
     fn a_step_s_quad_and_the_painter_s_are_the_same_gpui_quad() {

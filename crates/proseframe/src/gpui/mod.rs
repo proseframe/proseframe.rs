@@ -12,13 +12,11 @@
 //!   column's window origin.
 //! - [`shaper`] is GPUI's [`crate::extension::shaper::Shaper`]:
 //!   [`shaper::GpuiShaper`] and the shaped line it hands back.
-//! - [`crate::extension::GpuiPainter`] is GPUI's [`crate::extension::Painter`], and
-//!   the escape hatch back to the window for an extension that paints
-//!   natively.
-//! - The element's [`crate::adapter::front_end::paint::Hooks`] draw the four things
-//!   [`crate::adapter::front_end::paint::run`] cannot express in the step list on this
-//!   backend: a compositing layer, a block's shaped rows, a list marker
-//!   and the default chip of an inline atom.
+//! - [`crate::extension::GpuiPainter`] is the escape hatch back to the
+//!   window for an extension that paints natively.
+//! - `toolkit` is GPUI's drawing surface: the quads, paths, shaped glyphs,
+//!   labels, clips and compositing layers the view's one paint walk asks
+//!   every front end for, drawn at the scale a node's image is drawn at.
 //! - [`fonts`] is the text system's font names (its UI font and the
 //!   platform's monospace, which a view made with [`EditorView::new`]
 //!   sets its text and code in unless an element around it names another
@@ -51,11 +49,9 @@
 //! # Writing another adapter
 //!
 //! This module is one backend, not the only possible one. A backend
-//! implements five things and calls four: implement
-//! [`crate::extension::shaper::Shaper`] over its text system (here
-//! [`shaper::GpuiShaper`]), [`crate::extension::Painter`] over its drawing
-//! API (here [`crate::extension::GpuiPainter`]), [`crate::adapter::front_end::paint::Hooks`] for what the
-//! step list cannot express, [`crate::adapter::front_end::clipboard::Pasteboard`] over
+//! implements [`crate::extension::shaper::Shaper`] over its text system
+//! (here [`shaper::GpuiShaper`]), a drawing surface over its drawing API
+//! (here `toolkit`'s), [`crate::adapter::front_end::clipboard::Pasteboard`] over
 //! the system clipboard, and the platform's own objects — the element,
 //! focus, the input-method protocol bound to [`crate::adapter::front_end::ime`], and
 //! the accessibility nodes (here [`EditorView`] and `a11y`).

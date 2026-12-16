@@ -14,8 +14,9 @@ use crate::gpui::paint_hooks::{
 use crate::gpui::painter::{GpuiPainter, to_quad};
 use crate::gpui::shaper::GpuiShaper;
 use crate::view::bullet::DrawnBullet;
-use crate::view::extension::{CursorIcon, Frame, MITER_LIMIT, Painter, polyline_is_drawable};
+use crate::view::extension::{CursorIcon, Frame, MITER_LIMIT, polyline_is_drawable};
 use crate::view::layout::Rect;
+use crate::view::paint::Quad;
 use crate::view::seam::{
     ClipContent, ClipKinds, Clipboard, Glyphs, Label, LabelKind, PartKey, Platform, Surface,
 };
@@ -44,7 +45,7 @@ impl<'a> GpuiSurface<'a> {
         typography: &'a Typography,
     ) -> GpuiSurface<'a> {
         GpuiSurface {
-            painter: GpuiPainter::new(window, cx, frame, origin, &[]),
+            painter: GpuiPainter::new(window, cx, frame, origin),
             layer,
             theme: frame.theme,
             typography,
@@ -52,26 +53,51 @@ impl<'a> GpuiSurface<'a> {
         }
     }
 
+    pub(crate) fn scaled(mut self, scale: f32) -> GpuiSurface<'a> {
+        self.painter = self.painter.scaled(scale);
+        self
+    }
+
+    fn offset_and_scale(&self) -> ((f32, f32), f32) {
+        let (_, origin) = self.painter.placed();
+        let scale = self.painter.scale();
+        ((origin.0 * (1.0 - scale), origin.1 * (1.0 - scale)), scale)
+    }
+
+    fn at(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let (offset, scale) = self.offset_and_scale();
+        (offset.0 + x * scale, offset.1 + y * scale)
+    }
+
+    fn rect(&self, r: Rect) -> Rect {
+        let scale = self.painter.scale();
+        let (x, y) = self.at((r.x, r.y));
+        Rect::new(x, y, r.width * scale, r.height * scale)
+    }
+
     fn inside(
         &mut self,
         scope: impl FnOnce(&mut Window, &mut dyn FnMut(&mut Window)),
         paint: &mut dyn FnMut(&mut dyn Surface),
     ) {
-        let placed = self.painter.placed();
+        let (placed, scale) = (self.painter.placed(), self.painter.scale());
         let (layer, typography, opacity) = (self.layer, self.typography, self.opacity);
         let (window, cx) = self.painter.window_and_app();
         scope(window, &mut |window| {
-            let mut inner = GpuiSurface::new(window, &mut *cx, placed, layer, typography);
+            let mut inner =
+                GpuiSurface::new(window, &mut *cx, placed, layer, typography).scaled(scale);
             inner.opacity = opacity;
             paint(&mut inner);
         });
     }
 
     fn label(&mut self, label: &Label<'_>) {
+        let scale = self.painter.scale();
+        let area = bounds(self.rect(label.bounds));
         let (window, cx) = self.painter.window_and_app();
         match label.kind {
             LabelKind::Plain => {
-                let at = bounds(label.bounds);
+                let at = area;
                 let run = text_run(
                     label.text.len(),
                     gpui::font(label.family.to_owned()),
@@ -79,13 +105,13 @@ impl<'a> GpuiSurface<'a> {
                 );
                 let line = window.text_system().shape_line(
                     label.text.to_owned().into(),
-                    px(label.size),
+                    px(label.size * scale),
                     &[run],
                     None,
                 );
                 let x = at.origin.x + (at.size.width - line.width) / 2.0;
-                let y = at.origin.y + at.size.height / 2.0 - px(label.size);
-                paint_line(&line, point(x, y), px(label.size * 2.0), window, cx);
+                let y = at.origin.y + at.size.height / 2.0 - px(label.size * scale);
+                paint_line(&line, point(x, y), px(label.size * 2.0 * scale), window, cx);
             }
             LabelKind::Chip {
                 cell,
@@ -99,17 +125,22 @@ impl<'a> GpuiSurface<'a> {
                 );
                 let line = window.text_system().shape_line(
                     SharedString::from(label.text.to_owned()),
-                    px(label.size),
+                    px(label.size * scale),
                     &[run],
                     None,
                 );
-                let (x, y) =
-                    crate::view::paint::chip_label_origin(cell, f32::from(line.width), line_height);
-                window.with_content_mask(Some(content_mask(bounds(label.bounds))), |window| {
+                let (x, y) = crate::view::paint::chip_label_origin(
+                    cell,
+                    f32::from(line.width) / scale,
+                    line_height,
+                );
+                let (x, y) = self.at((view_origin.0 + x, view_origin.1 + y));
+                let (window, cx) = self.painter.window_and_app();
+                window.with_content_mask(Some(content_mask(area)), |window| {
                     paint_line(
                         &line,
-                        point(px(view_origin.0 + x), px(view_origin.1 + y)),
-                        px(line_height),
+                        point(px(x), px(y)),
+                        px(line_height * scale),
                         window,
                         cx,
                     );
@@ -136,13 +167,14 @@ impl<'a> GpuiSurface<'a> {
                 else {
                     return;
                 };
-                if opacity < 1.0 {
-                    let at = point(px(view_origin.0 + x), px(view_origin.1 + y));
+                let (x, y) = self.at((view_origin.0 + x, view_origin.1 + y));
+                let at = point(px(x), px(y));
+                let (window, cx) = self.painter.window_and_app();
+                if opacity < 1.0 || scale != 1.0 {
                     let ink = hsla(ink).opacity(opacity);
-                    paint_line_glyphs(line, at, px(line_height), ink, 1.0, window);
+                    paint_line_glyphs(line, at, px(line_height * scale), ink, scale, window);
                     return;
                 }
-                let at = point(px(view_origin.0 + x), px(view_origin.1 + y));
                 paint_line(line, at, px(line_height), window, cx);
             }
         }
@@ -162,12 +194,14 @@ impl Surface for GpuiSurface<'_> {
         border_width: f32,
         border: Color,
     ) {
+        let scale = self.painter.scale();
+        let rect = self.rect(rect);
         let (window, _) = self.painter.window_and_app();
         window.paint_quad(quad(
             bounds(rect),
-            px(radius),
+            px(radius * scale),
             rgba(fill),
-            px(border_width),
+            px(border_width * scale),
             rgba(border),
             if border_width > 0.0 {
                 BorderStyle::Solid
@@ -181,9 +215,15 @@ impl Surface for GpuiSurface<'_> {
         if !polyline_is_drawable(points, width, color) {
             return;
         }
-        let mut builder = PathBuilder::default()
-            .with_style(PathStyle::Stroke(stroke_options(width, MITER_LIMIT)));
-        let mut points = points.iter().map(|(x, y)| point(px(*x), px(*y)));
+        let scale = self.painter.scale();
+        let mut builder = PathBuilder::default().with_style(PathStyle::Stroke(stroke_options(
+            width * scale,
+            MITER_LIMIT,
+        )));
+        let mut points = points.iter().map(|&p| {
+            let (x, y) = self.at(p);
+            point(px(x), px(y))
+        });
         let Some(first) = points.next() else {
             return;
         };
@@ -198,16 +238,17 @@ impl Surface for GpuiSurface<'_> {
     }
 
     fn draw_glyphs(&mut self, glyphs: Glyphs<'_>) {
-        let (theme, opacity) = (self.theme, self.opacity);
+        let (theme, opacity, scale) = (self.theme, self.opacity, self.painter.scale());
         match glyphs {
             Glyphs::Text(text) => {
                 let layout = text.layout();
+                let view_origin = self.at(text.view_origin);
                 let (window, cx) = self.painter.window_and_app();
-                if opacity < 1.0 {
+                if opacity < 1.0 || scale != 1.0 {
                     let block = (text.at.0 - layout.text_x, text.at.1 - layout.text_y);
                     paint_block_glyphs(
                         layout,
-                        (text.view_origin, block, 1.0),
+                        (view_origin, block, scale),
                         (theme, opacity),
                         window,
                     );
@@ -218,10 +259,11 @@ impl Surface for GpuiSurface<'_> {
             Glyphs::Shadow { text, shadow } => {
                 let layout = text.layout();
                 let block = (text.at.0 - layout.text_x, text.at.1 - layout.text_y);
+                let view_origin = self.at(text.view_origin);
                 let (window, _) = self.painter.window_and_app();
                 paint_block_shadow(
                     layout,
-                    (text.view_origin, block, 1.0),
+                    (view_origin, block, scale),
                     (shadow, opacity),
                     window,
                 );
@@ -233,6 +275,12 @@ impl Surface for GpuiSurface<'_> {
                         .quad((at.left, at.top), at.line_height);
                     q.fill.a *= opacity;
                     q.border.a *= opacity;
+                    let q = Quad {
+                        rect: self.rect(q.rect),
+                        radius: q.radius * scale,
+                        border_width: q.border_width * scale,
+                        ..q
+                    };
                     let (window, _) = self.painter.window_and_app();
                     window.paint_quad(to_quad(&q, (0.0, 0.0)));
                     return;
@@ -240,11 +288,12 @@ impl Surface for GpuiSurface<'_> {
                 let Some(line) = ink.and_then(MarkerInk::downcast::<gpui::ShapedLine>) else {
                     return;
                 };
+                let (x, y) = self.at((at.left, at.top));
+                let place = point(px(x), px(y));
                 let (window, cx) = self.painter.window_and_app();
-                let place = point(px(at.left), px(at.top));
-                if opacity < 1.0 {
+                if opacity < 1.0 || scale != 1.0 {
                     let ink = hsla(theme.muted).opacity(opacity);
-                    paint_line_glyphs(line, place, px(at.line_height), ink, 1.0, window);
+                    paint_line_glyphs(line, place, px(at.line_height * scale), ink, scale, window);
                     return;
                 }
                 paint_line(line, place, px(at.line_height), window, cx);
@@ -252,14 +301,15 @@ impl Surface for GpuiSurface<'_> {
             Glyphs::Label(label) => self.label(&label),
             #[cfg(feature = "reflow")]
             Glyphs::Moving { glyphs, .. } => {
+                let placed = self.offset_and_scale();
                 let (window, _) = self.painter.window_and_app();
-                crate::gpui::paint_hooks::paint_glyphs(glyphs, (0.0, 0.0), window);
+                crate::gpui::paint_hooks::paint_glyphs(glyphs, placed, window);
             }
         }
     }
 
     fn clip(&mut self, rect: Rect, paint: &mut dyn FnMut(&mut dyn Surface)) {
-        let mask = content_mask(bounds(rect));
+        let mask = content_mask(bounds(self.rect(rect)));
         self.inside(
             |window, body| window.with_content_mask(Some(mask), body),
             paint,
