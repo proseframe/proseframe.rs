@@ -13,7 +13,7 @@ use crate::view::paint::Quad;
 ///
 /// # Editing this type
 ///
-/// [`GpuiPainter::backend`] erases this borrow's lifetime to `'static` to get
+/// `GpuiPainter::backend` erases this borrow's lifetime to `'static` to get
 /// past `dyn Any`. That is sound only while all of these hold, and none of
 /// them is checked by the compiler:
 ///
