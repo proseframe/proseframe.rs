@@ -88,8 +88,9 @@ use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::fonts::{FontDescriptor, FontWeight};
 use crate::view::shaper::{
     FontFace, FontId, GlyphId, GlyphIndex, LineFragment, LineGlyph, LineMetrics, LineShape,
-    MarkerInk, PaintGlyphs, PaintLine, RunPosition, ShapeRequest, ShapedLineData, ShapedMarker,
-    ShapedText, Shaper, StyledRun, line_fragments, line_no_break_ranges, splits_no_break,
+    MarkerInk, PaintGlyphs, RunPosition, ShapeRequest, ShapedLineData, ShapedLines, ShapedMarker,
+    ShapedText, Shaper, StyledRun, hard_lines, is_emoji, line_fragments, rising_row_starts,
+    splits_no_break,
 };
 use crate::view::theme::Color as ViewColor;
 use crate::view::typography::Typography;
@@ -440,30 +441,19 @@ impl Shaper for EguiShaper {
             ));
         }
 
-        let mut fragments = Vec::new();
-        let mut paint = Vec::new();
-        let mut ascent = 0.0f32;
-        let mut descent = 0.0f32;
-        let mut row = 0;
-        let mut line_start_byte = 0;
-        let mut line_start_char = 0;
-        let lines: Vec<&str> = request.text.split('\n').collect();
-        let line_count = lines.len();
-        for (li, text) in lines.iter().enumerate() {
-            let hard_break = li + 1 < line_count;
-            let line_end = line_start_byte + text.len();
+        let mut out = ShapedLines::default();
+        for line in hard_lines(request.text) {
+            let text = line.text;
             let mut sections: Vec<LayoutSection> = Vec::new();
             let mut faces: Vec<(u32, FontId)> = Vec::new();
             let mut spacing_before = 0.0;
             for (range, format, face, spacing) in &spans {
-                let end = range.end.min(line_end);
-                if range.start.max(line_start_byte) >= end {
+                let Some(Range { end, .. }) = line.clip(range) else {
                     continue;
-                }
+                };
                 let start = sections
                     .last()
                     .map_or(0, |last: &LayoutSection| last.byte_range.end.0);
-                let end = end - line_start_byte;
                 if end <= start {
                     continue;
                 }
@@ -522,44 +512,32 @@ impl Shaper for EguiShaper {
                 faces.push((0, self.face_of(&plain, request.bold, request.mono)));
             }
             let galley = self.layout(text.to_string(), sections, request.wrap_width);
-            let first_row = row;
-            let (line, line_metrics) = build_line(
+            let first_row = out.row;
+            let (shaped, line_metrics) = build_line(
                 galley,
                 (text, request.direction == crate::model::TextDirection::Rtl),
                 request.font_size,
                 faces,
-                line_start_byte,
-                line_start_char,
-                &mut row,
-                hard_break,
-                &line_no_break_ranges(request.no_break, line_start_byte, text.len()),
-                &mut fragments,
+                line.start_byte,
+                line.start_char,
+                &mut out.row,
+                line.hard_break,
+                &line.no_break(request.no_break),
+                &mut out.fragments,
             );
             if let Some((a, d)) = line_metrics {
-                ascent = ascent.max(a);
-                descent = descent.max(d);
+                out.reach(a, d);
             }
-            paint.push(PaintLine {
-                line: PaintGlyphs::new(Rc::new(line)),
-                row: first_row,
-                rows: row - first_row,
-                start_byte: line_start_byte,
-            });
-            line_start_byte += text.len() + 1;
-            line_start_char += text.chars().count() + 1;
+            out.paint(
+                PaintGlyphs::new(Rc::new(shaped)),
+                first_row,
+                line.start_byte,
+            );
         }
-        if ascent == 0.0 && descent == 0.0 {
-            let metrics = self.line_metrics(request.font_size, request.bold, request.mono);
-            ascent = metrics.ascent;
-            descent = metrics.descent;
-        }
-        ShapedText {
-            fragments,
-            paint,
-            ascent,
-            descent,
-            fonts: self.families.faces(),
-        }
+        out.finish(
+            || self.line_metrics(request.font_size, request.bold, request.mono),
+            self.families.faces(),
+        )
     }
 
     fn shape_label(
@@ -576,10 +554,7 @@ impl Shaper for EguiShaper {
         if let Some(shape) = BulletShape::of_label(text) {
             let line = self.one_line(DISC, face, font_size, color);
             if let Some(bullet) = drawn_bullet(&line, shape, color) {
-                return ShapedMarker {
-                    width: line.galley.rect.width(),
-                    line: Some(MarkerInk::new(Rc::new(bullet))),
-                };
+                return bullet.marker(line.galley.rect.width());
             }
         }
         let line = self.one_line(text, face, font_size, color);
@@ -722,21 +697,11 @@ fn build_line(
 
     let (galley, bytes) = join_rows(galley, bytes, no_break, text.len());
 
-    let mut starts: Vec<usize> = Vec::with_capacity(galley.rows.len().max(1));
-    for (i, row_bytes) in bytes.iter().enumerate() {
-        let start = if i == 0 {
-            0
-        } else {
-            row_bytes
-                .iter()
-                .min()
-                .map_or_else(|| starts.last().copied().unwrap_or(0), |b| *b as usize)
-        };
-        starts.push(start.max(starts.last().copied().unwrap_or(0)));
-    }
-    if starts.is_empty() {
-        starts.push(0);
-    }
+    let starts = rising_row_starts(
+        bytes
+            .iter()
+            .map(|row_bytes| row_bytes.iter().min().map_or(0, |b| *b as usize)),
+    );
 
     let mut boundaries: Vec<GlyphIndex> = Vec::with_capacity(galley.rows.len().saturating_sub(1));
     let mut chars_before = 0;
@@ -1011,9 +976,8 @@ fn append_row(into: &mut PlacedRow, row: &PlacedRow) {
 crate::model::pub_for_internals_item! {
     /// An `proseframe::view` color as egui's.
     pub fn color32(color: ViewColor) -> Color32 {
-        #[expect(clippy::cast_sign_loss, reason = "clamped to be non-negative first")]
-        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-        Color32::from_rgba_unmultiplied(byte(color.r), byte(color.g), byte(color.b), byte(color.a))
+        let [r, g, b, a] = color.to_rgba8();
+        Color32::from_rgba_unmultiplied(r, g, b, a)
     }
 }
 
@@ -1022,25 +986,16 @@ fn is_right_to_left(c: char) -> bool {
         0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
 }
 
-fn is_emoji(chr: char) -> bool {
-    matches!(u32::from(chr),
-        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE0F)
-}
-
 fn drawn_bullet(line: &EguiLine, shape: BulletShape, color: ViewColor) -> Option<DrawnBullet> {
     let placed = line.galley.rows.first()?;
     let glyph = placed.row.glyphs.first()?;
     let size = glyph.uv_rect.size;
-    if !(size.x > 0.0 && size.y > 0.0) {
-        return None;
-    }
-    let ascent = glyph.font_ascent;
     let left = placed.pos.x + glyph.pos.x + glyph.uv_rect.offset.x;
-    let top = ascent + glyph.uv_rect.offset.y;
-    Some(DrawnBullet {
+    let top = glyph.font_ascent + glyph.uv_rect.offset.y;
+    DrawnBullet::from_ink_rect(
         shape,
-        disc: Rect::new(left, top, size.x, size.y),
-        glyph_box: glyph.font_height,
+        Rect::new(left, top, size.x, size.y),
+        glyph.font_height,
         color,
-    })
+    )
 }

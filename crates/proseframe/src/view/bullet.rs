@@ -1,5 +1,6 @@
 use crate::view::Rect;
 use crate::view::paint::Quad;
+use crate::view::shaper::{MarkerInk, ShapedMarker};
 use crate::view::theme::Color;
 
 pub(crate) const DISC: &str = "\u{2022}";
@@ -58,6 +59,36 @@ crate::model::pub_for_internals_item! {
 }
 
 impl DrawnBullet {
+    crate::model::pub_for_internals_item! {
+        /// The bullet whose disc's ink box is `disc`, in a label whose
+        /// glyph box is `glyph_box` tall; `None` when the box is empty
+        /// (the face drew no disc).
+        pub fn from_ink_rect(
+            shape: BulletShape,
+            disc: Rect,
+            glyph_box: f32,
+            color: Color,
+        ) -> Option<DrawnBullet> {
+            (disc.width > 0.0 && disc.height > 0.0).then_some(DrawnBullet {
+                shape,
+                disc,
+                glyph_box,
+                color,
+            })
+        }
+    }
+
+    crate::model::pub_for_internals_item! {
+        /// The marker a shaper hands back for the bullet, as wide as the
+        /// label (`width`).
+        pub fn marker(self, width: f32) -> ShapedMarker {
+            ShapedMarker {
+                width,
+                line: Some(MarkerInk::new(std::rc::Rc::new(self))),
+            }
+        }
+    }
+
     crate::model::pub_for_internals_item! {
         /// The quad that draws the bullet for a marker whose row's top-left
         /// is `origin`, its glyph box centered in `line_height`, as every

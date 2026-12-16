@@ -169,14 +169,18 @@ impl StyledRun {
     /// keep the colors [`crate::extension::layout::BlockLayout::decorations`]
     /// gives them, and the quad behind inline code is the theme's.
     pub fn ink(&self, mono: bool, base: Color, marks: MarkColors) -> Color {
+        self.own_ink(mono, marks).unwrap_or(base)
+    }
+
+    pub(crate) fn own_ink(&self, mono: bool, marks: MarkColors) -> Option<Color> {
         if let Some(color) = self.color {
-            color
+            Some(color)
         } else if self.link {
-            marks.link
+            Some(marks.link)
         } else if mono {
-            marks.code
+            Some(marks.code)
         } else {
-            base
+            None
         }
     }
 
@@ -1002,18 +1006,18 @@ impl MonoShaper {
 impl Shaper for MonoShaper {
     fn shape(&self, request: &ShapeRequest<'_>) -> ShapedText {
         let spacing_at = letter_spacing_by_byte(request);
-        let mut fragments = Vec::new();
-        let mut paint = Vec::new();
-        let mut row = 0;
-        let mut line_start_byte = 0;
-        let mut line_start_char = 0;
-        let lines: Vec<&str> = request.text.split('\n').collect();
-        let line_count = lines.len();
+        let mut out = ShapedLines::default();
         let placed = request
             .runs
             .iter()
             .any(|run| run.position != RunPosition::Baseline || run.small_caps.is_some());
-        for (li, line) in lines.iter().enumerate() {
+        for HardLine {
+            text: line,
+            start_byte: line_start_byte,
+            start_char: line_start_char,
+            hard_break,
+        } in hard_lines(request.text)
+        {
             let chars: Vec<(usize, char)> = line.char_indices().collect();
             let scripts: Vec<Option<Script>> = if placed {
                 chars
@@ -1049,8 +1053,7 @@ impl Shaper for MonoShaper {
                 spacing[i + 1] = spacing[i] + spacing_at(line_start_byte + byte);
             }
             let x_at = |i: usize| base_at(i) + spacing[i];
-            let hard_break = li + 1 < line_count;
-            let first_row = row;
+            let first_row = out.row;
             let mut row_starts: Vec<GlyphIndex> = Vec::new();
             let mut start = 0;
             loop {
@@ -1087,14 +1090,14 @@ impl Shaper for MonoShaper {
                 let byte_end = chars.get(end).map(|c| c.0).unwrap_or(line.len());
                 let xs: Vec<f32> = (start..=end).map(|i| x_at(i) - x_at(start)).collect();
                 let last = end == chars.len();
-                fragments.push(LineFragment {
+                out.fragments.push(LineFragment {
                     byte_range: line_start_byte + byte_start..line_start_byte + byte_end,
                     char_range: line_start_char + start..line_start_char + end,
                     xs,
-                    row,
+                    row: out.row,
                     hard_break: hard_break && last,
                 });
-                row += 1;
+                out.row += 1;
                 if last {
                     break;
                 }
@@ -1137,26 +1140,19 @@ impl Shaper for MonoShaper {
                 .iter()
                 .map(|at| line_glyphs.index_of(at.glyph))
                 .collect();
-            paint.push(PaintLine {
-                line: PaintGlyphs::new(Rc::new(MonoLine {
+            out.paint(
+                PaintGlyphs::new(Rc::new(MonoLine {
                     row_starts,
                     ..line_glyphs
                 })),
-                row: first_row,
-                rows: row - first_row,
-                start_byte: line_start_byte,
-            });
-            line_start_byte += line.len() + 1;
-            line_start_char += chars.len() + 1;
+                first_row,
+                line_start_byte,
+            );
         }
-        let metrics = self.line_metrics(request.font_size, request.bold, request.mono);
-        ShapedText {
-            fragments,
-            paint,
-            ascent: metrics.ascent,
-            descent: metrics.descent,
-            fonts: Vec::new(),
-        }
+        out.finish(
+            || self.line_metrics(request.font_size, request.bold, request.mono),
+            Vec::new(),
+        )
     }
 
     /// The three ratios, which are the same whatever is shaped and
@@ -1320,6 +1316,142 @@ pub fn line_no_break_ranges(
         .filter(|range| range.start >= line_start_byte && range.end <= line_start_byte + line_len)
         .map(|range| range.start - line_start_byte..range.end - line_start_byte)
         .collect()
+}
+
+/// One paragraph line of a request's text, between hard breaks (`\n`),
+/// as a shaper shapes it on its own.
+#[derive(Clone, Copy, Debug)]
+pub struct HardLine<'t> {
+    /// The line's text, without its `\n`.
+    pub text: &'t str,
+    /// Where the line starts in the request's text, in bytes.
+    pub start_byte: usize,
+    /// Where the line starts in the request's text, in characters.
+    pub start_char: usize,
+    /// True when a `\n` ends the line (every line but the last).
+    pub hard_break: bool,
+}
+
+impl HardLine<'_> {
+    /// `range`, in the request's bytes, clipped to this line and made
+    /// relative to its start; `None` when the two do not overlap.
+    pub fn clip(&self, range: &Range<usize>) -> Option<Range<usize>> {
+        let start = range.start.max(self.start_byte);
+        let end = range.end.min(self.start_byte + self.text.len());
+        (start < end).then(|| start - self.start_byte..end - self.start_byte)
+    }
+
+    /// The request's no-break ranges in this line ([`line_no_break_ranges`]).
+    pub fn no_break(&self, no_break: &[Range<usize>]) -> Vec<Range<usize>> {
+        line_no_break_ranges(no_break, self.start_byte, self.text.len())
+    }
+}
+
+/// The paragraph lines of `text`, split at every `\n`: always at least
+/// one, an empty line for empty text.
+pub fn hard_lines(text: &str) -> impl Iterator<Item = HardLine<'_>> {
+    let last = text.matches('\n').count();
+    let (mut start_byte, mut start_char) = (0, 0);
+    text.split('\n').enumerate().map(move |(i, line)| {
+        let out = HardLine {
+            text: line,
+            start_byte,
+            start_char,
+            hard_break: i < last,
+        };
+        start_byte += line.len() + 1;
+        start_char += line.chars().count() + 1;
+        out
+    })
+}
+
+/// What a shaper gathers while it shapes a request line by line: the
+/// fragments and the paint lines, the row the next fragment goes on, and
+/// the tallest ascent and descent seen.
+#[derive(Debug, Default)]
+pub struct ShapedLines {
+    /// The fragments so far, one per visual row.
+    pub fragments: Vec<LineFragment>,
+    /// The row the next fragment is on.
+    pub row: usize,
+    paint: Vec<PaintLine>,
+    ascent: f32,
+    descent: f32,
+}
+
+impl ShapedLines {
+    /// Raises the text's ascent and descent to at least these.
+    pub fn reach(&mut self, ascent: f32, descent: f32) {
+        self.ascent = self.ascent.max(ascent);
+        self.descent = self.descent.max(descent);
+    }
+
+    /// Records the glyphs of the paragraph line starting at `start_byte`,
+    /// whose fragments run from `first_row` to [`ShapedLines::row`].
+    pub fn paint(&mut self, line: PaintGlyphs, first_row: usize, start_byte: usize) {
+        self.paint.push(PaintLine {
+            line,
+            row: first_row,
+            rows: self.row - first_row,
+            start_byte,
+        });
+    }
+
+    /// The shaped text, its ascent and descent from `metrics` when no
+    /// line reached any (nothing was shaped).
+    pub fn finish(self, metrics: impl FnOnce() -> LineMetrics, fonts: Vec<FontFace>) -> ShapedText {
+        let (ascent, descent) = if self.ascent == 0.0 && self.descent == 0.0 {
+            let metrics = metrics();
+            (metrics.ascent, metrics.descent)
+        } else {
+            (self.ascent, self.descent)
+        };
+        ShapedText {
+            fragments: self.fragments,
+            paint: self.paint,
+            ascent,
+            descent,
+            fonts,
+        }
+    }
+}
+
+/// The mark put before a right-to-left line that holds no strong
+/// right-to-left character, so a shaper that finds a paragraph's
+/// direction from its text sets it right to left.
+pub const RTL_MARK: char = '\u{200F}';
+
+/// True when a line of `text` set in `direction` needs [`RTL_MARK`]: it is
+/// right to left, not empty, and nothing in it says so.
+pub fn needs_rtl_mark(direction: crate::model::TextDirection, text: &str) -> bool {
+    direction == crate::model::TextDirection::Rtl
+        && !text.is_empty()
+        && !text.chars().any(|c| {
+            matches!(
+                unicode_bidi::bidi_class(c),
+                unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
+            )
+        })
+}
+
+/// True for a character a shaper draws from a color emoji face, as far as
+/// its code point tells: the emoji and symbol blocks, and the emoji
+/// presentation selector.
+pub fn is_emoji(c: char) -> bool {
+    matches!(u32::from(c),
+        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE0F)
+}
+
+/// The byte each row of a wrapped line starts at, from the first byte
+/// each row's glyphs hold (`firsts`, one per row): the first row starts
+/// at 0, and no row starts before the one above it. Never empty.
+pub fn rising_row_starts(firsts: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let mut starts = vec![0];
+    for first in firsts.into_iter().skip(1) {
+        let last = starts.last().copied().unwrap_or(0);
+        starts.push(first.max(last));
+    }
+    starts
 }
 
 fn glue_break_allowed(spans: &[Range<usize>], byte: usize, prev_is_space: bool) -> bool {

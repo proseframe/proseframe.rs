@@ -7,12 +7,12 @@ use cosmic_text::{
     LayoutLine, Metrics, Shaping, Wrap,
 };
 use proseframe::adapter::front_end::shaper::{
-    BulletShape, DrawnBullet, GlyphIndex, LineGlyph, LineMetrics, LineShape, MarkerInk,
-    ShapeRequest, ShapedLineData, ShapedMarker, ShapedText, line_fragments, line_no_break_ranges,
-    splits_no_break,
+    BulletShape, DrawnBullet, GlyphIndex, LineGlyph, LineMetrics, LineShape, MarkerInk, RTL_MARK,
+    ShapeRequest, ShapedLineData, ShapedLines, ShapedMarker, ShapedText, hard_lines, is_emoji,
+    line_fragments, needs_rtl_mark, rising_row_starts, splits_no_break,
 };
 use proseframe::extension::shaper::{
-    FontFace, FontId, GlyphDetail, GlyphId, LineFragment, PaintGlyphs, PaintLine, Shaper, StyledRun,
+    FontFace, FontId, GlyphDetail, GlyphId, LineFragment, PaintGlyphs, Shaper, StyledRun,
 };
 use proseframe::view::Rect;
 use proseframe::view::fonts::{FontDescriptor, FontWeight};
@@ -310,25 +310,14 @@ impl CosmicShaper {
             .hint(false)
             .build();
         let ink = scaler.scale_outline(glyph.glyph_id)?.bounds();
-        let (ink_width, ink_height) = (ink.max.x - ink.min.x, ink.max.y - ink.min.y);
-        if !(ink_width > 0.0 && ink_height > 0.0) {
-            return None;
-        }
-        let bullet = DrawnBullet {
-            shape,
-            disc: Rect::new(
-                glyph.x + ink.min.x,
-                row.ascent - ink.max.y,
-                ink_width,
-                ink_height,
-            ),
-            glyph_box: row.ascent + row.descent,
-            color,
-        };
-        Some(ShapedMarker {
-            width,
-            line: Some(MarkerInk::new(Rc::new(bullet))),
-        })
+        let disc = Rect::new(
+            glyph.x + ink.min.x,
+            row.ascent - ink.max.y,
+            ink.max.x - ink.min.x,
+            ink.max.y - ink.min.y,
+        );
+        DrawnBullet::from_ink_rect(shape, disc, row.ascent + row.descent, color)
+            .map(|bullet| bullet.marker(width))
     }
 }
 
@@ -381,36 +370,19 @@ impl Shaper for CosmicShaper {
             usize::MAX,
         ));
 
-        let mut fragments = Vec::new();
-        let mut paint = Vec::new();
-        let mut ascent = 0.0f32;
-        let mut descent = 0.0f32;
-        let mut row = 0;
-        let mut line_start_byte = 0;
-        let mut line_start_char = 0;
-        let lines: Vec<&str> = request.text.split('\n').collect();
-        let line_count = lines.len();
-        for (li, text) in lines.iter().enumerate() {
-            let hard_break = li + 1 < line_count;
+        let mut out = ShapedLines::default();
+        for line in hard_lines(request.text) {
+            let text = line.text;
             let line_spans: Vec<(std::ops::Range<usize>, AttrsOwned)> = spans
                 .iter()
-                .filter_map(|(range, attrs)| {
-                    let start = range.start.max(line_start_byte);
-                    let end = range.end.min(line_start_byte + text.len());
-                    (start < end).then(|| {
-                        (
-                            start - line_start_byte..end - line_start_byte,
-                            attrs.clone(),
-                        )
-                    })
-                })
+                .filter_map(|(range, attrs)| Some((line.clip(range)?, attrs.clone())))
                 .collect();
             let line_spans = if line_spans.is_empty() && !text.is_empty() {
                 vec![(0..text.len(), default.clone())]
             } else {
                 line_spans
             };
-            let marked = needs_rtl_mark(request, text);
+            let marked = needs_rtl_mark(request.direction, text);
             let rows = if marked {
                 let mark = RTL_MARK.len_utf8();
                 let shaped = format!("{RTL_MARK}{text}");
@@ -450,11 +422,7 @@ impl Shaper for CosmicShaper {
                     Wrap::WordOrGlyph,
                 )
             };
-            let mut rows = join_no_break_rows(
-                text,
-                rows,
-                &line_no_break_ranges(request.no_break, line_start_byte, text.len()),
-            );
+            let mut rows = join_no_break_rows(text, rows, &line.no_break(request.no_break));
             for glyph in rows.iter_mut().flat_map(|row| row.glyphs.iter_mut()) {
                 let script = request
                     .runs
@@ -464,34 +432,25 @@ impl Shaper for CosmicShaper {
                     glyph.y_offset -= script.rise(request.font_size);
                 }
             }
-            let first_row = row;
-            let line = self.build_line(
+            let first_row = out.row;
+            let shaped = self.build_line(
                 text,
                 rows,
                 request.font_size,
-                line_start_byte,
-                line_start_char,
-                &mut row,
-                hard_break,
-                &mut fragments,
+                line.start_byte,
+                line.start_char,
+                &mut out.row,
+                line.hard_break,
+                &mut out.fragments,
             );
-            for r in &line.rows {
-                ascent = ascent.max(r.ascent);
-                descent = descent.max(r.descent);
+            for r in &shaped.rows {
+                out.reach(r.ascent, r.descent);
             }
-            paint.push(PaintLine {
-                line: PaintGlyphs::new(Rc::new(line)),
-                row: first_row,
-                rows: row - first_row,
-                start_byte: line_start_byte,
-            });
-            line_start_byte += text.len() + 1;
-            line_start_char += text.chars().count() + 1;
-        }
-        if ascent == 0.0 && descent == 0.0 {
-            let metrics = self.line_metrics(request.font_size, request.bold, request.mono);
-            ascent = metrics.ascent;
-            descent = metrics.descent;
+            out.paint(
+                PaintGlyphs::new(Rc::new(shaped)),
+                first_row,
+                line.start_byte,
+            );
         }
         let fonts: Vec<FontFace> = self
             .ids
@@ -500,13 +459,10 @@ impl Shaper for CosmicShaper {
             .iter()
             .map(|(_, face)| face.clone())
             .collect();
-        ShapedText {
-            fragments,
-            paint,
-            ascent,
-            descent,
+        out.finish(
+            || self.line_metrics(request.font_size, request.bold, request.mono),
             fonts,
-        }
+        )
     }
 
     fn draws_decorations(&self) -> bool {
@@ -589,7 +545,14 @@ impl CosmicShaper {
         hard_break: bool,
         fragments: &mut Vec<LineFragment>,
     ) -> CosmicLine {
-        let starts = row_starts(text, &rows);
+        let starts = rising_row_starts(rows.iter().map(|layout| {
+            layout
+                .glyphs
+                .iter()
+                .map(|g| g.start)
+                .min()
+                .unwrap_or(text.len())
+        }));
         let mut ids = self.ids.borrow_mut();
         let fonts = self.fonts.borrow();
         let db = fonts.db();
@@ -637,7 +600,13 @@ impl CosmicShaper {
                     .map(|g| ids.intern(db, g.font_id))
                     .collect(),
             );
-            emoji.push(layout.glyphs.iter().map(|g| is_emoji(text, g)).collect());
+            emoji.push(
+                layout
+                    .glyphs
+                    .iter()
+                    .map(|g| emoji_cluster(text, g))
+                    .collect(),
+            );
             out_rows.push(CosmicRow {
                 colors: layout
                     .glyphs
@@ -715,54 +684,16 @@ fn append_row(text: &str, into: &mut LayoutLine, row: LayoutLine) {
     }));
 }
 
-fn row_starts(text: &str, rows: &[LayoutLine]) -> Vec<usize> {
-    let mut starts: Vec<usize> = Vec::with_capacity(rows.len().max(1));
-    for (i, layout) in rows.iter().enumerate() {
-        let start = if i == 0 {
-            0
-        } else {
-            layout
-                .glyphs
-                .iter()
-                .map(|g| g.start)
-                .min()
-                .unwrap_or(text.len())
-        };
-        starts.push(start.max(starts.last().copied().unwrap_or(0)));
-    }
-    if starts.is_empty() {
-        starts.push(0);
-    }
-    starts
-}
-
 pub fn cosmic_color(color: ViewColor) -> Color {
-    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color::rgba(byte(color.r), byte(color.g), byte(color.b), byte(color.a))
+    let [r, g, b, a] = color.to_rgba8();
+    Color::rgba(r, g, b, a)
 }
 
-fn is_emoji(text: &str, glyph: &LayoutGlyph) -> bool {
+fn emoji_cluster(text: &str, glyph: &LayoutGlyph) -> bool {
     let cluster = text.get(glyph.start..glyph.end).unwrap_or("");
     let mut chars = cluster.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if chars.clone().any(|c| c == '\u{FE0F}') {
-        return true;
-    }
-    matches!(u32::from(first),
-        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF)
-}
-
-const RTL_MARK: char = '\u{200F}';
-
-fn needs_rtl_mark(request: &ShapeRequest<'_>, text: &str) -> bool {
-    request.direction == proseframe::model::TextDirection::Rtl
-        && !text.is_empty()
-        && !text.chars().any(|c| {
-            matches!(
-                unicode_bidi::bidi_class(c),
-                unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
-            )
-        })
+    chars
+        .next()
+        .is_some_and(|first| first != '\u{FE0F}' && is_emoji(first))
+        || chars.any(|c| c == '\u{FE0F}')
 }

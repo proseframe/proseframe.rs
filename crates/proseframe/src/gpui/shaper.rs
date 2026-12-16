@@ -25,8 +25,9 @@ use crate::view::Rect;
 use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::shaper::{
     FontFace, GlyphDetail, GlyphIndex, LineFragment, LineGlyph, LineMetrics, LineShape, MarkerInk,
-    PaintGlyphs, PaintLine, RunPosition, ShapeRequest, ShapedLineData, ShapedMarker, ShapedText,
-    Shaper, StyledRun, line_fragments, line_no_break_ranges, splits_no_break,
+    PaintGlyphs, PaintLine, RTL_MARK, RunPosition, ShapeRequest, ShapedLineData, ShapedLines,
+    ShapedMarker, ShapedText, Shaper, StyledRun, line_fragments, line_no_break_ranges,
+    needs_rtl_mark, splits_no_break,
 };
 use crate::view::theme::Color;
 use crate::view::theme::MarkColors;
@@ -194,12 +195,7 @@ pub(crate) trait TextSource {
             text_font(self.typography(), mono, bold, run.italic),
             run.features,
         );
-        let color = match run.color {
-            Some(own) => hsla(own),
-            None if run.link => hsla(marks.link),
-            None if mono => hsla(marks.code),
-            None => color,
-        };
+        let color = run.own_ink(mono, marks).map_or(color, hsla);
         let mut out = text_run(run.len, f, color);
         run_fields().set_letter_spacing(&mut out, run.letter_spacing);
         out
@@ -358,26 +354,16 @@ pub(crate) trait TextSource {
             .typographic_bounds(run.font_id, px(font_size), disc_char)
             .ok()?;
         let (width, height) = (f32::from(ink.size.width), f32::from(ink.size.height));
-        if !(width > 0.0 && height > 0.0) {
-            return None;
-        }
         let ascent = f32::from(line.ascent);
         let top = f32::from(ink.origin.y) + height;
-        let bullet = DrawnBullet {
-            shape,
-            disc: Rect::new(
-                f32::from(glyph.position.x) + f32::from(ink.origin.x),
-                ascent - top,
-                width,
-                height,
-            ),
-            glyph_box: ascent + f32::from(line.descent),
-            color,
-        };
-        Some(ShapedMarker {
-            width: f32::from(line.width),
-            line: Some(MarkerInk::new(Rc::new(bullet))),
-        })
+        let disc = Rect::new(
+            f32::from(glyph.position.x) + f32::from(ink.origin.x),
+            ascent - top,
+            width,
+            height,
+        );
+        DrawnBullet::from_ink_rect(shape, disc, ascent + f32::from(line.descent), color)
+            .map(|bullet| bullet.marker(f32::from(line.width)))
     }
 }
 
@@ -504,27 +490,9 @@ impl TextSource for PaintShaper {
 
 const DIGITS: &str = "0123456789";
 
-const RTL_MARK: char = '\u{200F}';
-
-fn holds_strong_rtl(text: &str) -> bool {
-    text.chars().any(|c| {
-        matches!(
-            unicode_bidi::bidi_class(c),
-            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
-        )
-    })
-}
-
-fn needs_rtl_mark(request: &ShapeRequest<'_>) -> bool {
-    request.direction == crate::model::TextDirection::Rtl
-        && !request.text.is_empty()
-        && !request.text.contains('\n')
-        && !holds_strong_rtl(request.text)
-}
-
 impl<S: TextSource> Shaper for S {
     fn shape(&self, request: &ShapeRequest<'_>) -> ShapedText {
-        if needs_rtl_mark(request) {
+        if !request.text.contains('\n') && needs_rtl_mark(request.direction, request.text) {
             return self.shape_marked(request);
         }
         let (text, runs) = self.styled_runs(request);
@@ -539,12 +507,8 @@ impl<S: TextSource> Shaper for S {
             )
             .unwrap_or_default();
 
-        let mut fragments = Vec::new();
-        let mut paint = Vec::new();
+        let mut out = ShapedLines::default();
         let mut fonts: Vec<FontFace> = Vec::new();
-        let mut ascent = 0.0f32;
-        let mut descent = 0.0f32;
-        let mut row = 0;
         let mut line_start_byte = 0;
         let mut line_start_char = 0;
         let line_count = wrapped.len();
@@ -563,8 +527,7 @@ impl<S: TextSource> Shaper for S {
             );
             let text = line.text.clone();
             let text: &str = &text;
-            ascent = ascent.max(f32::from(line.ascent()));
-            descent = descent.max(f32::from(line.descent()));
+            out.reach(f32::from(line.ascent()), f32::from(line.descent()));
             for run in line.runs() {
                 let id = font_id(run.font_id);
                 if !fonts.iter().any(|f| f.id == id)
@@ -576,37 +539,29 @@ impl<S: TextSource> Shaper for S {
                     });
                 }
             }
-            let first_row = row;
-            fragments.extend(fragments_for_line(
+            let first_row = out.row;
+            let fragments = fragments_for_line(
                 &mut line,
                 (text, &line_ranges),
                 line_start_byte,
                 line_start_char,
-                &mut row,
+                &mut out.row,
                 hard_break,
-            ));
+            );
+            out.fragments.extend(fragments);
             let (text_bytes, text_chars) = (text.len(), text.chars().count());
-            paint.push(PaintLine {
-                line: PaintGlyphs::new(Rc::new(GpuiLine::new(line))),
-                row: first_row,
-                rows: row - first_row,
-                start_byte: line_start_byte,
-            });
+            out.paint(
+                PaintGlyphs::new(Rc::new(GpuiLine::new(line))),
+                first_row,
+                line_start_byte,
+            );
             line_start_byte += text_bytes + 1;
             line_start_char += text_chars + 1;
         }
-        if ascent == 0.0 && descent == 0.0 {
-            let metrics = self.line_metrics(request.font_size, request.bold, request.mono);
-            ascent = metrics.ascent;
-            descent = metrics.descent;
-        }
-        ShapedText {
-            fragments,
-            paint,
-            ascent,
-            descent,
+        out.finish(
+            || self.line_metrics(request.font_size, request.bold, request.mono),
             fonts,
-        }
+        )
     }
 
     /// GPUI shapes and rasterizes through the same text system, so a
