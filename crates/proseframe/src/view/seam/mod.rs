@@ -13,7 +13,7 @@ use crate::view::a11y::TextRunNode;
 pub(crate) use doors::Board;
 pub(crate) use doors::Seam;
 pub use doors::{A11yAction, Accessible, Framed, Response};
-#[cfg(any(test, feature = "internals"))]
+#[cfg(any(test, feature = "internals", feature = "gpui-crates"))]
 pub(crate) use paint::paint_image;
 #[allow(unused_imports, reason = "the GPUI adapter uses them")]
 pub(crate) use paint::{Painting, Piece};
