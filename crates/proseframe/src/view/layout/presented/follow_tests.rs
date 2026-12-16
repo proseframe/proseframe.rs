@@ -37,17 +37,17 @@ impl DocumentLayout {
             }
         });
         self.presented = presented;
-        for g in 0..self.gaps.len() {
-            let index = match self.gaps[g].anchor {
+        for g in 0..self.gap.placed.len() {
+            let index = match self.gap.placed[g].anchor {
                 GapAnchor::Block(key) => index_of(key),
                 GapAnchor::End => Some(self.slots.len()),
                 GapAnchor::Gone => unreachable!("the reference keeps every key"),
             };
             match index {
-                Some(index) => self.gaps[g].boundary.index = index,
-                None => self.gaps[g].boundary_block = None,
+                Some(index) => self.gap.placed[g].boundary.index = index,
+                None => self.gap.placed[g].boundary_block = None,
             }
-            if let Some(node) = self.gaps[g].node.clone() {
+            if let Some(node) = self.gap.placed[g].node.clone() {
                 let followed = index_of(node.first_key).and_then(|index| {
                     find(
                         doc,
@@ -59,11 +59,11 @@ impl DocumentLayout {
                 });
                 match followed {
                     Some((blocks, _)) => {
-                        if let Some(node) = &mut self.gaps[g].node {
+                        if let Some(node) = &mut self.gap.placed[g].node {
                             node.blocks = blocks;
                         }
                     }
-                    None => self.gaps[g].node = None,
+                    None => self.gap.placed[g].node = None,
                 }
             }
         }
@@ -73,10 +73,10 @@ impl DocumentLayout {
 
     pub(super) fn locate_gaps_reference(&mut self, doc: &Document) {
         let schema = doc.schema();
-        for g in 0..self.gaps.len() {
-            let to = self.gaps[g].boundary;
-            self.gaps[g].boundary_block = None;
-            self.gaps[g].measured = None;
+        for g in 0..self.gap.placed.len() {
+            let to = self.gap.placed[g].boundary;
+            self.gap.placed[g].boundary_block = None;
+            self.gap.placed[g].measured = None;
             if to.index > self.slots.len() {
                 continue;
             }
@@ -86,7 +86,7 @@ impl DocumentLayout {
             };
             let around = place.containers();
             let chain = place.chain.clone();
-            let node = match self.gaps[g].height {
+            let node = match self.gap.placed[g].height {
                 GapHeight::Px(_) => None,
                 GapHeight::Node(node) => {
                     let Some((blocks, level)) = find(doc, &node) else {
@@ -108,7 +108,7 @@ impl DocumentLayout {
                     (left, (self.width - left - right).max(0.0))
                 }
             };
-            let gap = &mut self.gaps[g];
+            let gap = &mut self.gap.placed[g];
             gap.boundary = place.boundary;
             gap.boundary_block = Some(to.index);
             gap.around = around;
@@ -117,8 +117,9 @@ impl DocumentLayout {
             gap.x = x;
             gap.width = width;
         }
-        self.gaps_unmeasured = self
-            .gaps
+        self.gap.unmeasured = self
+            .gap
+            .placed
             .iter()
             .any(|gap| gap.node.is_some() && gap.boundary_block.is_some());
         self.places_dirty = true;
@@ -293,7 +294,8 @@ fn some_presentation(rng: &mut Rng, doc: &Document) -> Presentation {
 fn state(layout: &mut DocumentLayout) -> String {
     let frames = layout.gap_frames();
     let gaps: Vec<_> = layout
-        .gaps
+        .gap
+        .placed
         .iter()
         .map(|gap| {
             (
@@ -318,7 +320,7 @@ fn state(layout: &mut DocumentLayout) -> String {
         .collect();
     format!(
         "gaps {gaps:?}\nnodes {:?}\nframes {frames:?}\nunmeasured {}\nslots {slots:?}",
-        layout.presented, layout.gaps_unmeasured
+        layout.presented, layout.gap.unmeasured
     )
 }
 

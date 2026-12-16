@@ -2113,12 +2113,8 @@ pub struct DocumentLayout {
     slots: Vec<Slot>,
     starts: starts::Starts,
     object_users: HashMap<String, BTreeSet<usize>>,
-    blocks_visited: u64,
-    stack: Vec<StackItem>,
-    stack_y: Vec<f32>,
-    stack_pre: Vec<f32>,
-    stack_end: f32,
-    table_right: Vec<f32>,
+    tally: Tally,
+    walk: Walk,
     tables: Vec<TableBox>,
     table_maps: Option<std::sync::Arc<crate::model::TableMaps>>,
     grids_dirty: bool,
@@ -2128,10 +2124,6 @@ pub struct DocumentLayout {
     typography: Typography,
     avg_char_width: f32,
     generation: u64,
-    layouts_performed: u64,
-    spoken_built: u64,
-    no_break_violations: usize,
-    invalidations: u64,
     document_generation: u64,
     document_changes: u64,
     synced: Option<ChangeMark>,
@@ -2141,20 +2133,12 @@ pub struct DocumentLayout {
     theme: Theme,
     scale: f32,
     shaper_generation: Option<u64>,
-    block_renderers: HashMap<String, Rc<dyn BlockRenderer>>,
-    node_views: HashMap<String, Rc<dyn NodeView>>,
+    registry: Registry,
     nodes: Vec<NodeSlot>,
-    node_opens: Vec<(usize, usize)>,
-    node_closes: Vec<(usize, usize)>,
-    node_vopens: Vec<(usize, usize)>,
-    node_vcloses: Vec<(usize, usize)>,
+    edges: NodeEdges,
     presentation: crate::view::presentation::Presentation,
     presented: Vec<presented::PresentedNode>,
-    gaps: Vec<presented::PlacedGap>,
-    gaps_unmeasured: bool,
-    gaps_unboxed: bool,
-    gap_rooms: HashMap<presented::RoomKey, (f32, f32)>,
-    gap_rooms_stamp: Option<u64>,
+    gap: GapState,
     table_collapsed: Vec<bool>,
     end_trailing: Option<f32>,
     presentation_changes: u64,
@@ -2163,50 +2147,112 @@ pub struct DocumentLayout {
     nodes_dirty: bool,
     padded: bool,
     nodes_unmeasured: bool,
-    node_insets: HashMap<InsetsKey, KeptInsets>,
-    insets_requests: InsetsInvalidator,
-    node_attrs: HashMap<String, Rc<Attrs>>,
-    stale_attrs: Option<BTreeSet<String>>,
+    node_cache: NodeCache,
+    parts: PartsState,
+    in_view: Option<Range<usize>>,
+    looks: Looks,
+    hide: HideState,
+    #[cfg(feature = "reflow")]
+    reflow: ReflowState,
+    empty_hint: Option<String>,
+    empty_hint_generation: Option<u64>,
+}
+
+#[derive(Debug, Default)]
+struct Registry {
+    block_renderers: HashMap<String, Rc<dyn BlockRenderer>>,
+    node_views: HashMap<String, Rc<dyn NodeView>>,
     inline_renderers: HashMap<String, Rc<dyn InlineRenderer>>,
     renderer_views: HashMap<String, Rc<dyn InlineNodeView>>,
     inline_views: HashMap<String, Rc<dyn InlineNodeView>>,
+    text_colors: Vec<(String, Rc<dyn TextColors>)>,
+    block_parts: Vec<(String, Rc<dyn BlockParts>)>,
+}
+
+#[derive(Debug, Default)]
+struct Tally {
+    blocks_visited: u64,
+    layouts_performed: u64,
+    spoken_built: u64,
+    no_break_violations: usize,
+    invalidations: u64,
     invisible_stops: usize,
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     invisible_reported: HashSet<(String, TokenRole)>,
-    text_colors: Vec<(String, Rc<dyn TextColors>)>,
-    block_parts: Vec<(String, Rc<dyn BlockParts>)>,
-    parts_stale: bool,
-    parts_later: bool,
-    parts_asked: Vec<(usize, BlockChange)>,
-    parts_gone: Vec<(usize, Block)>,
-    in_view: Option<Range<usize>>,
+}
+
+#[derive(Debug, Default)]
+struct NodeEdges {
+    opens: Vec<(usize, usize)>,
+    closes: Vec<(usize, usize)>,
+    vopens: Vec<(usize, usize)>,
+    vcloses: Vec<(usize, usize)>,
+}
+
+#[derive(Debug, Default)]
+struct Walk {
+    stack: Vec<StackItem>,
+    stack_y: Vec<f32>,
+    stack_pre: Vec<f32>,
+    stack_end: f32,
+    table_right: Vec<f32>,
+}
+
+#[derive(Debug, Default)]
+struct PartsState {
+    stale: bool,
+    later: bool,
+    asked: Vec<(usize, BlockChange)>,
+    gone: Vec<(usize, Block)>,
+}
+
+#[cfg(feature = "reflow")]
+#[derive(Debug, Default)]
+struct ReflowState {
+    snapshots: bool,
+    snapshot: Option<crate::view::reflow::Snapshot>,
+    edit_armed: bool,
+    snap_armed: bool,
+    edit_changes: u64,
+    animate_undo_redo: bool,
+}
+
+#[derive(Debug, Default)]
+struct Looks {
     drawn_annotations: BTreeSet<String>,
     mark_looks: BTreeMap<String, Look>,
     annotation_looks: BTreeMap<String, Look>,
     marks_measured: u64,
     outline_crossings: crate::view::crossings::CrossingCache,
     annotations: Option<(u64, Rc<Vec<Annotated>>)>,
+}
+
+#[derive(Debug, Default)]
+struct NodeCache {
+    insets: HashMap<InsetsKey, KeptInsets>,
+    insets_requests: InsetsInvalidator,
+    attrs: HashMap<String, Rc<Attrs>>,
+    stale_attrs: Option<BTreeSet<String>>,
+}
+
+#[derive(Debug, Default)]
+struct HideState {
     hiding: Option<Rc<Hiding>>,
     hidden: Rc<Hidden>,
     drawn: Rc<Drawn>,
-    hiding_stale: bool,
+    stale: bool,
     continues: bool,
-    hiding_changes: u64,
-    last_hiding_change: Option<HidingChange>,
-    #[cfg(feature = "reflow")]
-    reflow_snapshots: bool,
-    #[cfg(feature = "reflow")]
-    reflow_snapshot: Option<crate::view::reflow::Snapshot>,
-    #[cfg(feature = "reflow")]
-    edit_armed: bool,
-    #[cfg(feature = "reflow")]
-    snap_armed: bool,
-    #[cfg(feature = "reflow")]
-    edit_changes: u64,
-    #[cfg(feature = "reflow")]
-    animate_undo_redo: bool,
-    empty_hint: Option<String>,
-    empty_hint_generation: Option<u64>,
+    changes: u64,
+    last_change: Option<HidingChange>,
+}
+
+#[derive(Debug, Default)]
+struct GapState {
+    placed: Vec<presented::PlacedGap>,
+    unmeasured: bool,
+    unboxed: bool,
+    rooms: HashMap<presented::RoomKey, (f32, f32)>,
+    rooms_stamp: Option<u64>,
 }
 
 /// One change to what is hidden that was not a change to the document
@@ -2241,12 +2287,8 @@ impl DocumentLayout {
             slots: Vec::new(),
             starts: starts::Starts::default(),
             object_users: HashMap::new(),
-            blocks_visited: 0,
-            stack: Vec::new(),
-            stack_y: Vec::new(),
-            stack_pre: Vec::new(),
-            stack_end: 0.0,
-            table_right: Vec::new(),
+            tally: Tally::default(),
+            walk: Walk::default(),
             tables: Vec::new(),
             table_maps: None,
             grids_dirty: true,
@@ -2256,10 +2298,6 @@ impl DocumentLayout {
             typography,
             avg_char_width,
             generation: 0,
-            layouts_performed: 0,
-            spoken_built: 0,
-            no_break_violations: 0,
-            invalidations: 0,
             document_generation: 0,
             document_changes: 0,
             synced: None,
@@ -2269,20 +2307,12 @@ impl DocumentLayout {
             theme: Theme::light(),
             scale: 1.0,
             shaper_generation: None,
-            block_renderers: HashMap::new(),
-            node_views: HashMap::new(),
+            registry: Registry::default(),
             nodes: Vec::new(),
-            node_opens: Vec::new(),
-            node_closes: Vec::new(),
-            node_vopens: Vec::new(),
-            node_vcloses: Vec::new(),
+            edges: NodeEdges::default(),
             presentation: crate::view::presentation::Presentation::default(),
             presented: Vec::new(),
-            gaps: Vec::new(),
-            gaps_unmeasured: false,
-            gaps_unboxed: false,
-            gap_rooms: HashMap::new(),
-            gap_rooms_stamp: None,
+            gap: GapState::default(),
             table_collapsed: Vec::new(),
             end_trailing: None,
             presentation_changes: 0,
@@ -2291,59 +2321,26 @@ impl DocumentLayout {
             nodes_dirty: true,
             padded: false,
             nodes_unmeasured: false,
-            node_insets: HashMap::new(),
-            insets_requests: InsetsInvalidator::default(),
-            node_attrs: HashMap::new(),
-            stale_attrs: None,
-            inline_renderers: HashMap::new(),
-            renderer_views: HashMap::new(),
-            inline_views: HashMap::new(),
-            invisible_stops: 0,
-            invisible_reported: HashSet::new(),
-            text_colors: Vec::new(),
-            block_parts: Vec::new(),
-            parts_stale: false,
-            parts_later: false,
-            parts_asked: Vec::new(),
-            parts_gone: Vec::new(),
+            node_cache: NodeCache::default(),
+            parts: PartsState::default(),
             in_view: None,
-            drawn_annotations: BTreeSet::new(),
-            mark_looks: BTreeMap::new(),
-            annotation_looks: BTreeMap::new(),
-            marks_measured: 0,
-            outline_crossings: crate::view::crossings::CrossingCache::default(),
-            annotations: None,
-            hiding: None,
-            hidden: Rc::new(Hidden::default()),
-            drawn: Rc::new(Drawn::default()),
-            hiding_stale: false,
-            continues: false,
-            hiding_changes: 0,
-            last_hiding_change: None,
+            looks: Looks::default(),
+            hide: HideState::default(),
             #[cfg(feature = "reflow")]
-            reflow_snapshots: false,
-            #[cfg(feature = "reflow")]
-            reflow_snapshot: None,
-            #[cfg(feature = "reflow")]
-            edit_armed: false,
-            #[cfg(feature = "reflow")]
-            snap_armed: false,
-            #[cfg(feature = "reflow")]
-            edit_changes: 0,
-            #[cfg(feature = "reflow")]
-            animate_undo_redo: false,
+            reflow: ReflowState::default(),
             empty_hint: None,
             empty_hint_generation: None,
         };
-        layout.block_renderers.insert(
+        layout.registry.block_renderers.insert(
             builtin::HORIZONTAL_RULE.to_owned(),
             Rc::new(crate::view::block_atoms::HorizontalRule),
         );
-        layout.block_renderers.insert(
+        layout.registry.block_renderers.insert(
             builtin::IMAGE.to_owned(),
             Rc::new(crate::view::block_atoms::ImagePlaceholder),
         );
         layout
+            .registry
             .node_views
             .insert(builtin::BLOCKQUOTE.to_owned(), Rc::new(QuoteView));
         layout
@@ -2392,7 +2389,7 @@ impl DocumentLayout {
     /// nothing yet that could be stale.
     pub fn note_shaper_generation(&mut self, generation: u64) {
         if self.shaper_generation.is_some_and(|had| had != generation) {
-            self.outline_crossings.clear();
+            self.looks.outline_crossings.clear();
             self.drop_layouts();
             self.forget_node_insets();
         }
@@ -2408,14 +2405,17 @@ impl DocumentLayout {
         type_name: impl Into<String>,
         renderer: Rc<dyn BlockRenderer>,
     ) -> Option<Rc<dyn BlockRenderer>> {
-        let previous = self.block_renderers.insert(type_name.into(), renderer);
+        let previous = self
+            .registry
+            .block_renderers
+            .insert(type_name.into(), renderer);
         self.invalidate_all();
         previous
     }
 
     /// Remove the renderer for a block type name.
     pub fn remove_block_renderer(&mut self, type_name: &str) -> Option<Rc<dyn BlockRenderer>> {
-        let previous = self.block_renderers.remove(type_name);
+        let previous = self.registry.block_renderers.remove(type_name);
         if previous.is_some() {
             self.invalidate_all();
         }
@@ -2424,7 +2424,7 @@ impl DocumentLayout {
 
     /// The renderer registered for a block type name, if any.
     pub fn block_renderer(&self, type_name: &str) -> Option<&Rc<dyn BlockRenderer>> {
-        self.block_renderers.get(type_name)
+        self.registry.block_renderers.get(type_name)
     }
 
     /// Register the node view for a container or block **type name**
@@ -2441,7 +2441,7 @@ impl DocumentLayout {
         type_name: impl Into<String>,
         view: Rc<dyn NodeView>,
     ) -> Option<Rc<dyn NodeView>> {
-        let previous = self.node_views.insert(type_name.into(), view);
+        let previous = self.registry.node_views.insert(type_name.into(), view);
         self.node_views_changed();
         previous
     }
@@ -2450,7 +2450,7 @@ impl DocumentLayout {
     /// are painted by nobody. Removing `blockquote`'s takes the
     /// quotation's inset and bar away.
     pub fn remove_node_view(&mut self, type_name: &str) -> Option<Rc<dyn NodeView>> {
-        let previous = self.node_views.remove(type_name);
+        let previous = self.registry.node_views.remove(type_name);
         if previous.is_some() {
             self.node_views_changed();
         }
@@ -2459,11 +2459,12 @@ impl DocumentLayout {
 
     /// The node view registered for a type name, if any.
     pub fn node_view(&self, type_name: &str) -> Option<&Rc<dyn NodeView>> {
-        self.node_views.get(type_name)
+        self.registry.node_views.get(type_name)
     }
 
     fn node_views_changed(&mut self) {
         self.may_have_block_views = self
+            .registry
             .node_views
             .keys()
             .any(|name| name != builtin::BLOCKQUOTE);
@@ -2473,7 +2474,7 @@ impl DocumentLayout {
     }
 
     fn forget_node_insets(&mut self) {
-        self.node_insets.clear();
+        self.node_cache.insets.clear();
         self.nodes_dirty = true;
     }
 
@@ -2495,7 +2496,7 @@ impl DocumentLayout {
     pub fn invalidate_node_insets(&mut self, node: &NodeRef) -> bool {
         let known = self.find_node(node).is_some();
         if known {
-            self.insets_requests.invalidate(node.clone());
+            self.node_cache.insets_requests.invalidate(node.clone());
         }
         known
     }
@@ -2507,14 +2508,14 @@ impl DocumentLayout {
     /// elements is taken into the frame being drawn
     /// ([`crate::extension::node`], "Asking one node again").
     pub fn insets_invalidator(&self) -> InsetsInvalidator {
-        self.insets_requests.clone()
+        self.node_cache.insets_requests.clone()
     }
 
     fn take_insets_requests(&mut self, doc: &Document) -> bool {
-        if !self.insets_requests.is_pending() {
+        if !self.node_cache.insets_requests.is_pending() {
             return false;
         }
-        let requests = self.insets_requests.take();
+        let requests = self.node_cache.insets_requests.take();
         if self.nodes_dirty {
             self.rebuild_nodes(doc, None);
         }
@@ -2524,7 +2525,7 @@ impl DocumentLayout {
                 continue;
             };
             let key = self.insets_key(&self.nodes[n]);
-            if let Some(kept) = self.node_insets.get_mut(&key) {
+            if let Some(kept) = self.node_cache.insets.get_mut(&key) {
                 kept.measured = false;
             }
             any = true;
@@ -2548,19 +2549,19 @@ impl DocumentLayout {
         renderer: Rc<dyn InlineRenderer>,
     ) -> Option<Rc<dyn InlineRenderer>> {
         let family = family.into();
-        self.renderer_views.insert(
+        self.registry.renderer_views.insert(
             family.clone(),
             Rc::new(RendererView(renderer.clone())) as Rc<dyn InlineNodeView>,
         );
-        let previous = self.inline_renderers.insert(family, renderer);
+        let previous = self.registry.inline_renderers.insert(family, renderer);
         self.invalidate_all();
         previous
     }
 
     /// Remove the renderer for an atom family.
     pub fn remove_inline_renderer(&mut self, family: &str) -> Option<Rc<dyn InlineRenderer>> {
-        self.renderer_views.remove(family);
-        let previous = self.inline_renderers.remove(family);
+        self.registry.renderer_views.remove(family);
+        let previous = self.registry.inline_renderers.remove(family);
         if previous.is_some() {
             self.invalidate_all();
         }
@@ -2568,9 +2569,10 @@ impl DocumentLayout {
     }
 
     fn atom_view(&self, family: &str) -> Option<Rc<dyn InlineNodeView>> {
-        self.inline_views
+        self.registry
+            .inline_views
             .get(family)
-            .or_else(|| self.renderer_views.get(family))
+            .or_else(|| self.registry.renderer_views.get(family))
             .cloned()
     }
 
@@ -2579,7 +2581,7 @@ impl DocumentLayout {
     /// view then tracks what the pointer is over
     /// ([`crate::extension::inline`], "State and the pointer").
     pub fn has_inline_views(&self) -> bool {
-        !self.inline_views.is_empty()
+        !self.registry.inline_views.is_empty()
     }
 
     /// What assistive technology should call the inline container `id`,
@@ -2600,7 +2602,7 @@ impl DocumentLayout {
         doc: &Document,
         id: &crate::model::InstanceId,
     ) -> Option<(String, crate::view::inline::InlineRole)> {
-        let view = self.inline_views.get(id.family())?;
+        let view = self.registry.inline_views.get(id.family())?;
         let node = doc.inline(id)?;
         let index = doc.cache.block_index_at(node.open.saturating_sub(1));
         let style = match self.block_layout(index) {
@@ -2615,7 +2617,7 @@ impl DocumentLayout {
 
     /// The renderer registered for an atom family, if any.
     pub fn inline_renderer(&self, family: &str) -> Option<&Rc<dyn InlineRenderer>> {
-        self.inline_renderers.get(family)
+        self.registry.inline_renderers.get(family)
     }
 
     /// Register the view of an inline node **type**
@@ -2630,14 +2632,14 @@ impl DocumentLayout {
         type_name: impl Into<String>,
         view: Rc<dyn InlineNodeView>,
     ) -> Option<Rc<dyn InlineNodeView>> {
-        let previous = self.inline_views.insert(type_name.into(), view);
+        let previous = self.registry.inline_views.insert(type_name.into(), view);
         self.invalidate_all();
         previous
     }
 
     /// Remove the view of an inline node type.
     pub fn remove_inline_view(&mut self, type_name: &str) -> Option<Rc<dyn InlineNodeView>> {
-        let previous = self.inline_views.remove(type_name);
+        let previous = self.registry.inline_views.remove(type_name);
         if previous.is_some() {
             self.invalidate_all();
         }
@@ -2646,7 +2648,7 @@ impl DocumentLayout {
 
     /// The view registered for an inline node type, if any.
     pub fn inline_view(&self, type_name: &str) -> Option<&Rc<dyn InlineNodeView>> {
-        self.inline_views.get(type_name)
+        self.registry.inline_views.get(type_name)
     }
 
     /// Color ranges of text with `colors`, registered under `name`
@@ -2660,10 +2662,15 @@ impl DocumentLayout {
         colors: Rc<dyn TextColors>,
     ) -> Option<Rc<dyn TextColors>> {
         let name = name.into();
-        let previous = match self.text_colors.iter_mut().find(|(n, _)| *n == name) {
+        let previous = match self
+            .registry
+            .text_colors
+            .iter_mut()
+            .find(|(n, _)| *n == name)
+        {
             Some((_, slot)) => Some(std::mem::replace(slot, colors)),
             None => {
-                self.text_colors.push((name, colors));
+                self.registry.text_colors.push((name, colors));
                 None
             }
         };
@@ -2673,15 +2680,19 @@ impl DocumentLayout {
 
     /// Stop coloring text with what is registered under `name`.
     pub fn remove_text_colors(&mut self, name: &str) -> Option<Rc<dyn TextColors>> {
-        let at = self.text_colors.iter().position(|(n, _)| n == name)?;
-        let (_, previous) = self.text_colors.remove(at);
+        let at = self
+            .registry
+            .text_colors
+            .iter()
+            .position(|(n, _)| n == name)?;
+        let (_, previous) = self.registry.text_colors.remove(at);
         self.invalidate_all();
         Some(previous)
     }
 
     /// Whether anything colors text.
     pub fn has_text_colors(&self) -> bool {
-        !self.text_colors.is_empty()
+        !self.registry.text_colors.is_empty()
     }
 
     /// The text colors changed (a new search query, a finished parse):
@@ -2713,11 +2724,16 @@ impl DocumentLayout {
     /// provider that parses on each call is better served by
     /// [`Self::recolor`] when its answer changes.
     pub fn recolor_changed(&mut self, name: &str, doc: &Document) -> usize {
-        let Some(which) = self.text_colors.iter().position(|(n, _)| n == name) else {
+        let Some(which) = self
+            .registry
+            .text_colors
+            .iter()
+            .position(|(n, _)| n == name)
+        else {
             return 0;
         };
-        let colors = self.text_colors[which].1.clone();
-        let stamp = self.invalidations + 1;
+        let colors = self.registry.text_colors[which].1.clone();
+        let stamp = self.tally.invalidations + 1;
         let mut dropped = 0;
         for index in 0..self.slots.len() {
             let slot = &self.slots[index];
@@ -2750,7 +2766,7 @@ impl DocumentLayout {
             dropped += 1;
         }
         if dropped > 0 {
-            self.invalidations = stamp;
+            self.tally.invalidations = stamp;
             self.places_dirty = true;
         }
         dropped
@@ -2765,17 +2781,17 @@ impl DocumentLayout {
     /// this lays nothing out again, since an annotation reserves no space
     /// and moves no glyph.
     pub fn draw_annotations(&mut self, kind: impl Into<String>) {
-        self.drawn_annotations.insert(kind.into());
+        self.looks.drawn_annotations.insert(kind.into());
     }
 
     /// Stop measuring annotations of `kind` for the extensions.
     pub fn stop_drawing_annotations(&mut self, kind: &str) -> bool {
-        self.drawn_annotations.remove(kind)
+        self.looks.drawn_annotations.remove(kind)
     }
 
     /// Whether an installed extension draws annotations of `kind`.
     pub fn draws_annotations(&self, kind: &str) -> bool {
-        self.drawn_annotations.contains(kind)
+        self.looks.drawn_annotations.contains(kind)
     }
 
     /// Draw every mark named `name` as `look` says
@@ -2786,13 +2802,13 @@ impl DocumentLayout {
     /// ([`crate::document::Feature::mark`]). A change of look lays every
     /// block out again, as a change of theme does.
     pub fn set_mark_look(&mut self, name: impl Into<String>, look: Look) {
-        self.mark_looks.insert(name.into(), look);
+        self.looks.mark_looks.insert(name.into(), look);
         self.drop_layouts();
     }
 
     /// Draw marks named `name` as plain text again.
     pub fn remove_mark_look(&mut self, name: &str) -> bool {
-        let had = self.mark_looks.remove(name).is_some();
+        let had = self.looks.mark_looks.remove(name).is_some();
         if had {
             self.drop_layouts();
         }
@@ -2801,7 +2817,7 @@ impl DocumentLayout {
 
     /// The look marks named `name` are drawn with, if they have one.
     pub fn mark_look(&self, name: &str) -> Option<&Look> {
-        self.mark_looks.get(name)
+        self.looks.mark_looks.get(name)
     }
 
     /// Draw the washes and lines of `look` for every annotation of `kind`
@@ -2812,6 +2828,7 @@ impl DocumentLayout {
     pub fn set_annotation_look(&mut self, kind: impl Into<String>, look: Look) {
         let glyphs = look.has_glyphs();
         let had = self
+            .looks
             .annotation_looks
             .insert(kind.into(), look)
             .is_some_and(|had| had.has_glyphs());
@@ -2822,7 +2839,7 @@ impl DocumentLayout {
 
     /// Stop drawing a look for annotations of `kind`.
     pub fn remove_annotation_look(&mut self, kind: &str) -> bool {
-        let Some(had) = self.annotation_looks.remove(kind) else {
+        let Some(had) = self.looks.annotation_looks.remove(kind) else {
             return false;
         };
         if had.has_glyphs() {
@@ -2833,7 +2850,7 @@ impl DocumentLayout {
 
     /// The look annotations of `kind` are drawn with, if they have one.
     pub fn annotation_look(&self, kind: &str) -> Option<&Look> {
-        self.annotation_looks.get(kind)
+        self.looks.annotation_looks.get(kind)
     }
 
     /// How many blocks had the rows of their marked runs measured
@@ -2841,14 +2858,14 @@ impl DocumentLayout {
     /// a block with a mark whose look is not plain is laid out, and never
     /// in a frame that lays no block out.
     pub fn marks_measured(&self) -> u64 {
-        self.marks_measured
+        self.looks.marks_measured
     }
 
     /// Whether the frame has to read the document's annotations at all:
     /// some kind is drawn. False by default, which lets a frame skip them
     /// entirely.
     pub fn has_drawn_annotations(&self) -> bool {
-        !self.drawn_annotations.is_empty()
+        !self.looks.drawn_annotations.is_empty()
     }
 
     /// Every range annotation in the document, derived once per
@@ -2863,13 +2880,13 @@ impl DocumentLayout {
     /// counter the block layouts are, so a document edited behind the
     /// view's back (without [`Self::sync`]) is as stale here as there.
     pub fn annotations(&mut self, doc: &Document) -> Rc<Vec<Annotated>> {
-        if let Some((generation, annotations)) = &self.annotations
+        if let Some((generation, annotations)) = &self.looks.annotations
             && *generation == self.document_generation
         {
             return annotations.clone();
         }
         let annotations = Rc::new(doc.annotations());
-        self.annotations = Some((self.document_generation, annotations.clone()));
+        self.looks.annotations = Some((self.document_generation, annotations.clone()));
         annotations
     }
 
@@ -2880,26 +2897,26 @@ impl DocumentLayout {
     /// document's already, and every frame makes sure of it. `None` hides
     /// nothing again at the next sync.
     pub fn set_hiding(&mut self, hiding: Option<Rc<Hiding>>) {
-        let same = match (&self.hiding, &hiding) {
+        let same = match (&self.hide.hiding, &hiding) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
         if !same {
-            self.hiding = hiding;
-            self.hiding_stale = true;
+            self.hide.hiding = hiding;
+            self.hide.stale = true;
         }
     }
 
     /// The hidden text attached with [`Self::set_hiding`].
     pub fn hiding(&self) -> Option<&Rc<Hiding>> {
-        self.hiding.as_ref()
+        self.hide.hiding.as_ref()
     }
 
     /// What is hidden as the layout last took it in: what its blocks are
     /// laid out with.
     pub fn hidden(&self) -> &Rc<Hidden> {
-        &self.hidden
+        &self.hide.hidden
     }
 
     /// Lay `doc` out with `hidden` hidden, now: for a layout used without
@@ -2917,13 +2934,13 @@ impl DocumentLayout {
     /// view that animates hiding and showing watches. An edit that moves
     /// a hidden range with the text does not count.
     pub fn hiding_changes(&self) -> u64 {
-        self.hiding_changes
+        self.hide.changes
     }
 
     /// The last change [`Self::hiding_changes`] counted, with what the
     /// layout looked like before it.
     pub fn last_hiding_change(&self) -> Option<&HidingChange> {
-        self.last_hiding_change.as_ref()
+        self.hide.last_change.as_ref()
     }
 
     /// Record, at every change [`Self::hiding_changes`] counts, where
@@ -2937,10 +2954,10 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_reflow_snapshots(&mut self, on: bool) {
-        self.reflow_snapshots = on;
-        self.edit_armed = false;
+        self.reflow.snapshots = on;
+        self.reflow.edit_armed = false;
         if !on {
-            self.reflow_snapshot = None;
+            self.reflow.snapshot = None;
         }
     }
 
@@ -2964,7 +2981,7 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animate_next_edit(&mut self) {
-        self.edit_armed = true;
+        self.reflow.edit_armed = true;
     }
 
     /// Take in the next change of what is hidden (or of the presentation)
@@ -2977,12 +2994,12 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn snap_next_change(&mut self) {
-        self.snap_armed = true;
+        self.reflow.snap_armed = true;
     }
 
     #[cfg(feature = "reflow")]
     pub(crate) fn take_snap_request(&mut self) -> bool {
-        std::mem::take(&mut self.snap_armed)
+        std::mem::take(&mut self.reflow.snap_armed)
     }
 
     /// Whether the changes to the document taken in now are animated
@@ -2990,12 +3007,12 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animates_next_edit(&self) -> bool {
-        self.edit_armed
+        self.reflow.edit_armed
     }
 
     #[cfg(feature = "reflow")]
     pub(crate) fn disarm_edit(&mut self) {
-        self.edit_armed = false;
+        self.reflow.edit_armed = false;
     }
 
     /// Animate every Undo and Redo the view runs (a key, a command it
@@ -3007,7 +3024,7 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_animate_undo_redo(&mut self, on: bool) {
-        self.animate_undo_redo = on;
+        self.reflow.animate_undo_redo = on;
     }
 
     /// Whether the view's Undo and Redo animate
@@ -3015,7 +3032,7 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animates_undo_redo(&self) -> bool {
-        self.animate_undo_redo
+        self.reflow.animate_undo_redo
     }
 
     /// How many changes to the document a motion animates have reached the
@@ -3024,16 +3041,16 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn edit_changes(&self) -> u64 {
-        self.edit_changes
+        self.reflow.edit_changes
     }
 
     #[cfg(feature = "reflow")]
     pub(crate) fn keep_reflow_snapshot(&mut self, snapshot: Option<crate::view::reflow::Snapshot>) {
         let change = self.reflow_changes;
-        match (&mut self.reflow_snapshot, snapshot) {
+        match (&mut self.reflow.snapshot, snapshot) {
             (Some(waiting), _) => waiting.change = change,
             (None, Some(snapshot)) => {
-                self.reflow_snapshot = Some(crate::view::reflow::Snapshot { change, ..snapshot });
+                self.reflow.snapshot = Some(crate::view::reflow::Snapshot { change, ..snapshot });
             }
             (None, None) => {}
         }
@@ -3041,30 +3058,30 @@ impl DocumentLayout {
 
     #[cfg(feature = "reflow")]
     pub(crate) fn wants_reflow_snapshot(&self) -> bool {
-        self.reflow_snapshots && self.reflow_snapshot.is_none()
+        self.reflow.snapshots && self.reflow.snapshot.is_none()
     }
 
     #[cfg(feature = "reflow")]
     fn reflow_edit_begin(&mut self) -> bool {
-        if !self.reflow_snapshots {
+        if !self.reflow.snapshots {
             return false;
         }
-        if !self.edit_armed {
-            self.reflow_snapshot = None;
+        if !self.reflow.edit_armed {
+            self.reflow.snapshot = None;
             return false;
         }
-        if self.reflow_snapshot.is_none() {
-            self.reflow_snapshot = Some(self.reflow_snapshot_now());
+        if self.reflow.snapshot.is_none() {
+            self.reflow.snapshot = Some(self.reflow_snapshot_now());
         }
         true
     }
 
     #[cfg(feature = "reflow")]
     fn reflow_edit_end(&mut self, rewritten: Vec<u64>) {
-        self.edit_changes += 1;
+        self.reflow.edit_changes += 1;
         self.reflow_changes += 1;
         let change = self.reflow_changes;
-        if let Some(snapshot) = &mut self.reflow_snapshot {
+        if let Some(snapshot) = &mut self.reflow.snapshot {
             snapshot.edited = true;
             snapshot.change = change;
             snapshot.rewritten.extend(rewritten);
@@ -3093,7 +3110,7 @@ impl DocumentLayout {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn take_reflow_snapshot(&mut self) -> Option<crate::view::reflow::Snapshot> {
-        self.reflow_snapshot.take()
+        self.reflow.snapshot.take()
     }
 
     #[cfg(feature = "reflow")]
@@ -3147,34 +3164,34 @@ impl DocumentLayout {
     }
 
     fn apply_hiding_for(&mut self, doc: &Document, first: Option<&[Range<usize>]>) {
-        let Some(hiding) = self.hiding.clone() else {
-            if !self.hidden.is_empty() {
+        let Some(hiding) = self.hide.hiding.clone() else {
+            if !self.hide.hidden.is_empty() {
                 self.apply_hidden(doc, Rc::new(Hidden::default()));
             }
-            if !self.drawn.is_empty() {
+            if !self.hide.drawn.is_empty() {
                 self.apply_drawn(Rc::new(Drawn::default()));
             }
             return;
         };
-        let stale = self.hiding_stale;
+        let stale = self.hide.stale;
         let hidden = match first {
             Some(first) => hiding.resolve_first(doc, first),
             None => hiding.resolve(doc),
         };
-        if !Rc::ptr_eq(&hidden, &self.hidden) || stale {
+        if !Rc::ptr_eq(&hidden, &self.hide.hidden) || stale {
             self.apply_hidden(doc, hidden);
         }
         let drawn = match first {
             Some(first) => hiding.drawn_first(doc, first),
             None => hiding.drawn(doc),
         };
-        if !Rc::ptr_eq(&drawn, &self.drawn) || stale {
+        if !Rc::ptr_eq(&drawn, &self.hide.drawn) || stale {
             self.apply_drawn(drawn);
         }
     }
 
     fn apply_drawn(&mut self, drawn: Rc<Drawn>) {
-        let before = std::mem::replace(&mut self.drawn, drawn.clone());
+        let before = std::mem::replace(&mut self.hide.drawn, drawn.clone());
         if drawn.is_empty()
             && before.is_empty()
             && self
@@ -3184,7 +3201,7 @@ impl DocumentLayout {
         {
             return;
         }
-        let stamp = self.invalidations + 1;
+        let stamp = self.tally.invalidations + 1;
         let mut dropped = false;
         let mut start = 0;
         for slot in &mut self.slots {
@@ -3230,7 +3247,7 @@ impl DocumentLayout {
             slot.layout_generation = stamp;
         }
         if dropped {
-            self.invalidations = stamp;
+            self.tally.invalidations = stamp;
             self.places_dirty = true;
         }
     }
@@ -3247,26 +3264,26 @@ impl DocumentLayout {
     /// What is drawn as the layout last took it in
     /// ([`crate::engine::drawn`]): what its blocks are laid out with.
     pub fn drawn(&self) -> &Rc<Drawn> {
-        &self.drawn
+        &self.hide.drawn
     }
 
     fn apply_hidden(&mut self, doc: &Document, hidden: Rc<Hidden>) {
         let schema = doc.schema();
-        self.hiding_stale = false;
+        self.hide.stale = false;
         let generation = |h: &Hidden| h.stamp().map(|(_, g)| g);
         let theirs =
             |before: &Hidden| hidden.stamp().is_none() || generation(&hidden) != generation(before);
         #[cfg(feature = "reflow")]
         let snapshot = (self.wants_reflow_snapshot()
-            && !(hidden.is_empty() && self.hidden.is_empty())
-            && theirs(&self.hidden))
+            && !(hidden.is_empty() && self.hide.hidden.is_empty())
+            && theirs(&self.hide.hidden))
         .then(|| self.reflow_snapshot_now());
-        let before = std::mem::replace(&mut self.hidden, hidden.clone());
+        let before = std::mem::replace(&mut self.hide.hidden, hidden.clone());
         if hidden.is_empty() && before.is_empty() {
             return;
         }
         let theirs = theirs(&before);
-        let stamp = self.invalidations + 1;
+        let stamp = self.tally.invalidations + 1;
         let mut dropped = false;
         let mut heights: Vec<usize> = Vec::new();
         let mut replaced: Vec<(usize, Place, Rc<BlockLayout>)> = Vec::new();
@@ -3305,19 +3322,19 @@ impl DocumentLayout {
             }
         }
         if dropped {
-            self.invalidations = stamp;
+            self.tally.invalidations = stamp;
             self.places_dirty = true;
         }
         if theirs {
-            self.hiding_changes += 1;
+            self.hide.changes += 1;
             self.reflow_changes += 1;
-            self.last_hiding_change = Some(HidingChange {
+            self.hide.last_change = Some(HidingChange {
                 before,
                 after: hidden,
                 replaced,
             });
             #[cfg(feature = "reflow")]
-            if self.reflow_snapshots {
+            if self.reflow.snapshots {
                 self.keep_reflow_snapshot(snapshot);
             }
         }
@@ -3337,7 +3354,7 @@ impl DocumentLayout {
     /// ([`DocumentLayout::new`]) would.
     pub fn set_typography(&mut self, typography: Typography) {
         if self.typography != typography {
-            if self.layouts_performed == 0 {
+            if self.tally.layouts_performed == 0 {
                 self.avg_char_width = first_char_width(&typography);
                 self.synced = None;
             }
@@ -3347,7 +3364,7 @@ impl DocumentLayout {
             self.invalidate_all();
             self.grids_dirty = true;
             self.rebuild_grids();
-            self.gaps_unboxed = true;
+            self.gap.unboxed = true;
         }
     }
 
@@ -3365,7 +3382,7 @@ impl DocumentLayout {
             self.width = width;
             self.invalidate_all();
             self.rebuild_grids();
-            self.gaps_unboxed = true;
+            self.gap.unboxed = true;
         }
     }
 
@@ -3378,8 +3395,8 @@ impl DocumentLayout {
     }
 
     fn drop_layouts(&mut self) {
-        self.invalidations += 1;
-        let stamp = self.invalidations;
+        self.tally.invalidations += 1;
+        let stamp = self.tally.invalidations;
         for slot in &mut self.slots {
             slot.layout = None;
             slot.layout_generation = stamp;
@@ -3396,7 +3413,7 @@ impl DocumentLayout {
     /// it alone. A caller that caches per-block results compares this
     /// first and only then walks the generations.
     pub fn invalidations(&self) -> u64 {
-        self.invalidations
+        self.tally.invalidations
     }
 
     /// A per-block counter that changes whenever that block's layout was
@@ -3419,7 +3436,7 @@ impl DocumentLayout {
 
     /// Total number of block layouts performed so far.
     pub fn layouts_performed(&self) -> u64 {
-        self.layouts_performed
+        self.tally.layouts_performed
     }
 
     /// How many blocks [`DocumentLayout::sync`] has looked at to take in
@@ -3430,7 +3447,7 @@ impl DocumentLayout {
     /// (a first sync, another document, records it can no longer read) or
     /// a change does not say which objects it touched.
     pub fn blocks_visited(&self) -> u64 {
-        self.blocks_visited
+        self.tally.blocks_visited
     }
 
     /// How many times a block's text was made for assistive technology
@@ -3438,7 +3455,7 @@ impl DocumentLayout {
     /// are not laid out"): once per block, and again only for a block whose
     /// text changed.
     pub fn spoken_blocks_built(&self) -> u64 {
-        self.spoken_built
+        self.tally.spoken_built
     }
 
     /// How many rows the shaper has ended inside a run it was asked to
@@ -3451,7 +3468,7 @@ impl DocumentLayout {
     /// cannot be told where not to break can watch it climb instead of
     /// discovering the defect in a screenshot.
     pub fn no_break_violations(&self) -> usize {
-        self.no_break_violations
+        self.tally.no_break_violations
     }
 
     /// Boundary tokens laid out as invisible stops over every block shaped
@@ -3461,7 +3478,7 @@ impl DocumentLayout {
     /// kept. A debug build also says so on standard error, once per type
     /// and role.
     pub fn invisible_stops(&self) -> usize {
-        self.invisible_stops
+        self.tally.invisible_stops
     }
 
     /// A counter that changes whenever the document the layout tracks
@@ -3522,15 +3539,15 @@ impl DocumentLayout {
     pub fn sync(&mut self, doc: &Document) {
         let changes = self.document_generation;
         self.sync_slots(doc);
-        let every = self.parts_stale && !self.parts_later;
+        let every = self.parts.stale && !self.parts.later;
         let reached = if every {
-            self.parts_asked.clear();
-            self.parts_gone.clear();
+            self.parts.asked.clear();
+            self.parts.gone.clear();
             Vec::new()
         } else {
             self.parts_reached(doc)
         };
-        if self.parts_stale {
+        if self.parts.stale {
             self.reask_parts(doc, &reached);
         } else {
             self.ask_block_parts(doc, reached);
@@ -3539,7 +3556,7 @@ impl DocumentLayout {
         if self.document_generation != changes && self.presenting() {
             self.follow_presentation(doc);
         }
-        if std::mem::take(&mut self.gaps_unboxed) {
+        if std::mem::take(&mut self.gap.unboxed) {
             self.rebox_gaps(doc.schema());
         }
         if self.nodes_dirty {
@@ -3549,8 +3566,8 @@ impl DocumentLayout {
 
     fn sync_slots(&mut self, doc: &Document) {
         self.resynced = Resynced::Nothing;
-        self.parts_asked.clear();
-        self.parts_gone.clear();
+        self.parts.asked.clear();
+        self.parts.gone.clear();
         let first = self.synced.is_none();
         let records = self.synced.and_then(|mark| doc.changes_since(mark));
         self.synced = Some(doc.change_mark());
@@ -3582,7 +3599,7 @@ impl DocumentLayout {
         let animated = self.reflow_edit_begin();
         self.document_changes += 1;
         self.document_generation += 1;
-        let stamp = self.invalidations + 1;
+        let stamp = self.tally.invalidations + 1;
         let mut dropped = false;
         let from = records
             .iter()
@@ -3613,14 +3630,14 @@ impl DocumentLayout {
         if let Some(names) = objects.as_mut() {
             names.extend(instance_names.iter().map(String::as_str));
         }
-        if objects_changed && !self.node_attrs.is_empty() {
+        if objects_changed && !self.node_cache.attrs.is_empty() {
             let named = match &objects {
                 Some(names) => {
                     let mut named = false;
                     for name in names {
-                        if self.node_attrs.contains_key(*name) {
+                        if self.node_cache.attrs.contains_key(*name) {
                             named = true;
-                            if let Some(stale) = self.stale_attrs.as_mut() {
+                            if let Some(stale) = self.node_cache.stale_attrs.as_mut() {
                                 stale.insert((*name).to_owned());
                             }
                         }
@@ -3628,7 +3645,7 @@ impl DocumentLayout {
                     named
                 }
                 None => {
-                    self.stale_attrs = None;
+                    self.node_cache.stale_attrs = None;
                     true
                 }
             };
@@ -3637,8 +3654,8 @@ impl DocumentLayout {
             }
         }
         if objects_changed && self.parts_read_any(objects.as_ref()) {
-            self.parts_later |= !self.parts_stale;
-            self.parts_stale = true;
+            self.parts.later |= !self.parts.stale;
+            self.parts.stale = true;
         }
         let mut work: Vec<Renumber> = Vec::new();
         if records.iter().any(|change| change.structure_changed) {
@@ -3656,8 +3673,8 @@ impl DocumentLayout {
                     let start = change.blocks.start.clamp(from, old);
                     let end = change.blocks.end.min(new).max(start);
                     let old_end = old.saturating_sub(new - end).max(start);
-                    let keep_gone = !self.block_parts.is_empty();
-                    let gone = &mut self.parts_gone;
+                    let keep_gone = !self.registry.block_parts.is_empty();
+                    let gone = &mut self.parts.gone;
                     let delta = (end - start) as isize - (old_end - start) as isize;
                     for (at, _) in gone.iter_mut() {
                         if *at >= old_end {
@@ -3771,7 +3788,7 @@ impl DocumentLayout {
         dropped |= self.refresh(doc, &work, stamp);
         dropped |= self.refresh_empty_hint(doc, stamp);
         if dropped {
-            self.invalidations = self.invalidations.max(stamp);
+            self.tally.invalidations = self.tally.invalidations.max(stamp);
         }
     }
 
@@ -3796,7 +3813,7 @@ impl DocumentLayout {
             let Some(slot) = self.slots.get_mut(index) else {
                 continue;
             };
-            self.blocks_visited += 1;
+            self.tally.blocks_visited += 1;
             let shows_changed_atom = slot.layout.as_ref().is_some_and(|layout| {
                 layout.atoms.iter().any(|atom| named(&atom.id))
                     || layout.tokens.iter().any(|token| named(&token.id))
@@ -3854,15 +3871,15 @@ impl DocumentLayout {
 
     fn rebuild(&mut self, doc: &Document) {
         self.resynced = Resynced::Everything;
-        self.hiding_stale = true;
-        self.invalidations += 1;
+        self.hide.stale = true;
+        self.tally.invalidations += 1;
         self.grids_dirty = true;
         self.places_dirty = true;
         self.nodes_dirty = true;
-        self.stale_attrs = None;
+        self.node_cache.stale_attrs = None;
         self.object_users.clear();
-        let stamp = self.invalidations;
-        self.continues = false;
+        let stamp = self.tally.invalidations;
+        self.hide.continues = false;
         self.slots = (0..doc.block_count())
             .map(|i| self.fresh_slot(doc, i, stamp))
             .collect();
@@ -3877,12 +3894,12 @@ impl DocumentLayout {
     }
 
     fn fresh_slot(&mut self, doc: &Document, index: usize, layout_generation: u64) -> Slot {
-        self.hiding_stale = true;
+        self.hide.stale = true;
         let info = doc.block(index).expect("block exists");
         let chars = info.range.len().saturating_sub(1);
-        self.continues |= continues(&info.block);
+        self.hide.continues |= continues(&info.block);
         self.next_key += 1;
-        let parts = ask_parts(&self.block_parts, doc, index, &info.block, chars);
+        let parts = ask_parts(&self.registry.block_parts, doc, index, &info.block, chars);
         let height = self.estimate(
             doc.schema(),
             &info.block,
@@ -3967,7 +3984,7 @@ impl DocumentLayout {
                 }
                 continue;
             }
-            self.blocks_visited += 1;
+            self.tally.blocks_visited += 1;
             let slot = &mut self.slots[index];
             let reread = std::mem::take(&mut slot.reread);
             let was_fresh = std::mem::take(&mut slot.fresh);
@@ -3992,10 +4009,10 @@ impl DocumentLayout {
                 }
                 let set = slot.block != info.block;
                 if set {
-                    self.continues |= continues(&info.block);
+                    self.hide.continues |= continues(&info.block);
                     was_numbered = numbered_depth(schema, &slot.block);
-                    if !self.block_parts.is_empty() && !was_fresh {
-                        self.parts_gone.push((index, slot.block.clone()));
+                    if !self.registry.block_parts.is_empty() && !was_fresh {
+                        self.parts.gone.push((index, slot.block.clone()));
                     }
                     changed.push(slot.key);
                     resynced = resynced.reread(index);
@@ -4010,19 +4027,20 @@ impl DocumentLayout {
                 slot.chars = chars;
                 slot.block = info.block;
                 if was_fresh {
-                    if !self.block_parts.is_empty() {
-                        self.parts_asked.push((index, BlockChange::New));
+                    if !self.registry.block_parts.is_empty() {
+                        self.parts.asked.push((index, BlockChange::New));
                     }
                     slot.parts_left = false;
-                } else if !self.block_parts.is_empty() || !slot.parts.is_empty() {
-                    let parts = ask_parts(&self.block_parts, doc, index, &slot.block, chars);
-                    if !self.block_parts.is_empty() {
+                } else if !self.registry.block_parts.is_empty() || !slot.parts.is_empty() {
+                    let parts =
+                        ask_parts(&self.registry.block_parts, doc, index, &slot.block, chars);
+                    if !self.registry.block_parts.is_empty() {
                         let change = if set {
                             BlockChange::Set
                         } else {
                             BlockChange::Text
                         };
-                        self.parts_asked.push((index, change));
+                        self.parts.asked.push((index, change));
                     }
                     slot.parts_left = false;
                     if parts != slot.parts {
@@ -4086,13 +4104,13 @@ impl DocumentLayout {
             same = unchanged
                 && !reopened
                 && (same || counters.is_empty() || (outermost && !renumbered))
-                && (unsettled.is_settled() || !self.continues);
+                && (unsettled.is_settled() || !self.hide.continues);
             index += 1;
         }
         self.resynced = resynced;
         if !changed.is_empty() {
             for key in changed {
-                self.node_insets.remove(&InsetsKey::Block(key));
+                self.node_cache.insets.remove(&InsetsKey::Block(key));
             }
             self.nodes_dirty = true;
         }
@@ -4177,7 +4195,7 @@ impl DocumentLayout {
         width: f32,
     ) -> f32 {
         let style = self.style_of(schema, block, key);
-        let parts = if self.block_renderers.contains_key(&block.type_name) {
+        let parts = if self.registry.block_renderers.contains_key(&block.type_name) {
             &[]
         } else {
             parts
@@ -4204,29 +4222,38 @@ impl DocumentLayout {
         parts: Rc<dyn BlockParts>,
     ) -> Option<Rc<dyn BlockParts>> {
         let name = name.into();
-        let previous = match self.block_parts.iter_mut().find(|(n, _)| *n == name) {
+        let previous = match self
+            .registry
+            .block_parts
+            .iter_mut()
+            .find(|(n, _)| *n == name)
+        {
             Some((_, slot)) => Some(std::mem::replace(slot, parts)),
             None => {
-                self.block_parts.push((name, parts));
+                self.registry.block_parts.push((name, parts));
                 None
             }
         };
-        self.parts_stale = true;
-        self.parts_later = false;
+        self.parts.stale = true;
+        self.parts.later = false;
         previous
     }
 
     /// Stop drawing blocks as the parts registered under `name` give.
     pub fn remove_block_parts(&mut self, name: &str) -> Option<Rc<dyn BlockParts>> {
-        let at = self.block_parts.iter().position(|(n, _)| n == name)?;
-        let (_, previous) = self.block_parts.remove(at);
-        self.parts_stale = true;
-        self.parts_later = false;
+        let at = self
+            .registry
+            .block_parts
+            .iter()
+            .position(|(n, _)| n == name)?;
+        let (_, previous) = self.registry.block_parts.remove(at);
+        self.parts.stale = true;
+        self.parts.later = false;
         Some(previous)
     }
 
     fn parts_read_any(&self, names: Option<&BTreeSet<&str>>) -> bool {
-        self.block_parts.iter().any(|(_, parts)| {
+        self.registry.block_parts.iter().any(|(_, parts)| {
             let read = parts.objects();
             !read.is_empty()
                 && names.is_none_or(|names| read.iter().any(|name| names.contains(name.as_str())))
@@ -4234,8 +4261,8 @@ impl DocumentLayout {
     }
 
     fn parts_reached(&mut self, doc: &Document) -> Vec<usize> {
-        let mut asked = std::mem::take(&mut self.parts_asked);
-        let gone = std::mem::take(&mut self.parts_gone);
+        let mut asked = std::mem::take(&mut self.parts.asked);
+        let gone = std::mem::take(&mut self.parts.gone);
         let count = self.slots.len();
         if (asked.is_empty() && gone.is_empty()) || asked.len() >= count {
             return Vec::new();
@@ -4248,7 +4275,7 @@ impl DocumentLayout {
                 block,
                 document: doc,
             };
-            for (_, provider) in &self.block_parts {
+            for (_, provider) in &self.registry.block_parts {
                 let reach = provider.reach_after(&block, change);
                 reached.extend(reach.start.min(count)..reach.end.min(count));
             }
@@ -4274,8 +4301,8 @@ impl DocumentLayout {
     }
 
     fn reask_parts(&mut self, doc: &Document, reached: &[usize]) {
-        self.parts_stale = false;
-        let later = std::mem::take(&mut self.parts_later);
+        self.parts.stale = false;
+        let later = std::mem::take(&mut self.parts.later);
         let first = self.in_view.clone().filter(|_| later);
         let blocks: Vec<usize> = match first {
             Some(first) => {
@@ -4299,11 +4326,17 @@ impl DocumentLayout {
 
     fn ask_block_parts(&mut self, doc: &Document, blocks: impl IntoIterator<Item = usize>) {
         let schema = doc.schema();
-        let stamp = self.invalidations + 1;
+        let stamp = self.tally.invalidations + 1;
         let mut changed = false;
         for index in blocks {
             let slot = &self.slots[index];
-            let parts = ask_parts(&self.block_parts, doc, index, &slot.block, slot.chars);
+            let parts = ask_parts(
+                &self.registry.block_parts,
+                doc,
+                index,
+                &slot.block,
+                slot.chars,
+            );
             self.slots[index].parts_left = false;
             if parts == self.slots[index].parts {
                 continue;
@@ -4316,15 +4349,15 @@ impl DocumentLayout {
             changed = true;
         }
         if changed {
-            self.invalidations = stamp;
+            self.tally.invalidations = stamp;
             self.places_dirty = true;
         }
     }
 
     fn is_left(&self, index: usize) -> bool {
         self.slots.get(index).is_some_and(|slot| slot.parts_left)
-            || self.hidden.left().binary_search(&index).is_ok()
-            || self.drawn.left().binary_search(&index).is_ok()
+            || self.hide.hidden.left().binary_search(&index).is_ok()
+            || self.hide.drawn.left().binary_search(&index).is_ok()
     }
 
     fn left_blocks(&self) -> Vec<usize> {
@@ -4334,8 +4367,8 @@ impl DocumentLayout {
             .enumerate()
             .filter(|(_, slot)| slot.parts_left)
             .map(|(index, _)| index)
-            .chain(self.hidden.left().iter().copied())
-            .chain(self.drawn.left().iter().copied())
+            .chain(self.hide.hidden.left().iter().copied())
+            .chain(self.hide.drawn.left().iter().copied())
             .filter(|&index| index < self.slots.len())
             .collect();
         left.sort_unstable();
@@ -4348,8 +4381,8 @@ impl DocumentLayout {
     /// but not yet these. [`Self::ask_more`] asks them.
     pub fn has_blocks_to_ask(&self) -> bool {
         self.slots.iter().any(|slot| slot.parts_left)
-            || !self.hidden.left().is_empty()
-            || !self.drawn.left().is_empty()
+            || !self.hide.hidden.left().is_empty()
+            || !self.hide.drawn.left().is_empty()
     }
 
     /// Ask up to `count` of the blocks still to be asked
@@ -4617,6 +4650,7 @@ impl DocumentLayout {
     fn repad(&mut self, schema: &Schema) {
         let any = self.may_have_block_views
             && self
+                .registry
                 .node_views
                 .values()
                 .any(|view| !node::is_quote(view.as_ref()));
@@ -4663,12 +4697,13 @@ impl DocumentLayout {
         InsetsKey::Container(
             entry.to_owned(),
             level,
-            self.node_attrs.get(entry).cloned().map(SameAttrs),
+            self.node_cache.attrs.get(entry).cloned().map(SameAttrs),
         )
     }
 
     fn cached_insets(&self, key: &InsetsKey) -> Insets {
-        self.node_insets
+        self.node_cache
+            .insets
             .get(key)
             .map_or(Insets::ZERO, |kept| kept.insets)
     }
@@ -4692,11 +4727,11 @@ impl DocumentLayout {
             }
             name
         };
-        Some((name, self.node_views.get(name)?))
+        Some((name, self.registry.node_views.get(name)?))
     }
 
     fn block_view(&self, schema: &Schema, type_name: &str) -> Option<&Rc<dyn NodeView>> {
-        let view = self.node_views.get(type_name)?;
+        let view = self.registry.node_views.get(type_name)?;
         let container = schema
             .block(type_name)
             .is_some_and(|spec| spec.content == BlockContent::Container);
@@ -4705,24 +4740,25 @@ impl DocumentLayout {
 
     fn rebuild_nodes(&mut self, doc: &Document, shaper: Option<&dyn Shaper>) {
         let schema = doc.schema();
-        let kept_attrs = std::mem::take(&mut self.node_attrs);
-        let stale = self.stale_attrs.replace(BTreeSet::new());
+        let kept_attrs = std::mem::take(&mut self.node_cache.attrs);
+        let stale = self.node_cache.stale_attrs.replace(BTreeSet::new());
         self.nodes_dirty = false;
         self.nodes_unmeasured = false;
         self.places_dirty = true;
         self.nodes.clear();
-        self.node_opens.clear();
-        self.node_closes.clear();
-        self.node_vopens.clear();
-        self.node_vcloses.clear();
-        if self.node_views.is_empty() || self.slots.is_empty() {
-            self.node_attrs.clear();
+        self.edges.opens.clear();
+        self.edges.closes.clear();
+        self.edges.vopens.clear();
+        self.edges.vcloses.clear();
+        if self.registry.node_views.is_empty() || self.slots.is_empty() {
+            self.node_cache.attrs.clear();
             self.repad(schema);
             return;
         }
         let mut attrs_of: HashMap<String, Rc<Attrs>> = HashMap::new();
-        let quote_only = self.node_views.len() == 1
+        let quote_only = self.registry.node_views.len() == 1
             && self
+                .registry
                 .node_views
                 .values()
                 .all(|view| node::is_quote(view.as_ref()));
@@ -4732,6 +4768,7 @@ impl DocumentLayout {
         let mut previous_cell: Option<CellSlot> = None;
         let has_block_views = self.may_have_block_views
             && self
+                .registry
                 .node_views
                 .keys()
                 .any(|name| self.block_view(schema, name).is_some());
@@ -4839,7 +4876,7 @@ impl DocumentLayout {
         for n in open.into_iter().flatten() {
             nodes[n].blocks.end = end;
         }
-        self.node_attrs = attrs_of;
+        self.node_cache.attrs = attrs_of;
         self.nodes = nodes;
         self.settle_nodes(schema, shaper);
     }
@@ -4847,15 +4884,15 @@ impl DocumentLayout {
     fn settle_nodes(&mut self, schema: &Schema, shaper: Option<&dyn Shaper>) {
         self.nodes_unmeasured = false;
         self.places_dirty = true;
-        self.node_opens.clear();
-        self.node_closes.clear();
-        self.node_vopens.clear();
-        self.node_vcloses.clear();
+        self.edges.opens.clear();
+        self.edges.closes.clear();
+        self.edges.vopens.clear();
+        self.edges.vcloses.clear();
         let mut nodes = std::mem::take(&mut self.nodes);
         let mut moved: Vec<Range<usize>> = Vec::new();
         for node in &mut nodes {
             let key = self.insets_key(node);
-            let kept = self.node_insets.get(&key).copied();
+            let kept = self.node_cache.insets.get(&key).copied();
             let insets = match (kept, shaper) {
                 (Some(kept), _) if kept.measured => kept.insets,
                 (Some(kept), None) => {
@@ -4864,7 +4901,7 @@ impl DocumentLayout {
                 }
                 (_, Some(shaper)) => {
                     let insets = self.ask_insets(node, &ShaperText(shaper));
-                    self.node_insets.insert(
+                    self.node_cache.insets.insert(
                         key,
                         KeptInsets {
                             insets,
@@ -4880,7 +4917,7 @@ impl DocumentLayout {
                         body_size: self.typography.body_size,
                     };
                     let insets = self.ask_insets(node, &text);
-                    self.node_insets.insert(
+                    self.node_cache.insets.insert(
                         key,
                         KeptInsets {
                             insets,
@@ -4913,33 +4950,37 @@ impl DocumentLayout {
         }
         for (n, node) in nodes.iter().enumerate() {
             if let Some((first, last)) = node.shown {
-                self.node_opens.push((first, n));
-                self.node_closes.push((last, n));
+                self.edges.opens.push((first, n));
+                self.edges.closes.push((last, n));
             } else if let Some((first, last)) = node.own {
-                self.node_vopens.push((first, n));
-                self.node_vcloses.push((last, n));
+                self.edges.vopens.push((first, n));
+                self.edges.vcloses.push((last, n));
             }
         }
-        self.node_opens
+        self.edges
+            .opens
             .sort_by_key(|&(slot, n)| (slot, nodes[n].level));
-        self.node_closes
+        self.edges
+            .closes
             .sort_by_key(|&(slot, n)| (slot, std::cmp::Reverse(nodes[n].level)));
-        self.node_vopens
+        self.edges
+            .vopens
             .sort_by_key(|&(slot, n)| (slot, nodes[n].level));
-        self.node_vcloses
+        self.edges
+            .vcloses
             .sort_by_key(|&(slot, n)| (slot, std::cmp::Reverse(nodes[n].level)));
         self.nodes = nodes;
         self.fade_nodes();
-        if self.node_insets.len() > self.nodes.len() {
+        if self.node_cache.insets.len() > self.nodes.len() {
             let used: std::collections::HashSet<InsetsKey> = self
                 .nodes
                 .iter()
                 .map(|node| self.insets_key(node))
                 .collect();
-            self.node_insets.retain(|key, _| used.contains(key));
+            self.node_cache.insets.retain(|key, _| used.contains(key));
         }
         if !moved.is_empty() {
-            let stamp = self.invalidations + 1;
+            let stamp = self.tally.invalidations + 1;
             let mut estimate: Vec<usize> = Vec::new();
             for range in moved {
                 for index in range {
@@ -4954,7 +4995,7 @@ impl DocumentLayout {
             for index in estimate {
                 self.slots[index].height = self.slot_estimate(schema, index);
             }
-            self.invalidations = stamp;
+            self.tally.invalidations = stamp;
             self.grids_dirty = true;
         }
         self.repad(schema);
@@ -5058,7 +5099,7 @@ impl DocumentLayout {
                 return false;
             }
             self.tables.clear();
-            self.table_right.clear();
+            self.walk.table_right.clear();
             for slot in &mut self.slots {
                 slot.cell = None;
             }
@@ -5118,7 +5159,7 @@ impl DocumentLayout {
             }
         }
         self.tables = boxes;
-        self.table_right = rights;
+        self.walk.table_right = rights;
         self.nodes_dirty = true;
         true
     }
@@ -5130,7 +5171,7 @@ impl DocumentLayout {
                 .as_ref()
                 .filter(|(id, _)| *id == table.id)
                 .map(|(_, widths)| widths.as_slice());
-            let right = self.table_right.get(t).copied().unwrap_or(0.0);
+            let right = self.walk.table_right.get(t).copied().unwrap_or(0.0);
             let width = (self.width - table.x - right).max(1.0);
             table.col_x = tables::column_edges(&table.map, width, pinned, &self.typography.table);
         }
@@ -5164,8 +5205,8 @@ impl DocumentLayout {
             return Vec::new();
         }
         let moved: Vec<usize> = widths.iter().map(|(index, _, _)| *index).collect();
-        self.invalidations += 1;
-        let stamp = self.invalidations;
+        self.tally.invalidations += 1;
+        let stamp = self.tally.invalidations;
         let avg = self.avg_char_width;
         let body_size = self.typography.body_size;
         for (index, x, width) in widths {
@@ -5199,12 +5240,12 @@ impl DocumentLayout {
         for &index in &cell.blocks {
             let slot = self.slots.get(index)?;
             height += slot.height;
-            for &(_, n) in marks_at(&self.node_opens, index) {
+            for &(_, n) in marks_at(&self.edges.opens, index) {
                 if self.nodes[n].cell.is_some() {
                     height += self.nodes[n].insets.top;
                 }
             }
-            for &(_, n) in marks_at(&self.node_closes, index) {
+            for &(_, n) in marks_at(&self.edges.closes, index) {
                 if self.nodes[n].cell.is_some() {
                     height += self.nodes[n].insets.bottom;
                 }
@@ -5294,10 +5335,10 @@ impl DocumentLayout {
             return;
         }
         self.places_dirty = false;
-        self.stack.clear();
-        let framed = !self.node_opens.is_empty();
-        let collapsing = !self.node_vopens.is_empty() || self.slots.iter().any(|s| s.collapsed);
-        let general = framed || collapsing || !self.gaps.is_empty();
+        self.walk.stack.clear();
+        let framed = !self.edges.opens.is_empty();
+        let collapsing = !self.edges.vopens.is_empty() || self.slots.iter().any(|s| s.collapsed);
+        let general = framed || collapsing || !self.gap.placed.is_empty();
         let mut item_of_table = vec![usize::MAX; self.tables.len()];
         let mut item_of_block: Vec<usize> = Vec::new();
         let mut opens: Vec<(usize, usize)> = Vec::new();
@@ -5308,36 +5349,36 @@ impl DocumentLayout {
             let item = match self.slots[index].cell {
                 Some(cell) => {
                     if item_of_table[cell.table] == usize::MAX {
-                        item_of_table[cell.table] = self.stack.len();
-                        self.stack.push(StackItem::Table(cell.table));
+                        item_of_table[cell.table] = self.walk.stack.len();
+                        self.walk.stack.push(StackItem::Table(cell.table));
                     }
                     item_of_table[cell.table]
                 }
                 None => {
-                    self.stack.push(StackItem::Block(index));
-                    self.stack.len() - 1
+                    self.walk.stack.push(StackItem::Block(index));
+                    self.walk.stack.len() - 1
                 }
             };
             if !general {
                 continue;
             }
             item_of_block.push(item);
-            for &(_, n) in marks_at(&self.node_opens, index) {
+            for &(_, n) in marks_at(&self.edges.opens, index) {
                 if self.nodes[n].cell.is_none() {
                     opens.push((item, n));
                 }
             }
-            for &(_, n) in marks_at(&self.node_closes, index) {
+            for &(_, n) in marks_at(&self.edges.closes, index) {
                 if self.nodes[n].cell.is_none() {
                     closes.push((item, n));
                 }
             }
-            for &(_, n) in marks_at(&self.node_vopens, index) {
+            for &(_, n) in marks_at(&self.edges.vopens, index) {
                 if self.nodes[n].cell.is_none() {
                     vopens.push((item, n));
                 }
             }
-            for &(_, n) in marks_at(&self.node_vcloses, index) {
+            for &(_, n) in marks_at(&self.edges.vcloses, index) {
                 if self.nodes[n].cell.is_none() {
                     vcloses.push((item, n));
                 }
@@ -5372,7 +5413,7 @@ impl DocumentLayout {
                     std::mem::take(&mut self.tables[index].cells),
                 )
             };
-            let hidden = !self.hidden.is_empty()
+            let hidden = !self.hide.hidden.is_empty()
                 && cells.iter().any(|cell| !cell.blocks.is_empty())
                 && cells
                     .iter()
@@ -5387,18 +5428,18 @@ impl DocumentLayout {
             self.tables[index].row_y = row_y;
             self.tables[index].hidden = hidden;
         }
-        self.stack_y.clear();
-        self.stack_y.reserve(self.stack.len());
-        self.stack_pre.clear();
+        self.walk.stack_y.clear();
+        self.walk.stack_y.reserve(self.walk.stack.len());
+        self.walk.stack_pre.clear();
         self.end_trailing = None;
-        if !self.gaps.is_empty() {
+        if !self.gap.placed.is_empty() {
             self.size_gaps();
         }
         let mut y = 0.0;
         if !general {
-            for item in 0..self.stack.len() {
-                self.stack_y.push(y);
-                match self.stack[item] {
+            for item in 0..self.walk.stack.len() {
+                self.walk.stack_y.push(y);
+                match self.walk.stack[item] {
                     StackItem::Block(index) => {
                         self.slots[index].place.y = y;
                         y += self.slots[index].height;
@@ -5413,7 +5454,7 @@ impl DocumentLayout {
             y = self.place_stack(&item_of_block, &opens, &closes);
             self.place_collapsed(&vopens, &vcloses);
         }
-        self.stack_end = y;
+        self.walk.stack_end = y;
         let pad_y = self.typography.cell_padding_y;
         for t in 0..self.tables.len() {
             let cells = std::mem::take(&mut self.tables[t].cells);
@@ -5428,7 +5469,7 @@ impl DocumentLayout {
                         continue;
                     }
                     if framed {
-                        for &(_, n) in marks_at(&self.node_opens, index) {
+                        for &(_, n) in marks_at(&self.edges.opens, index) {
                             if self.nodes[n].cell.is_some() {
                                 self.nodes[n].top = y;
                                 y += self.nodes[n].insets.top;
@@ -5439,7 +5480,7 @@ impl DocumentLayout {
                     let height = self.slots[index].height;
                     y += height;
                     if framed
-                        && marks_at(&self.node_closes, index)
+                        && marks_at(&self.edges.closes, index)
                             .iter()
                             .any(|&(_, n)| self.nodes[n].cell.is_some())
                     {
@@ -5448,9 +5489,9 @@ impl DocumentLayout {
                             .unwrap_or(0.0)
                             .clamp(0.0, height.max(0.0));
                         let mut bottom = y - trailing;
-                        let closes = marks_at(&self.node_closes, index).len();
+                        let closes = marks_at(&self.edges.closes, index).len();
                         for k in 0..closes {
-                            let n = marks_at(&self.node_closes, index)[k].1;
+                            let n = marks_at(&self.edges.closes, index)[k].1;
                             if self.nodes[n].cell.is_some() {
                                 bottom += self.nodes[n].insets.bottom;
                                 self.nodes[n].bottom = bottom;
@@ -5470,11 +5511,12 @@ impl DocumentLayout {
         opens: &[(usize, usize)],
         closes: &[(usize, usize)],
     ) -> f32 {
-        let len = self.stack.len();
-        self.stack_y.resize(len, 0.0);
-        self.stack_pre.resize(len, 0.0);
+        let len = self.walk.stack.len();
+        self.walk.stack_y.resize(len, 0.0);
+        self.walk.stack_pre.resize(len, 0.0);
         let mut gaps: Vec<(usize, usize)> = self
-            .gaps
+            .gap
+            .placed
             .iter()
             .enumerate()
             .filter_map(|(g, gap)| {
@@ -5507,7 +5549,7 @@ impl DocumentLayout {
                 }
             }
             let trailing = previous.map_or(0.0, |(at, height)| {
-                self.item_trailing(self.stack[at])
+                self.item_trailing(self.walk.stack[at])
                     .unwrap_or(0.0)
                     .clamp(0.0, height.max(0.0))
             });
@@ -5532,7 +5574,7 @@ impl DocumentLayout {
                 let first = here[0];
                 let (around, inside): (Vec<usize>, Vec<usize>) = ending
                     .iter()
-                    .partition(|&&n| self.gaps[first].holds(&self.nodes[n]));
+                    .partition(|&&n| self.gap.placed[first].holds(&self.nodes[n]));
                 if !inside.is_empty() {
                     let mut bottom = y - trailing;
                     for &n in &inside {
@@ -5546,7 +5588,7 @@ impl DocumentLayout {
                     while let Some(&(open_at, n)) = opens.get(k)
                         && open_at == item
                     {
-                        if self.gaps[first].holds(&self.nodes[n]) {
+                        if self.gap.placed[first].holds(&self.nodes[n]) {
                             self.nodes[n].top = y;
                             y += self.nodes[n].insets.top;
                             done.push(n);
@@ -5559,8 +5601,8 @@ impl DocumentLayout {
                     if i > 0 {
                         y += gap_trailing;
                     }
-                    let (core, after) = self.gaps[g].room;
-                    self.gaps[g].top = y;
+                    let (core, after) = self.gap.placed[g].room;
+                    self.gap.placed[g].top = y;
                     y += core;
                     gap_trailing = after;
                 }
@@ -5578,8 +5620,8 @@ impl DocumentLayout {
                 }
             }
             for w in waiting.drain(..) {
-                self.stack_y[w] = y;
-                self.stack_pre[w] = 0.0;
+                self.walk.stack_y[w] = y;
+                self.walk.stack_pre[w] = 0.0;
             }
             if item == len {
                 break;
@@ -5594,9 +5636,9 @@ impl DocumentLayout {
                 }
                 o += 1;
             }
-            self.stack_pre[item] = y - before;
-            self.stack_y[item] = y;
-            let height = match self.stack[item] {
+            self.walk.stack_pre[item] = y - before;
+            self.walk.stack_y[item] = y;
+            let height = match self.walk.stack[item] {
                 StackItem::Block(index) => {
                     self.slots[index].place.y = y;
                     self.slots[index].height
@@ -5613,7 +5655,7 @@ impl DocumentLayout {
     }
 
     fn place_collapsed(&mut self, vopens: &[(usize, usize)], vcloses: &[(usize, usize)]) {
-        let len = self.stack.len();
+        let len = self.walk.stack.len();
         let (mut o, mut c) = (0, 0);
         let mut item = 0;
         while item < len {
@@ -5621,7 +5663,7 @@ impl DocumentLayout {
                 item += 1;
                 continue;
             }
-            let mut y = self.stack_y[item];
+            let mut y = self.walk.stack_y[item];
             while item < len && self.item_collapsed(item) {
                 while let Some(&(at, _)) = vopens.get(o)
                     && at < item
@@ -5635,7 +5677,7 @@ impl DocumentLayout {
                     y += self.nodes[n].insets.top;
                     o += 1;
                 }
-                let height = match self.stack[item] {
+                let height = match self.walk.stack[item] {
                     StackItem::Block(index) => {
                         self.slots[index].place.y = y;
                         self.slots[index].height
@@ -5653,7 +5695,7 @@ impl DocumentLayout {
                 }
                 if vcloses.get(c).is_some_and(|&(at, _)| at == item) {
                     let trailing = self
-                        .own_trailing(self.stack[item])
+                        .own_trailing(self.walk.stack[item])
                         .unwrap_or(0.0)
                         .clamp(0.0, height.max(0.0));
                     let mut bottom = y - trailing;
@@ -5672,7 +5714,7 @@ impl DocumentLayout {
     }
 
     fn item_collapsed(&self, item: usize) -> bool {
-        match self.stack.get(item) {
+        match self.walk.stack.get(item) {
             Some(StackItem::Block(index)) => self.slots[*index].collapsed,
             Some(StackItem::Table(t)) => self.table_collapsed.get(*t).copied().unwrap_or(false),
             None => false,
@@ -5712,7 +5754,7 @@ impl DocumentLayout {
     /// Height of the whole document (measured blocks plus estimates).
     pub fn total_height(&mut self) -> f32 {
         self.ensure_places();
-        self.stack_end
+        self.walk.stack_end
     }
 
     /// Height of the content: [`Self::total_height`] less the gap the last
@@ -5728,7 +5770,8 @@ impl DocumentLayout {
     pub fn content_height(&mut self) -> f32 {
         let total = self.total_height();
         let trailing = self.end_trailing.unwrap_or_else(|| {
-            self.stack
+            self.walk
+                .stack
                 .iter()
                 .rev()
                 .find_map(|item| self.item_trailing(*item))
@@ -5780,16 +5823,17 @@ impl DocumentLayout {
 
     fn item_at_y(&mut self, y: f32) -> usize {
         self.ensure_places();
-        if self.stack_pre.is_empty() {
+        if self.walk.stack_pre.is_empty() {
             return self
+                .walk
                 .stack_y
                 .partition_point(|top| *top <= y)
                 .saturating_sub(1);
         }
-        let (mut lo, mut hi) = (0, self.stack_y.len());
+        let (mut lo, mut hi) = (0, self.walk.stack_y.len());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if self.stack_y[mid] - self.stack_pre[mid] <= y {
+            if self.walk.stack_y[mid] - self.walk.stack_pre[mid] <= y {
                 lo = mid + 1;
             } else {
                 hi = mid;
@@ -5799,7 +5843,7 @@ impl DocumentLayout {
         while item > 0 && self.item_collapsed(item) {
             item -= 1;
         }
-        while item + 1 < self.stack.len() && self.item_collapsed(item) {
+        while item + 1 < self.walk.stack.len() && self.item_collapsed(item) {
             item += 1;
         }
         item
@@ -5823,11 +5867,11 @@ impl DocumentLayout {
     /// none at all falls back to the table's first block.
     pub fn block_at_point(&mut self, x: f32, y: f32) -> usize {
         self.ensure_places();
-        if self.stack.is_empty() {
+        if self.walk.stack.is_empty() {
             return 0;
         }
         let item = self.item_at_y(y);
-        match self.stack[item] {
+        match self.walk.stack[item] {
             StackItem::Block(index) => index,
             StackItem::Table(t) => self.block_in_table(t, x, y),
         }
@@ -5981,7 +6025,7 @@ impl DocumentLayout {
         }
         slot.layout = Some(layout.clone());
         #[cfg(feature = "reflow")]
-        if self.reflow_snapshots && slot.letters.is_none() {
+        if self.reflow.snapshots && slot.letters.is_none() {
             slot.letters = letters_of(doc, index);
         }
         if !layout.atoms.is_empty() || !layout.tokens.is_empty() {
@@ -6007,7 +6051,7 @@ impl DocumentLayout {
         let slot = &self.slots[index];
         let number = slot.number;
         let hiding = slot.hiding.clone();
-        let parts = if self.block_renderers.contains_key(&block.type_name) {
+        let parts = if self.registry.block_renderers.contains_key(&block.type_name) {
             Rc::from(Vec::new())
         } else {
             slot.parts.clone()
@@ -6105,7 +6149,7 @@ impl DocumentLayout {
                 (text_width, indent, setting),
                 shaper,
             );
-            self.no_break_violations += substituted.violations;
+            self.tally.no_break_violations += substituted.violations;
             opening = substituted.opening;
             (
                 substituted.shaped,
@@ -6165,7 +6209,7 @@ impl DocumentLayout {
             }
         }
         self.generation += 1;
-        self.layouts_performed += 1;
+        self.tally.layouts_performed += 1;
         if index == 0 {
             self.empty_hint_generation = (hint_rows > 0).then_some(self.generation);
         }
@@ -6217,7 +6261,7 @@ impl DocumentLayout {
             )
         });
         let default_height = text_height(&style, rows) + room - trim.0 - trim.1;
-        let renderer = self.block_renderers.get(&block.type_name).cloned();
+        let renderer = self.registry.block_renderers.get(&block.type_name).cloned();
         let height = match renderer.as_ref() {
             Some(renderer) => {
                 let measured = renderer.measure(
@@ -6288,7 +6332,7 @@ impl DocumentLayout {
             layout.decorations = self.styled_rules(&layout, shaper);
         }
         if !looked.is_empty() {
-            self.marks_measured += 1;
+            self.looks.marks_measured += 1;
             layout.marked = self.measure_marks(doc, &layout, looked, shaper);
         }
         layout
@@ -6298,7 +6342,7 @@ impl DocumentLayout {
         &'a self,
         shaper: &'a dyn Shaper,
     ) -> Option<crate::view::crossings::Crossings<'a>> {
-        crate::view::crossings::Crossings::new(shaper, &self.outline_crossings)
+        crate::view::crossings::Crossings::new(shaper, &self.looks.outline_crossings)
     }
 
     fn styled_rules(&self, layout: &BlockLayout, shaper: &dyn Shaper) -> Vec<RunDecoration> {
@@ -6367,7 +6411,7 @@ impl DocumentLayout {
         };
         let mut out = Vec::with_capacity(looked.len());
         for Looked { range, mark } in looked {
-            let Some(look) = self.mark_looks.get(&mark.name) else {
+            let Some(look) = self.looks.mark_looks.get(&mark.name) else {
                 continue;
             };
             let start = layout.layout_offset(range.start, 0);
@@ -6414,7 +6458,7 @@ impl DocumentLayout {
         }
         let metrics = shaper.line_metrics(style.font_size, style.bold, style.mono);
         self.generation += 1;
-        self.layouts_performed += 1;
+        self.tally.layouts_performed += 1;
         BlockLayout {
             block,
             char_count: text.chars().count(),
@@ -6498,7 +6542,7 @@ impl DocumentLayout {
             };
             let answer = asked.entry(id.clone()).or_insert_with(|| {
                 let span = node.open - start..node.close + 1 - start;
-                let Some(view) = self.inline_views.get(id.family()) else {
+                let Some(view) = self.registry.inline_views.get(id.family()) else {
                     return Asked {
                         open: (0.0, Slack::default(), None, false),
                         close: (0.0, Slack::default(), None, false),
@@ -6583,9 +6627,10 @@ impl DocumentLayout {
 
     fn report_invisible_stops(&mut self, tokens: &[LaidOutToken]) {
         for token in tokens.iter().filter(|token| token.invisible_stop) {
-            self.invisible_stops += 1;
+            self.tally.invisible_stops += 1;
             #[cfg(debug_assertions)]
             if self
+                .tally
                 .invisible_reported
                 .insert((token.id.family().to_owned(), token.role))
             {
@@ -6612,9 +6657,10 @@ impl DocumentLayout {
             .iter()
             .filter(|token| &token.id == id && token.needs_caret_look)
         {
-            self.invisible_stops += 1;
+            self.tally.invisible_stops += 1;
             #[cfg(debug_assertions)]
             if self
+                .tally
                 .invisible_reported
                 .insert((token.id.family().to_owned(), token.role))
             {
@@ -6726,7 +6772,11 @@ impl DocumentLayout {
                 }
                 None => default_width,
             };
-            atom.renderer = self.inline_renderers.get(atom.id.family()).cloned();
+            atom.renderer = self
+                .registry
+                .inline_renderers
+                .get(atom.id.family())
+                .cloned();
             atom.view = view;
             atom.default_width = default_width;
             atom.requested_width = width;
@@ -6972,7 +7022,7 @@ impl DocumentLayout {
         }
         self.ensure_nodes(doc, shaper);
         self.ensure_gaps(doc, shaper);
-        let violations_before = self.no_break_violations;
+        let violations_before = self.tally.no_break_violations;
         let start = viewport.start - overscan;
         let limit = viewport.end + overscan;
         for _ in 0..ASK_IN_VIEW_ROUNDS {
@@ -6982,7 +7032,7 @@ impl DocumentLayout {
             }
         }
         let mut item = self.item_at_y(start);
-        pass.first_block = match self.stack[item] {
+        pass.first_block = match self.walk.stack[item] {
             StackItem::Block(index) => index,
             StackItem::Table(t) => self.tables[t]
                 .cells
@@ -6991,12 +7041,12 @@ impl DocumentLayout {
                 .unwrap_or(0),
         };
         let mut end_block = pass.first_block;
-        while item < self.stack.len() {
+        while item < self.walk.stack.len() {
             self.ensure_places();
-            if self.stack_y[item] >= limit {
+            if self.walk.stack_y[item] >= limit {
                 break;
             }
-            match self.stack[item] {
+            match self.walk.stack[item] {
                 StackItem::Block(index) => {
                     if self.slots[index].layout.is_none() {
                         self.ensure_block(doc, index, shaper);
@@ -7032,20 +7082,20 @@ impl DocumentLayout {
             item += 1;
         }
         pass.end_block = end_block;
-        pass.no_break_violations = self.no_break_violations - violations_before;
+        pass.no_break_violations = self.tally.no_break_violations - violations_before;
         self.in_view = Some(pass.first_block..end_block);
         pass
     }
 
     fn blocks_in_band(&mut self, start: f32, limit: f32) -> Range<usize> {
-        if self.stack.is_empty() {
+        if self.walk.stack.is_empty() {
             return 0..0;
         }
         let mut item = self.item_at_y(start);
         let mut first = None;
         let mut end = 0;
-        while item < self.stack.len() && self.stack_y[item] < limit {
-            let blocks = match self.stack[item] {
+        while item < self.walk.stack.len() && self.walk.stack_y[item] < limit {
+            let blocks = match self.walk.stack[item] {
                 StackItem::Block(index) => index..index + 1,
                 StackItem::Table(t) => {
                     let cells = &self.tables[t].cells;
@@ -7102,15 +7152,15 @@ impl DocumentLayout {
     ) -> Vec<(usize, Place, Rc<BlockLayout>)> {
         self.ensure_places();
         let mut out: Vec<(usize, Place, Rc<BlockLayout>)> = Vec::new();
-        if self.stack.is_empty() {
+        if self.walk.stack.is_empty() {
             return out;
         }
         let first = self.item_at_y(viewport.start);
-        for item in first..self.stack.len() {
-            if self.stack_y[item] >= viewport.end {
+        for item in first..self.walk.stack.len() {
+            if self.walk.stack_y[item] >= viewport.end {
                 break;
             }
-            match self.stack[item] {
+            match self.walk.stack[item] {
                 StackItem::Block(index) => {
                     let slot = &self.slots[index];
                     if (slot.hiding.whole && slot.hiding.band.is_none()) || slot.collapsed {
@@ -7154,11 +7204,11 @@ impl DocumentLayout {
     /// [`crate::extension::Host::placeholders`]). Room of no width
     /// is not here.
     pub fn placeholders_in(&mut self, viewport: Range<f32>) -> Vec<PlaceholderBox> {
-        if self.hidden.is_empty() {
+        if self.hide.hidden.is_empty() {
             return Vec::new();
         }
         let mut out = Vec::new();
-        let hidden = self.hidden.clone();
+        let hidden = self.hide.hidden.clone();
         let run_of = |anchor: crate::engine::hidden::PlaceholderAnchor| {
             hidden
                 .placeholders()
@@ -7220,7 +7270,7 @@ impl DocumentLayout {
     /// ([`crate::extension::Host::headers`]). Room of no height is not
     /// here.
     pub fn headers_in(&mut self, viewport: Range<f32>) -> Vec<HeaderBox> {
-        if self.block_parts.is_empty() {
+        if self.registry.block_parts.is_empty() {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -7875,14 +7925,14 @@ impl DocumentLayout {
         y: f32,
         shaper: &dyn Shaper,
     ) -> Option<usize> {
-        if self.inline_views.is_empty() {
+        if self.registry.inline_views.is_empty() {
             return None;
         }
         let (block, layout, offset) = self.character_at_point(doc, x, y, shaper)?;
         let token = layout
             .token(offset)
             .filter(|token| token.paired() && token.placeholders > 0)?;
-        let view = self.inline_views.get(token.id.family())?.clone();
+        let view = self.registry.inline_views.get(token.id.family())?.clone();
         let node = doc.inline(&token.id)?;
         let (row, x0, x1) = layout.atom_box(offset)?;
         let place = self.block_place(block);
@@ -8076,7 +8126,7 @@ impl DocumentLayout {
     /// rule's.
     pub fn gap_boundary_at_point(&mut self, doc: &Document, _x: f32, y: f32) -> Option<usize> {
         self.ensure_places();
-        if self.stack.is_empty() || y.is_nan() {
+        if self.walk.stack.is_empty() || y.is_nan() {
             return None;
         }
         if y < 0.0 {
@@ -8086,13 +8136,13 @@ impl DocumentLayout {
             return Some(self.slots.len());
         }
         let item = self.item_at_y(y);
-        let top = self.stack_y[item];
-        if let StackItem::Block(index) = self.stack[item]
+        let top = self.walk.stack_y[item];
+        if let StackItem::Block(index) = self.walk.stack[item]
             && self.slots[index].hiding.whole
         {
             return None;
         }
-        let (height, gap_after) = match self.stack[item] {
+        let (height, gap_after) = match self.walk.stack[item] {
             StackItem::Block(index) => (
                 self.slots[index].height,
                 self.style_of(
@@ -8142,7 +8192,7 @@ impl DocumentLayout {
     /// the place before it, which moving it there leaves where it is.
     pub fn boundary_at(&mut self, doc: &Document, x: f32, y: f32) -> Option<BoundaryLine> {
         self.ensure_places();
-        if self.stack.is_empty() || x.is_nan() || y.is_nan() {
+        if self.walk.stack.is_empty() || x.is_nan() || y.is_nan() {
             return None;
         }
         for (boundary, top, room, _, _) in self.gap_rooms_placed() {
@@ -8168,13 +8218,13 @@ impl DocumentLayout {
             item + 1
         };
         let before = (0..next).rev().find(|&i| !self.item_collapsed(i));
-        let after = (next..self.stack.len()).find(|&i| !self.item_collapsed(i));
+        let after = (next..self.walk.stack.len()).find(|&i| !self.item_collapsed(i));
         let line_y = match (before, after) {
-            (None, Some(after)) => self.stack_y[after],
+            (None, Some(after)) => self.walk.stack_y[after],
             (Some(before), None) => self.item_box(doc, before).1,
             (Some(before), Some(after)) => {
                 let above = self.item_box(doc, before).1;
-                (above + self.stack_y[after]) / 2.0
+                (above + self.walk.stack_y[after]) / 2.0
             }
             (None, None) => top,
         };
@@ -8222,8 +8272,8 @@ impl DocumentLayout {
     }
 
     fn item_box(&self, doc: &Document, item: usize) -> (f32, f32) {
-        let top = self.stack_y[item];
-        let (height, gap_after) = match self.stack[item] {
+        let top = self.walk.stack_y[item];
+        let (height, gap_after) = match self.walk.stack[item] {
             StackItem::Block(index) => (
                 self.slots[index].height,
                 self.typography
@@ -8259,7 +8309,7 @@ impl DocumentLayout {
     }
 
     fn item_first_block(&self, item: usize) -> usize {
-        match self.stack.get(item) {
+        match self.walk.stack.get(item) {
             Some(StackItem::Block(index)) => *index,
             Some(StackItem::Table(t)) => self.tables[*t]
                 .cells
@@ -8326,7 +8376,7 @@ impl DocumentLayout {
                 .item_trailing(item)
                 .unwrap_or(0.0)
                 .clamp(0.0, height.max(0.0));
-            let bottom = marks_at(&self.node_closes, index)
+            let bottom = marks_at(&self.edges.closes, index)
                 .iter()
                 .map(|&(_, n)| &self.nodes[n])
                 .filter(|node| node.level >= level)
@@ -8355,7 +8405,7 @@ impl DocumentLayout {
             Some(t) => self.tables[t].y,
             None => slot.place.y,
         };
-        marks_at(&self.node_opens, gap.boundary)
+        marks_at(&self.edges.opens, gap.boundary)
             .iter()
             .map(|&(_, n)| &self.nodes[n])
             .filter(|node| node.level >= level)
@@ -8710,6 +8760,7 @@ impl DocumentLayout {
     ) -> Option<(usize, usize)> {
         self.ensure_places();
         let item = self
+            .walk
             .stack
             .iter()
             .position(|i| *i == StackItem::Table(table))?;
@@ -8719,9 +8770,9 @@ impl DocumentLayout {
                 next.checked_sub(1)?
             } else {
                 let after = next + 1;
-                (after < self.stack.len()).then_some(after)?
+                (after < self.walk.stack.len()).then_some(after)?
             };
-            let hidden = match self.stack[next] {
+            let hidden = match self.walk.stack[next] {
                 StackItem::Block(index) => self.slots[index].hiding.whole,
                 StackItem::Table(t) => self.tables[t].hidden,
             };
@@ -8729,7 +8780,7 @@ impl DocumentLayout {
                 break;
             }
         }
-        match self.stack[next] {
+        match self.walk.stack[next] {
             StackItem::Block(index) if up => {
                 let rows = self.ensure_block(doc, index, shaper).rows();
                 Some((index, rows - 1))
@@ -9134,9 +9185,9 @@ impl DocumentLayout {
         if let Some(slot) = self.slots.first_mut()
             && slot.layout.is_some()
         {
-            self.invalidations += 1;
+            self.tally.invalidations += 1;
             slot.layout = None;
-            slot.layout_generation = self.invalidations;
+            slot.layout_generation = self.tally.invalidations;
         }
     }
 
@@ -9181,7 +9232,7 @@ impl DocumentLayout {
         if !(start || end)
             || style.panel
             || self.slots[index].cell.is_some()
-            || self.block_renderers.contains_key(&block.type_name)
+            || self.registry.block_renderers.contains_key(&block.type_name)
         {
             return (0.0, 0.0);
         }
@@ -9817,7 +9868,7 @@ mod empty_hint_tests {
         layout.layout_all(&doc, &shaper);
         assert!(!layout.shows_empty_hint());
         assert_eq!(layout.block_height(0), 0.0);
-        let stamp = layout.invalidations + 1;
+        let stamp = layout.tally.invalidations + 1;
         assert!(!layout.refresh_empty_hint(&doc, stamp));
         assert!(layout.block_layout(0).is_some());
     }
