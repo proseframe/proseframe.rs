@@ -940,6 +940,7 @@ fn assert_typed(
 
 type SeamCalls<'a> = &'a [(Range<usize>, char)];
 type SeamProbes<'a> = &'a [(usize, [&'a str; 4], &'a str)];
+type FixedProbes<'a> = &'a [(usize, &'a str, &'a str)];
 
 fn probe_every_expansion(
     store: &mut dyn Store,
@@ -1060,7 +1061,7 @@ pub fn typing_where_a_later_value_or_clearing_meets_an_earlier_run(store: &mut d
 pub fn typing_where_a_name_changed_expansion_between_calls(store: &mut dyn Store) {
     layout(store);
     let on = || Some(Scalar::Bool(true));
-    let table: &[(Calls<'_>, &[(usize, &str, &str)])] = &[
+    let table: &[(Calls<'_>, FixedProbes<'_>)] = &[
         (
             &[(1..6, on(), Expand::After), (4..6, None, Expand::None)],
             &[
