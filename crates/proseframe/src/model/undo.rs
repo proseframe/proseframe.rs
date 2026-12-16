@@ -212,13 +212,6 @@ pub(crate) enum Step {
         unmarked: bool,
         since: u64,
     },
-    DeleteKey {
-        obj: ObjectId,
-        key: String,
-        old: Value,
-        old_ids: Option<IdTree>,
-        since: u64,
-    },
     HandOn {
         from: ObjectId,
         to: ObjectId,
@@ -266,9 +259,9 @@ pub(crate) enum Step {
     },
 }
 
-fn between(preceded: usize, was: Option<usize>, followed: usize) -> usize {
-    match was {
-        Some(was) if preceded <= followed => was.clamp(preceded, followed),
+fn between(preceded: Option<usize>, was: Option<usize>, followed: usize) -> usize {
+    match (preceded, was) {
+        (Some(preceded), Some(was)) if preceded <= followed => was.clamp(preceded, followed),
         _ => followed,
     }
 }
@@ -615,33 +608,29 @@ impl WrittenSince {
     }
 }
 
+fn name_all<T: std::fmt::Display>(out: &mut HashSet<String>, ids: impl IntoIterator<Item = T>) {
+    out.extend(ids.into_iter().map(|id| id.to_string()));
+}
+
 impl Step {
     fn named_ids(&self, out: &mut HashSet<String>) {
-        let mut name = |id: &str| {
-            out.insert(id.to_owned());
-        };
         match self {
-            Step::InsertText { ids } => ids.iter().for_each(|id| name(id.as_str())),
+            Step::InsertText { ids } => name_all(out, ids),
             Step::Delete {
                 before,
                 after,
                 content,
                 ids,
             } => {
-                before.iter().chain(after).for_each(|id| name(id.as_str()));
-                ids.iter().for_each(|id| name(id.as_str()));
-                for piece in content {
-                    if let Captured::Block { objects, .. } = piece {
-                        objects.iter().for_each(|(_, id)| name(id.as_str()));
-                    }
-                }
+                name_all(out, before.iter().chain(after).chain(ids));
+                let objects = content.iter().flat_map(|piece| match piece {
+                    Captured::Block { objects, .. } => objects.as_slice(),
+                    Captured::Text { .. } => &[],
+                });
+                name_all(out, objects.map(|(_, id)| id));
             }
-            Step::SplitBlock { marker } => name(marker.as_str()),
-            Step::Mark { old, .. } => {
-                for (ids, _) in old {
-                    ids.iter().for_each(|id| name(id.as_str()));
-                }
-            }
+            Step::SplitBlock { marker } => name_all(out, [marker]),
+            Step::Mark { old, .. } => name_all(out, old.iter().flat_map(|(ids, _)| ids)),
             Step::Put {
                 obj,
                 key,
@@ -649,7 +638,7 @@ impl Step {
                 wrote,
                 ..
             } => {
-                name(obj.as_str());
+                name_all(out, [obj]);
                 if is_saved_range_key(key) {
                     let old = match old {
                         Some(Value::Scalar(Scalar::Str(s))) => Some(s),
@@ -659,30 +648,16 @@ impl Step {
                         Some(Entry::Scalar(Scalar::Str(s))) => Some(s),
                         _ => None,
                     };
-                    for value in old.into_iter().chain(wrote) {
-                        cursor_ids(value).for_each(|id| name(&id));
-                    }
-                }
-            }
-            Step::DeleteKey { obj, key, old, .. } => {
-                name(obj.as_str());
-                if let (true, Value::Scalar(Scalar::Str(s))) = (is_saved_range_key(key), old) {
-                    cursor_ids(s).for_each(|id| name(&id));
+                    out.extend(old.into_iter().chain(wrote).flat_map(|s| cursor_ids(s)));
                 }
             }
             Step::HandOn {
                 from, to, objects, ..
             } => {
-                name(from.as_str());
-                name(to.as_str());
-                objects.iter().for_each(|(_, id)| name(id.as_str()));
+                name_all(out, [from, to]);
+                name_all(out, objects.iter().map(|(_, id)| id));
             }
-            Step::Respell { pairs } => {
-                for (old, new) in pairs {
-                    name(old.as_str());
-                    name(new.as_str());
-                }
-            }
+            Step::Respell { pairs } => name_all(out, pairs.iter().flat_map(|(a, b)| [a, b])),
             Step::Moved {
                 pairs,
                 first,
@@ -691,29 +666,18 @@ impl Step {
                 parents,
                 ..
             } => {
-                for (old, new) in pairs {
-                    name(old.as_str());
-                    name(new.as_str());
-                }
-                first
-                    .iter()
-                    .chain(kept)
-                    .chain(end)
-                    .for_each(|id| name(id.as_str()));
-                parents.iter().for_each(|(id, _)| name(id.as_str()));
+                name_all(out, pairs.iter().flat_map(|(a, b)| [a, b]));
+                name_all(out, first.iter().chain(kept).chain(end));
+                name_all(out, parents.iter().map(|(id, _)| id));
             }
             Step::Replaced {
                 gone,
                 written,
                 after,
-            } => gone
-                .iter()
-                .chain(written)
-                .chain(after)
-                .for_each(|id| name(id.as_str())),
+            } => name_all(out, gone.iter().chain(written).chain(after)),
             Step::ListInsert { obj, id } => {
-                name(obj.as_str());
-                name(id.as_str());
+                name_all(out, [obj]);
+                name_all(out, [id]);
             }
             Step::ListDelete {
                 obj,
@@ -722,13 +686,12 @@ impl Step {
                 id,
                 ..
             } => {
-                name(obj.as_str());
-                name(id.as_str());
-                after.iter().chain(before).for_each(|id| name(id.as_str()));
+                name_all(out, [obj]);
+                name_all(out, after.iter().chain(before).chain([id]));
             }
             Step::TextInsert { text, ids } => {
-                name(text.as_str());
-                ids.iter().for_each(|id| name(id.as_str()));
+                name_all(out, [text]);
+                name_all(out, ids);
             }
             Step::TextDelete {
                 text,
@@ -737,12 +700,8 @@ impl Step {
                 ids,
                 ..
             } => {
-                name(text.as_str());
-                before
-                    .iter()
-                    .chain(after)
-                    .chain(ids)
-                    .for_each(|id| name(id.as_str()));
+                name_all(out, [text]);
+                name_all(out, before.iter().chain(after).chain(ids));
             }
         }
     }
@@ -1726,7 +1685,11 @@ impl Document {
             .iter()
             .filter_map(|step| match step {
                 Step::SplitBlock { marker } => Some(marker.clone()),
-                Step::Put { obj, .. } => self
+                Step::Put {
+                    obj,
+                    wrote: Some(_),
+                    ..
+                } => self
                     .store
                     .path_of(obj)?
                     .last()
@@ -2190,11 +2153,14 @@ impl Document {
         self.store.delete_key(obj, At::Key(key))?;
         self.note_store_write();
         self.mirror_map(obj, key);
-        self.journal.push(Step::DeleteKey {
+        self.journal.push(Step::Put {
             obj: obj.clone(),
             key: key.to_owned(),
-            old,
+            old: Some(old),
             old_ids,
+            wrote: None,
+            tree: None,
+            unmarked: false,
             since: self.undo.written.epoch,
         });
         Ok(())
@@ -2307,7 +2273,7 @@ impl Document {
         let rewritten: HashSet<&str> = writes
             .iter()
             .filter_map(|step| match step {
-                Step::Put { key, .. } | Step::DeleteKey { key, .. } => Some(key.as_str()),
+                Step::Put { key, .. } => Some(key.as_str()),
                 _ => None,
             })
             .collect();
@@ -2796,7 +2762,7 @@ impl Document {
         let mut kinds: HashMap<ObjectId, Vec<usize>> = HashMap::new();
         let mut kind_of: HashMap<usize, ObjectId> = HashMap::new();
         for (k, step) in steps.iter().enumerate() {
-            let (Step::Put { obj, key, .. } | Step::DeleteKey { obj, key, .. }) = step else {
+            let Step::Put { obj, key, .. } = step else {
                 continue;
             };
             if handed_back_writes.contains(&k) {
@@ -2869,8 +2835,7 @@ impl Document {
                         ids.last()
                             .and_then(|last| self.store.position(&Cursor::after(last)).ok())
                     });
-                    let pos =
-                        preceded.map_or(followed, |preceded| between(preceded, was, followed));
+                    let pos = between(preceded, was, followed);
                     let Some((content, sources)) = moved_back_content(ids, content, &plans) else {
                         let fresh = match (content.first(), ids.first()) {
                             (Some(Captured::Block { .. }), Some(head))
@@ -2957,16 +2922,9 @@ impl Document {
                     }
                     for (ids, old_value) in old {
                         let positions = self.live_positions(ids)?;
-                        let mut begin = 0;
-                        while begin < positions.len() {
-                            let mut end = begin + 1;
-                            while end < positions.len() && positions[end] == positions[end - 1] + 1
-                            {
-                                end += 1;
-                            }
-                            let range = Range::new(positions[begin], positions[end - 1] + 1);
+                        for run in positions.chunk_by(|a, b| a + 1 == *b) {
+                            let range = Range::new(run[0], run[0] + run.len());
                             self.p_mark(range, name, old_value.clone())?;
-                            begin = end;
                         }
                     }
                 }
@@ -2980,7 +2938,7 @@ impl Document {
                     unmarked,
                     ..
                 } => {
-                    if built_on.contains(&(obj.clone(), key.clone())) {
+                    if wrote.is_some() && built_on.contains(&(obj.clone(), key.clone())) {
                         continue;
                     }
                     let obj = self.aliased_object(obj);
@@ -3074,16 +3032,13 @@ impl Document {
                             .map(|(at, live)| at + usize::from(live)),
                         None => Some(0),
                     };
+                    let len = self.store.list_ids(&obj).len();
                     let followed = match after {
                         Some(after) => self.list_place(&obj, after).map(|(at, _)| at),
-                        None => Some(self.store.list_ids(&obj).len()),
+                        None => Some(len),
                     };
                     let was = self.store.list_position(&obj, &Cursor::after(id)).ok();
-                    let index = match (preceded, followed) {
-                        (Some(preceded), Some(followed)) => between(preceded, was, followed),
-                        (_, Some(at)) | (Some(at), None) => at,
-                        (None, None) => self.store.list_ids(&obj).len(),
-                    };
+                    let index = between(preceded, was, followed.or(preceded).unwrap_or(len));
                     self.p_list_insert(&obj, index, value.clone())?;
                     if let Some(Step::ListInsert { id: fresh, .. }) = self.journal.last() {
                         let fresh = fresh.clone();
@@ -3098,29 +3053,6 @@ impl Document {
                             });
                         }
                     }
-                }
-                Step::DeleteKey {
-                    obj,
-                    key,
-                    old,
-                    old_ids,
-                    since,
-                } => {
-                    let obj = self.aliased_object(obj);
-                    if self.is_inside(&obj, &built_payloads) {
-                        continue;
-                    }
-                    if handed_back_writes.contains(&k) {
-                        self.put_back_key(&obj, key, Some(old), old_ids.as_ref())?;
-                        continue;
-                    }
-                    if let Some(marker) = kind_of.get(&k) {
-                        if self.kind_still_holds(marker, &kinds[marker], steps, &mut kind_holds) {
-                            self.put_back_key(&obj, key, Some(old), old_ids.as_ref())?;
-                        }
-                        continue;
-                    }
-                    self.restore_key(&obj, key, (None, *since), Some(old), old_ids.as_ref())?;
                 }
                 Step::TextInsert { text, ids } => {
                     let text = self.aliased_object(text);
@@ -3137,14 +3069,8 @@ impl Document {
                         }
                     }
                     positions.sort_unstable();
-                    let mut end = positions.len();
-                    while end > 0 {
-                        let mut begin = end - 1;
-                        while begin > 0 && positions[begin - 1] + 1 == positions[begin] {
-                            begin -= 1;
-                        }
-                        self.p_text_splice(&text, positions[begin], end - begin, "")?;
-                        end = begin;
+                    for run in positions.chunk_by(|a, b| a + 1 == *b).rev() {
+                        self.p_text_splice(&text, run[0], run.len(), "")?;
                     }
                 }
                 Step::TextDelete {
@@ -3175,7 +3101,7 @@ impl Document {
                             .text_object_position(&text, &Cursor::after(last))
                             .ok()
                     });
-                    let at = preceded.map_or(at, |preceded| between(preceded, was, at));
+                    let at = between(preceded, was, at);
                     self.p_text_splice(&text, at, 0, deleted)?;
                     if let Some(Step::TextInsert { ids: fresh, .. }) = self.journal.last() {
                         let fresh = fresh.clone();
@@ -3250,15 +3176,9 @@ impl Document {
         }
         let stand_ins: Vec<ElementId> = pairs.iter().map(|(_, new)| new.clone()).collect();
         let live = self.live_indexed(&stand_ins)?;
-        let mut begin = 0;
-        while begin < live.len() {
-            let mut end = begin + 1;
-            while end < live.len() && live[end].0 == live[end - 1].0 + 1 {
-                end += 1;
-            }
-            let run: String = live[begin..end].iter().map(|&(_, i)| letters[i]).collect();
-            self.respell_in_place(live[begin].0, &run)?;
-            begin = end;
+        for run in live.chunk_by(|a, b| a.0 + 1 == b.0) {
+            let text: String = run.iter().map(|&(_, i)| letters[i]).collect();
+            self.respell_in_place(run[0].0, &text)?;
         }
         Ok(())
     }
@@ -3457,14 +3377,8 @@ impl Document {
     }
 
     fn delete_runs(&mut self, positions: &[usize]) -> Result<()> {
-        let mut end = positions.len();
-        while end > 0 {
-            let mut begin = end - 1;
-            while begin > 0 && positions[begin - 1] + 1 == positions[begin] {
-                begin -= 1;
-            }
-            self.p_delete(positions[begin], end - begin)?;
-            end = begin;
+        for run in positions.chunk_by(|a, b| a + 1 == *b).rev() {
+            self.p_delete(run[0], run.len())?;
         }
         Ok(())
     }
@@ -3585,9 +3499,7 @@ impl Document {
                 continue;
             }
             let last = steps.iter().rev().find(|step| match step {
-                Step::Put { obj: o, key: k, .. } | Step::DeleteKey { obj: o, key: k, .. } => {
-                    o == obj && k == key
-                }
+                Step::Put { obj: o, key: k, .. } => o == obj && k == key,
                 _ => false,
             });
             let payload_built_on = match last {
@@ -3596,7 +3508,6 @@ impl Document {
                 }) => {
                     !self.payload_still_as_written(&now, key, wrote.as_ref(), tree.as_ref(), *since)
                 }
-                Some(Step::DeleteKey { since, .. }) => !self.still_holds(&now, key, None, *since),
                 _ => false,
             };
             let (marked_at, ids) = marked
@@ -3795,9 +3706,6 @@ impl Document {
                     since,
                     ..
                 } => (obj, key.as_str(), wrote.as_ref(), *since),
-                Step::DeleteKey {
-                    obj, key, since, ..
-                } => (obj, key.as_str(), None, *since),
                 _ => continue,
             };
             since = since.min(at);
@@ -3937,9 +3845,7 @@ impl Document {
         let at = self.undo.written.epoch + 1;
         for step in steps {
             let (obj, key) = match step {
-                Step::Put { obj, key, .. } | Step::DeleteKey { obj, key, .. } => {
-                    (obj, Some(key.as_str()))
-                }
+                Step::Put { obj, key, .. } => (obj, Some(key.as_str())),
                 Step::ListInsert { obj, .. }
                 | Step::ListDelete { obj, .. }
                 | Step::TextInsert { text: obj, .. }
@@ -3986,10 +3892,9 @@ impl Document {
             .chain(&self.undo.redo)
             .flat_map(|entry| &entry.steps)
             .filter_map(|step| match step {
-                Step::Put { since, .. }
-                | Step::DeleteKey { since, .. }
-                | Step::Mark { since, .. }
-                | Step::Moved { since, .. } => Some(*since),
+                Step::Put { since, .. } | Step::Mark { since, .. } | Step::Moved { since, .. } => {
+                    Some(*since)
+                }
                 _ => None,
             })
             .min();

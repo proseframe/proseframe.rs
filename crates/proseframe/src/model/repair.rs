@@ -384,7 +384,7 @@ impl Document {
     fn wrote_table_lines(&self) -> bool {
         self.journal.iter().any(|step| match step {
             Step::ListInsert { .. } | Step::ListDelete { .. } => true,
-            Step::Put { key, .. } | Step::DeleteKey { key, .. } => {
+            Step::Put { key, .. } => {
                 TableId::parse(key).is_some() || key == ROWS_KEY || key == COLS_KEY
             }
             _ => false,
