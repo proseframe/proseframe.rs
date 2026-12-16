@@ -51,7 +51,7 @@ use crate::view::frame::FrameStats;
 /// ([`CaretStyle::blink_interval`](crate::view::typography::CaretStyle::blink_interval)).
 ///
 /// [`CaretBlink::Steady`] holds every caret steady and asks for no blink
-/// frames ([`FrontEnd::set_caret_steady`]): a host's "don't blink the
+/// frames ([`FrontEnd::set_caret_steady`](crate::adapter::front_end::FrontEnd::set_caret_steady)): a host's "don't blink the
 /// caret" preference, or a headless capture or test that must not depend
 /// on where in the blink its frame lands. A view reads it when it renders,
 /// so set it before the windows open (or notify the views after).
@@ -112,11 +112,11 @@ pub enum EditorEvent {
     /// [`EditorEvent::Changed`] it also caused.
     Failed(Rc<crate::model::ModelError>),
     /// The view's height changed, while it fits its content
-    /// ([`FrontEnd::set_sizing`]): the new height, padding included, so
+    /// ([`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)): the new height, padding included, so
     /// a host that places what is around the view itself (the rows under
     /// a note box) can move it. Once per change, after the frame drawn at
     /// that height, and once for the first frame
-    /// ([`FrontEnd::take_height_change`]). A host whose GPUI layout holds
+    /// ([`FrontEnd::take_height_change`](crate::adapter::front_end::FrontEnd::take_height_change)). A host whose GPUI layout holds
     /// the view needs none of this: the view's element already asks for
     /// that height in the same frame.
     ///
@@ -132,7 +132,7 @@ pub enum EditorEvent {
     HeightChanged(Pixels),
     /// The height the view comes to rest at changed, while it fits its
     /// content and the motion of hiding and showing is on
-    /// ([`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow), [`FrontEnd::take_settled_height_change`]):
+    /// ([`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow), [`FrontEnd::take_settled_height_change`](crate::adapter::front_end::FrontEnd::take_settled_height_change)):
     /// when a motion starts, the height it ends at, announced once beside
     /// the [`EditorEvent::HeightChanged`] of every frame it draws on the
     /// way; and a height that changes without a motion (an edit that adds
@@ -173,7 +173,7 @@ pub enum EditorEvent {
     /// A gesture's autoscroll asks the host's scroller to scroll by `dy`
     /// pixels (positive down), while the view fits its content and cannot
     /// scroll itself, as it can only at its maximum height
-    /// ([`crate::extension::Gesture`], [`FrontEnd::set_sizing`]):
+    /// ([`crate::extension::Gesture`], [`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)):
     /// announced at each step while the pointer is held near the view's
     /// visible edge. The gesture's owner hears where the pointer is on
     /// the page once the host has scrolled.
@@ -212,7 +212,7 @@ impl EventEmitter<EditorEvent> for EditorView {}
 /// The editor view.
 ///
 /// Everything a view carries between events that is not GPUI's is the
-/// [`FrontEnd`] it dereferences to, as every front end over
+/// [`FrontEnd`](crate::adapter::front_end::FrontEnd) it dereferences to, as every front end over
 /// [`crate::view`] does: `view.editable`, `view.input`, `view.theme`,
 /// `view.extensions`, `view.extension::<E>()`, `view.accepts_input()`.
 /// Handing input to the extensions runs a hand-over
@@ -618,7 +618,7 @@ impl EditorView {
     /// the given shaper, drawing nothing ([`Bound::measure`](crate::adapter::front_end::Bound::measure); headless use
     /// and tests, the element measures with the window's shaper when GPUI
     /// asks for its size). Kept between the bounds of
-    /// [`FrontEnd::sizing`]; unbounded while the view fills its host.
+    /// [`FrontEnd::sizing`](crate::adapter::front_end::FrontEnd::sizing); unbounded while the view fills its host.
     #[cfg(feature = "internals")]
     pub fn measure_with(
         &mut self,
@@ -994,7 +994,7 @@ impl EditorView {
     /// The height the view takes at `width` fitted to its content, drawing
     /// nothing: shaped by the window's text system in the fonts, theme and
     /// scale the view's next frame takes from the window, kept between the
-    /// bounds of [`FrontEnd::sizing`] (unbounded while the view fills its
+    /// bounds of [`FrontEnd::sizing`](crate::adapter::front_end::FrontEnd::sizing) (unbounded while the view fills its
     /// host). What a host asks to lay out around a note before it is on
     /// screen, or to size one it shows read-only; the element asks the
     /// same of GPUI's layout every frame.
