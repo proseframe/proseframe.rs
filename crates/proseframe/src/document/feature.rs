@@ -18,8 +18,6 @@ use crate::view::extension::BlockParts;
 use crate::view::inline::InlineNodeView;
 use crate::view::{BlockRenderer, Extension, InlineRenderer, Look, TextColors};
 
-pub(crate) type FeatureCommand = dyn Fn(&mut Edit<'_>, &CommandArgs) -> Result<CommandStep, Error>;
-
 type MakePlugin = Rc<dyn Fn() -> Box<dyn Hooks>>;
 type MakeExtension = Rc<dyn Fn() -> Box<dyn Extension>>;
 
@@ -61,8 +59,7 @@ pub struct Feature {
     blocks: Vec<BlockSpec>,
     marks: Vec<(MarkSpec, Look)>,
     codecs: Vec<(String, Rc<dyn InstanceCodec>)>,
-    commands: Vec<(CommandSpec, Rc<FeatureCommand>)>,
-    engine_commands: Vec<(CommandSpec, Rc<CustomCommand>)>,
+    commands: Vec<(CommandSpec, Rc<CustomCommand>)>,
     keys: Vec<(String, Command)>,
     input_rules: Vec<InputRule>,
     plugins: Vec<(&'static str, MakePlugin)>,
@@ -114,7 +111,6 @@ impl Feature {
             marks: Vec::new(),
             codecs: Vec::new(),
             commands: Vec::new(),
-            engine_commands: Vec::new(),
             keys: Vec::new(),
             input_rules: Vec::new(),
             plugins: Vec::new(),
@@ -188,12 +184,13 @@ impl Feature {
     /// the command's Undo entry; an error rolls the command back.
     #[must_use]
     pub fn command(
-        mut self,
+        self,
         spec: CommandSpec,
         run: impl Fn(&mut Edit<'_>, &CommandArgs) -> Result<CommandStep, Error> + 'static,
     ) -> Feature {
-        self.commands.push((spec, Rc::new(run)));
-        self
+        self.engine_command(spec, move |editor: &mut Editor, args: &CommandArgs| {
+            run(&mut Edit::new(editor), args).map_err(model_error)
+        })
     }
 
     pub(crate) fn engine_command(
@@ -201,7 +198,7 @@ impl Feature {
         spec: CommandSpec,
         run: impl Fn(&mut Editor, &CommandArgs) -> crate::model::Result<CommandStep> + 'static,
     ) -> Feature {
-        self.engine_commands.push((spec, Rc::new(run)));
+        self.commands.push((spec, Rc::new(run)));
         self
     }
 
@@ -332,11 +329,6 @@ impl Feature {
         out.extend(self.codecs.iter().map(|(f, _)| ("codec", f.clone())));
         out.extend(
             self.commands
-                .iter()
-                .map(|(c, _)| ("command", c.name().to_owned())),
-        );
-        out.extend(
-            self.engine_commands
                 .iter()
                 .map(|(c, _)| ("command", c.name().to_owned())),
         );
@@ -884,18 +876,6 @@ impl Placed {
             self.rules.push(rule.name().to_owned());
         }
         for (spec, run) in &feature.commands {
-            let run = run.clone();
-            editor
-                .register(
-                    spec.clone(),
-                    move |editor: &mut Editor, args: &CommandArgs| {
-                        run(&mut Edit::new(editor), args).map_err(model_error)
-                    },
-                )
-                .map_err(|_| taken(spec.name()))?;
-            self.commands.push(spec.name().to_owned());
-        }
-        for (spec, run) in &feature.engine_commands {
             let run = run.clone();
             editor
                 .register(
