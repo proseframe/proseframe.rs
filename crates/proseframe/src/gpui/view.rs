@@ -32,8 +32,6 @@ use crate::gpui::painter::to_window_rect;
 use crate::gpui::shaper::{GpuiShaper, PaintShaper};
 use crate::gpui::toolkit::{GpuiClipboard, GpuiPlatform, GpuiSurface, PlanSurface};
 use crate::view::a11y::{self as view_a11y, TextRunNode};
-#[cfg(all(test, feature = "gpui"))]
-use crate::view::accessible::A11ySnapshot;
 use crate::view::editing::EditState;
 use crate::view::extension::{CursorIcon, PointerKind};
 use crate::view::fit::Sizing;
@@ -750,19 +748,6 @@ impl EditorView {
     #[doc(hidden)]
     pub fn exposed_text_runs(&self) -> Vec<TextRunNode> {
         view_a11y::text_runs(&self.last_exposed)
-    }
-
-    #[cfg(all(test, feature = "gpui"))]
-    pub(crate) fn exposed_accessible(&mut self) -> Accessible {
-        let blocks = self.last_exposed.clone();
-        let snapshot: A11ySnapshot = self
-            .view
-            .with_bound(|bound| bound.a11y_snapshot(&blocks, (0.0, 0.0)));
-        Accessible {
-            snapshot,
-            node: self.view.front_end().a11y_node(),
-            placeholder: None,
-        }
     }
 
     fn to_document(&self, p: Point<Pixels>) -> Option<(f32, f32)> {

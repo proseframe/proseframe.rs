@@ -4,6 +4,8 @@ use crate::proptest_config;
 mod view_rig;
 
 mod a11y_text;
+#[cfg(any(feature = "egui", feature = "gpui-crates"))]
+mod a11y_tree;
 mod alignment;
 mod blink;
 mod block_drag;

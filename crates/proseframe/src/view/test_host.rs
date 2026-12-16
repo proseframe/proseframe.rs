@@ -305,13 +305,13 @@ impl TestHost {
     fn frame(
         &mut self,
         accessible: bool,
-    ) -> (Vec<Drawn>, Option<crate::view::accessible::A11ySnapshot>) {
+    ) -> (Vec<Drawn>, Option<crate::adapter::front_end::Accessible>) {
         let mut area = Area::new((0.0, 0.0), self.size);
         area.still = true;
         area.accessible = accessible;
         let mut surface = Recording::new(self.core.theme());
         let (painted, _) = self.door(true, |seam, b, kit| seam.frame(b, area, kit, &mut surface));
-        (surface.into_log(), painted.accessible.map(|a| a.snapshot))
+        (surface.into_log(), painted.accessible)
     }
 
     /// The image of `node` ([`DocumentLayout::node_image`]) drawn where
@@ -374,7 +374,24 @@ impl TestHost {
     /// front end builds them ([`Bound::a11y_snapshot`]), placed at the
     /// window's `(0, 0)`.
     pub fn a11y_snapshot(&mut self) -> crate::view::accessible::A11ySnapshot {
-        self.frame(true).1.unwrap_or_default()
+        self.frame(true).1.map(|a| a.snapshot).unwrap_or_default()
+    }
+
+    /// One frame's accessibility tree, as a toolkit's adapter builds it
+    /// ([`crate::adapter::front_end::Accessible::tree`]): the editor's node
+    /// labeled `label`, the rest with the ids `id` gives their keys.
+    #[cfg(any(feature = "egui", feature = "gpui-crates"))]
+    #[cfg_attr(docsrs, doc(cfg(any(feature = "egui", feature = "gpui-crates"))))]
+    pub fn accessibility(
+        &mut self,
+        label: &str,
+        scale: f32,
+        id: &dyn Fn(u64) -> accesskit::NodeId,
+    ) -> crate::adapter::front_end::Tree {
+        self.frame(true)
+            .1
+            .expect("a frame asked for its accessibility")
+            .tree(label, scale, id)
     }
 
     /// [`Self::a11y_snapshot`] with no block laid out: every block read
