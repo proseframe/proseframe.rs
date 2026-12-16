@@ -11,6 +11,7 @@ use proseframe::engine::hidden::{HiddenRange, HiddenText};
 use proseframe::gpui::shaper::GpuiShaper;
 use proseframe::gpui::{EditorEvent, EditorView};
 use proseframe::model::Contents;
+use proseframe::view::Drawn;
 use proseframe::view::clock::ManualClock;
 use proseframe::view::fit::{FitContent, Sizing};
 use proseframe::view::reflow::BlockRole;
@@ -129,21 +130,26 @@ impl Rig<'_> {
                     origin: point(px(0.0), px(0.0)),
                     size: size(px(WIDTH), px(600.0)),
                 };
-                let prepaint = view.prepaint_with(bounds, Theme::light(), &shaper, true);
+                let theme = Theme::light();
+                let drawn = view.draw_with(bounds, theme, &shaper, true);
+                let glyphs: Vec<(f32, f32, f32)> = drawn
+                    .iter()
+                    .filter_map(|d| match d {
+                        Drawn::Glyph { at, opacity, .. } => Some((at.0, at.1, *opacity)),
+                        _ => None,
+                    })
+                    .collect();
+                let filled = |color| drawn.iter().any(|d| d.fill() == Some(color));
                 Seen {
-                    glyphs: prepaint
-                        .reflow
-                        .as_ref()
-                        .map(|r| r.glyphs.iter().map(|g| (g.x, g.y, g.opacity)).collect()),
-                    fading: prepaint.reflow.as_ref().map_or(0, |r| {
-                        r.reflow
-                            .blocks
+                    glyphs: (!glyphs.is_empty()).then_some(glyphs),
+                    fading: view.style().reflow().current().map_or(0, |r| {
+                        r.blocks
                             .iter()
                             .filter(|b| matches!(b.role, BlockRole::FadesIn | BlockRole::FadesOut))
                             .count()
                     }),
-                    caret: prepaint.caret.is_some(),
-                    selection: !prepaint.selection.is_empty(),
+                    caret: filled(theme.caret),
+                    selection: filled(theme.selection),
                 }
             })
         })

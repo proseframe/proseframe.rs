@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::document::Backend;
-use crate::engine::{Command, Editor, Keystroke, Outcome};
+use crate::engine::{Command, Editor, Outcome};
 use crate::model::Range;
 use crate::model::{Place, TextRange};
 #[cfg(feature = "gpui")]
@@ -40,16 +40,11 @@ use crate::view::a11y::{self as view_a11y, TextRunNode};
 use crate::view::accessible::A11ySnapshot;
 use crate::view::clock::Clock;
 use crate::view::editing::EditState;
-use crate::view::extension::{
-    BlockRenderer, CursorIcon, Dispatch, Frame, InputOwner, PointerInput, PointerKind,
-};
+use crate::view::extension::{BlockRenderer, CursorIcon, InputOwner, PointerKind};
 use crate::view::fit::Sizing;
 use crate::view::front_end::{Bound, FrontEnd};
 use crate::view::ime;
 use crate::view::layout::{BlockLayout, DocumentLayout, Rect};
-use crate::view::paint;
-#[cfg(feature = "reflow")]
-use crate::view::reflow::ReflowFrame;
 use crate::view::seam::PartKey;
 use crate::view::shaper::Shaper;
 use crate::view::theme::Theme;
@@ -556,48 +551,11 @@ impl EditorView {
         })
     }
 
-    crate::model::pub_for_testing! {
-        #[cfg_attr(not(feature = "testing"), allow(dead_code, reason = "a headless twin for tests"))]
-        fn pointer_event(&mut self, input: PointerInput, shaper: &dyn Shaper) -> Dispatch {
-            let posture = self.view.front_end().posture();
-            self.bound(|bound| {
-                let (control, parts, session) = bound.split(shaper);
-                control.pointer_event(input, parts, session, posture)
-            })
-        }
-
-        #[cfg_attr(not(feature = "testing"), allow(dead_code, reason = "a headless twin for tests"))]
-        fn dispatch_key(&mut self, key: &Keystroke, shaper: &dyn Shaper) -> Dispatch {
-            let posture = self.view.front_end().posture();
-            self.bound(|bound| {
-                let (control, parts, session) = bound.split(shaper);
-                control.dispatch_key(key, parts, session, posture)
-            })
-        }
-    }
-
     crate::model::pub_for_internals! {
         #[cfg_attr(not(feature = "internals"), allow(dead_code, reason = "a reach-in for tests"))]
         fn edit_state(&self) -> &EditState {
             self.view.front_end().edit_state()
         }
-    }
-
-    #[cfg_attr(
-        not(feature = "internals"),
-        allow(dead_code, reason = "a reach-in for tests")
-    )]
-    pub(crate) fn insert_from_input(
-        &mut self,
-        range_utf16: Option<StdRange<usize>>,
-        text: &str,
-    ) -> bool {
-        self.view
-            .mount
-            .bind(&mut self.view.core, &mut self.view.layout, |bound| {
-                bound.insert_from_input(range_utf16, text)
-            })
-            .unwrap_or_default()
     }
 
     fn shaper<'a>(&self, window: &'a Window) -> GpuiShaper<'a> {
@@ -914,7 +872,7 @@ impl EditorView {
     /// ([`ViewStyleMut::set_replay_unchanged`](crate::gpui::ViewStyleMut::set_replay_unchanged)). Empty when the last frame
     /// was painted whole (replay off, or text moving).
     #[cfg(feature = "testing")]
-    pub fn painted_parts(&self) -> &[(paint::Part, bool)] {
+    pub fn painted_parts(&self) -> &[(crate::view::paint::Part, bool)] {
         &self.replay.painted
     }
 
@@ -1371,6 +1329,15 @@ impl EditorView {
         let mut plan = PlanSurface::default();
         let (framed, platform) =
             self.door(window, cx, |view, kit| view.frame(area, kit, &mut plan));
+        self.took(&framed);
+        Framing {
+            framed,
+            platform,
+            parts: plan.parts,
+        }
+    }
+
+    fn took(&mut self, framed: &Framed) {
         self.shown = self.generation();
         let origin = framed.origin;
         self.last_exposed = self
@@ -1399,86 +1366,6 @@ impl EditorView {
             self.host_scroll = framed.host_scroll;
         }
         self.last_nodes.clone_from(&framed.nodes);
-        Framing {
-            framed,
-            platform,
-            parts: plan.parts,
-        }
-    }
-
-    crate::model::pub_for_testing! {
-        #[cfg_attr(not(feature = "testing"), allow(dead_code, reason = "a headless frame for tests"))]
-        fn prepaint_with(
-            &mut self,
-            bounds: Bounds<Pixels>,
-            theme: Theme,
-            shaper: &dyn Shaper,
-            focused: bool,
-        ) -> Prepaint {
-            self.view.front_end_mut().set_theme(theme);
-            self.view.front_end_mut().set_focused(focused);
-            self.bounds = Some(bounds);
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            let at = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-            #[cfg_attr(
-                not(feature = "reflow"),
-                expect(unused_mut, reason = "the motion takes its frame out")
-            )]
-            let (mut prepared, origin) = self.bound(|bound| {
-                let prepared = bound.prepare(shaper, (width, height));
-                let origin = bound.place(at, width, prepared.viewport);
-                (prepared, origin)
-            });
-            self.shown = self.generation();
-            #[cfg(feature = "reflow")]
-            let reflow = prepared.reflow.take();
-            if prepared.host_reveal.is_some() {
-                self.host_reveal = prepared.host_reveal;
-            }
-            let to_window = |r: Rect| to_window_rect(r, origin);
-            let blocks: Vec<(usize, (f32, f32), Rc<BlockLayout>)> = prepared
-                .blocks
-                .iter()
-                .map(|(i, (x, y), layout)| (*i, (origin.0 + x, origin.1 + y), layout.clone()))
-                .collect();
-            self.last_exposed = blocks.clone();
-            let paint::Decorations {
-                selection,
-                caret,
-                selected_atoms,
-                ..
-            } = prepared.decorations;
-            #[cfg(feature = "reflow")]
-            let nodes = match &reflow {
-                Some(motion) => motion.nodes.clone(),
-                None => prepared.nodes,
-            };
-            #[cfg(not(feature = "reflow"))]
-            let nodes = prepared.nodes;
-            self.last_nodes.clone_from(&nodes);
-            #[cfg(feature = "reflow")]
-            let (selection, caret, selected_atoms) = if reflow.is_some() {
-                (Vec::new(), None, Vec::new())
-            } else {
-                (selection, caret, selected_atoms)
-            };
-            Prepaint {
-                steps: prepared.steps,
-                blocks,
-                theme,
-                typography: self.view.typography().clone(),
-                selection: selection.into_iter().map(to_window).collect(),
-                selected_atoms,
-                decorations: prepared.annotations,
-                caret: caret.map(to_window),
-                frame: prepared.frame,
-                nodes,
-                origin,
-                #[cfg(feature = "reflow")]
-                reflow,
-            }
-        }
     }
 
     /// One frame drawn headless into a list, in paint order: every
@@ -1517,8 +1404,7 @@ impl EditorView {
             platform: &mut platform,
         };
         let framed = self.view.frame(area, &mut kit, &mut surface);
-        self.shown = self.generation();
-        self.last_nodes.clone_from(&framed.nodes);
+        self.took(&framed);
         surface.into_log()
     }
 }
@@ -1735,7 +1621,6 @@ impl Render for EditorView {
         if self.hosting.subscriptions.is_empty() {
             self.hosting.subscriptions = Self::hosted_focus_listeners(&focus, window, cx);
         }
-        let label = self.a11y_label.clone();
         let cursor = to_cursor_style(self.cursor);
         let root = div().id("editor-document");
         let root = match self.view.front_end().sizing() {
@@ -1753,8 +1638,11 @@ impl Render for EditorView {
             root
         };
         #[cfg(feature = "gpui")]
-        let root = self.accessible(root, &label, window, cx);
-        root.child(EditorElement::new(cx.entity(), label))
+        let root = {
+            let label = self.a11y_label.clone();
+            self.accessible(root, &label, window, cx)
+        };
+        root.child(EditorElement::new(cx.entity()))
     }
 }
 
@@ -1869,77 +1757,11 @@ fn push_tree(
 #[derive(Debug)]
 pub(crate) struct EditorElement {
     view: Entity<EditorView>,
-    #[cfg_attr(not(feature = "gpui"), allow(dead_code))]
-    a11y_label: String,
 }
 
 impl EditorElement {
-    pub(crate) fn new(view: Entity<EditorView>, a11y_label: impl Into<String>) -> EditorElement {
-        EditorElement {
-            view,
-            a11y_label: a11y_label.into(),
-        }
-    }
-}
-
-crate::model::pub_for_testing_item! {
-    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
-    /// What a frame would draw, prepared headless ([`EditorView::prepaint_with`]),
-    /// in window coordinates: for a test that reads a frame without a window
-    /// to paint into.
-    #[derive(Debug)]
-    pub struct Prepaint {
-        /// What the view itself draws this frame, in document space and in
-        /// order ([`crate::adapter::front_end::paint`]). Every field below that carries
-        /// geometry is one of these steps in window coordinates, kept for
-        /// the consumers that read them.
-        pub steps: Vec<paint::Step>,
-        /// The exposed blocks: index, window origin, layout.
-        pub blocks: Vec<(usize, (f32, f32), Rc<BlockLayout>)>,
-        /// The colors in effect.
-        pub theme: Theme,
-        /// The typography in effect (what a [`BlockRenderer`] is told).
-        pub typography: Typography,
-        /// Selection rectangles (empty when collapsed, or while the view does
-        /// not accept input).
-        pub selection: Vec<Bounds<Pixels>>,
-        /// The inline atoms the selection covers, as `(block, character
-        /// offset)`. The selection quad goes under the text and an atom's
-        /// chip goes over it, so the chip is what has to show the selection
-        /// ([`crate::extension::AtomInfo::selected`]).
-        ///
-        /// Empty while the view does not accept input, as `selection` is:
-        /// the engine's selection may be set then but is not drawn, so a chip
-        /// inside it does not highlight either.
-        pub selected_atoms: Vec<(usize, usize)>,
-        /// The range annotations on screen of the kinds the extensions draw,
-        /// in document order, each with the rows it covers in document
-        /// space: what every extension's `Canvas` carries this frame.
-        ///
-        /// Empty unless an installed bundle draws the kind
-        /// (`DocumentLayout::draw_annotations`), because the view draws
-        /// nothing for an annotation on its own. Public so a headless test
-        /// can assert the geometry without a window to paint into.
-        pub decorations: Vec<crate::view::frame::MeasuredAnnotation>,
-        /// The caret bar (`None` for a range selection, or while the view does
-        /// not accept input).
-        pub caret: Option<Bounds<Pixels>>,
-        /// The frame as the extension sees it.
-        pub frame: Frame,
-        /// The nodes a view is registered for that the frame exposes, in
-        /// **document space** ([`crate::extension::frame::Prepared::nodes`]; while
-        /// text moves, where the motion has them): what the node views paint
-        /// and what the element hosts their live elements for.
-        pub nodes: Vec<crate::view::node::ExposedNode>,
-        /// Window coordinates of document-space `(0, 0)`.
-        pub origin: (f32, f32),
-        /// While text moves after a change of what is hidden
-        /// ([`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow)): the motion at this frame
-        /// ([`crate::extension::frame::Prepared::reflow`]).
-        /// The caret, the selection and the selected atoms are empty then.
-        #[cfg(feature = "reflow")]
-        #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
-        pub reflow: Option<ReflowFrame>,
+    pub(crate) fn new(view: Entity<EditorView>) -> EditorElement {
+        EditorElement { view }
     }
 }
 
@@ -2229,24 +2051,6 @@ impl Element for EditorElement {
                 });
             }
         });
-    }
-
-    #[cfg(feature = "gpui")]
-    fn a11y_role(&self) -> Option<Role> {
-        None
-    }
-
-    #[cfg(feature = "gpui")]
-    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
-        node.set_label(self.a11y_label.clone());
-    }
-
-    #[cfg(feature = "gpui")]
-    fn a11y_synthetic_children(
-        &mut self,
-        _prepaint: &mut Drawing,
-        _builder: &mut A11ySubtreeBuilder,
-    ) {
     }
 }
 

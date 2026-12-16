@@ -1,11 +1,9 @@
 use std::rc::Rc;
 
-use gpui::{AppContext, Bounds, TestAppContext, point, px, size};
+use gpui::{AppContext, IntoElement, TestAppContext, point, px, size};
 use proseframe::engine::SurfaceConfig;
 use proseframe::engine::hidden::{HiddenRange, HiddenText};
-use proseframe::gpui::shaper::GpuiShaper;
 use proseframe::model::{Contents, testing};
-use proseframe::view::Theme;
 use proseframe::view::clock::ManualClock;
 use proseframe::view::typography::Typography;
 
@@ -31,22 +29,18 @@ fn the_exposed_runs_read_around_hidden_text(cx: &mut TestAppContext) {
     let window = cx.add_empty_window();
     let view =
         window.update(|_, cx| cx.new(|cx| crate::mounted::view(&doc, typography.clone(), cx)));
-    let values = window.update(|window, cx| {
-        let shaper = GpuiShaper {
-            window,
-            typography: typography.clone(),
-        };
-        view.update(cx, |view, _| {
-            let bounds = Bounds {
-                origin: point(px(0.0), px(0.0)),
-                size: size(px(600.0), px(400.0)),
-            };
-            view.prepaint_with(bounds, Theme::light(), &shaper, true);
-            view.exposed_text_runs()
-                .into_iter()
-                .map(|run| run.value)
-                .collect::<Vec<String>>()
-        })
+    let drawn = view.clone();
+    window.draw(
+        point(px(0.0), px(0.0)),
+        size(px(600.0), px(400.0)),
+        move |_, _| drawn.into_any_element(),
+    );
+    let values = window.update(|_, cx| {
+        view.read(cx)
+            .exposed_text_runs()
+            .into_iter()
+            .map(|run| run.value)
+            .collect::<Vec<String>>()
     });
     assert_eq!(values, vec!["so ".to_owned(), "we went".to_owned()]);
 }

@@ -58,7 +58,7 @@ fn the_views_pointer_is_gpuis_cursor(cx: &mut TestAppContext) {
         assert_eq!(view.style().cursor_style(), CursorStyle::Arrow);
         doc.add_feature(Feature::new("pointing").extension(|| Pointing(CursorIcon::PointingHand)))
             .unwrap();
-        view.prepaint_with(bounds(), Theme::light(), &SHAPER, true);
+        view.draw_with(bounds(), Theme::light(), &SHAPER, true);
         assert_eq!(view.style().cursor_style(), CursorStyle::PointingHand);
     });
 }
@@ -88,7 +88,7 @@ fn the_host_can_ask_the_next_frame_to_reveal_a_range(cx: &mut TestAppContext) {
     let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     let (doc, view) = view_over(cx, &refs);
     view.update(cx, |view, _| {
-        view.prepaint_with(bounds(), Theme::light(), &SHAPER, true);
+        view.draw_with(bounds(), Theme::light(), &SHAPER, true);
         let (far, place) = crate::mounted::model(&doc, |d| {
             let far = d.block(50).unwrap().range;
             let far = Range::new(far.start + 1, far.end);
@@ -97,7 +97,7 @@ fn the_host_can_ask_the_next_frame_to_reveal_a_range(cx: &mut TestAppContext) {
         view.reveal(&place).unwrap();
         assert_eq!(view.scroll_y(), 0.0, "not before the frame");
 
-        view.prepaint_with(bounds(), Theme::light(), &SHAPER, true);
+        view.draw_with(bounds(), Theme::light(), &SHAPER, true);
         let rects = view.glyph_rects_for_range_with(far, &SHAPER);
         let v_top = view.scroll_y() - typography().padding;
         assert!(
@@ -118,8 +118,8 @@ fn the_view_answers_a_hosts_geometry_queries_with_a_given_shaper(cx: &mut TestAp
     );
     view.update(cx, |view, _| {
         assert_eq!(view.document_origin(), None, "no frame yet");
-        view.prepaint_with(bounds(), Theme::default(), &SHAPER, true);
-        assert_eq!(view.document_origin(), Some(point(px(40.0), px(40.0))));
+        view.draw_with(bounds(), Theme::default(), &SHAPER, true);
+        assert_eq!(view.document_origin(), Some(point(px(0.0), px(0.0))));
         let (position, _) = view.hit_test_with(38.0, 5.0, &SHAPER);
         assert_eq!(
             position,

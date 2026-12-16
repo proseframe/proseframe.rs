@@ -210,8 +210,7 @@ pub enum PointerKind {
 }
 
 /// A pointer event as the window delivers it, before the view resolves
-/// it against the layout. The headless entry point
-/// `EditorView::pointer_event` takes one.
+/// it against the layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct PointerInput {

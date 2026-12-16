@@ -1,4 +1,3 @@
-use std::ops::Range as StdRange;
 use std::rc::Rc;
 
 use gpui::{Bounds, Context, CursorStyle, Pixels, Point, Rgba, Window, WindowAppearance};
@@ -578,9 +577,8 @@ impl ViewGeometry for EditorView {
     }
 }
 
-/// The front end a view keeps, reached whole ([`FrontEnd`]), and the input
-/// method's text with no window: what a test reads and drives beside the
-/// view's own calls. A host reaches an extension through
+/// The front end a view keeps, reached whole ([`FrontEnd`]): what a test
+/// reads and drives beside the view's own calls. A host reaches an extension through
 /// [`EditorView::extension`] and [`EditorView::extension_mut`], and the
 /// view's settings through [`EditorView::style`] and
 /// [`EditorView::style_mut`].
@@ -595,12 +593,6 @@ pub trait ViewFrontEnd {
 
     /// The front end the view keeps, to change.
     fn front_end_mut(&mut self) -> &mut FrontEnd;
-
-    /// Text arriving from the platform input method (typing, a dead key's
-    /// composed character, an IME commit), optionally replacing a UTF-16
-    /// range of the caret's block. Ignored, returning `false`, unless the
-    /// view accepts input.
-    fn insert_from_input(&mut self, range_utf16: Option<StdRange<usize>>, text: &str) -> bool;
 }
 
 impl ViewFrontEnd for EditorView {
@@ -610,10 +602,6 @@ impl ViewFrontEnd for EditorView {
 
     fn front_end_mut(&mut self) -> &mut FrontEnd {
         self.core_mut()
-    }
-
-    fn insert_from_input(&mut self, range_utf16: Option<StdRange<usize>>, text: &str) -> bool {
-        EditorView::insert_from_input(self, range_utf16, text)
     }
 }
 
