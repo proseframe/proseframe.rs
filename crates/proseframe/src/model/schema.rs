@@ -27,6 +27,7 @@
 //! ["blockquote"]`; a nested list is an item whose parents name the items
 //! above it. See `SCHEMA.md` for the on-disk shapes, old and new.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -37,6 +38,22 @@ use crate::model::content::ContentMatch;
 use crate::model::content::{self, ContentExpr, ContentTypes};
 use crate::model::instances::{InstanceId, InstanceKind, TokenRole};
 use crate::model::marks::Expansion;
+
+macro_rules! setters {
+    ($spec:ident $(
+        $(#[$doc:meta])*
+        fn $name:ident($($arg:ident: $ty:ty),*) => $($field:ident = $value:expr),+;
+    )*) => {
+        $(
+            $(#[$doc])*
+            #[must_use]
+            pub fn $name(mut self $(, $arg: $ty)*) -> $spec {
+                $(self.$field = $value;)+
+                self
+            }
+        )*
+    };
+}
 
 /// A scalar attribute value on a block marker or a mark.
 ///
@@ -236,25 +253,14 @@ impl AttrSpec {
         )
     }
 
-    /// Give the attribute a default, making it optional.
-    #[must_use]
-    pub fn with_default(mut self, value: impl Into<AttrValue>) -> AttrSpec {
-        self.default = Some(value.into());
-        self
-    }
-
-    /// Bound a string value to `max` characters ([`Self::max_len`]).
-    #[must_use]
-    pub fn max_len(mut self, max: usize) -> AttrSpec {
-        self.max_len = Some(max);
-        self
-    }
-
-    /// Refuse a string value holding a line break ([`Self::single_line`]).
-    #[must_use]
-    pub fn single_line(mut self) -> AttrSpec {
-        self.single_line = true;
-        self
+    setters! {
+        AttrSpec
+        /// Give the attribute a default, making it optional.
+        fn with_default(value: impl Into<AttrValue>) => default = Some(value.into());
+        /// Bound a string value to `max` characters ([`Self::max_len`]).
+        fn max_len(max: usize) => max_len = Some(max);
+        /// Refuse a string value holding a line break ([`Self::single_line`]).
+        fn single_line() => single_line = true;
     }
 
     /// Why `value` is not acceptable, if it is not.
@@ -306,6 +312,44 @@ impl AttrSpec {
         }
         Ok(())
     }
+}
+
+fn check_attrs<'a>(
+    owner: &str,
+    attrs: &BTreeMap<String, AttrValue>,
+    spec_of: impl Fn(&str) -> Result<Option<Cow<'a, AttrSpec>>, SchemaError>,
+    missing: Option<&str>,
+) -> Result<(), SchemaError> {
+    for (key, value) in attrs {
+        let attr = spec_of(key)?.ok_or_else(|| SchemaError::UnknownAttr {
+            owner: owner.to_owned(),
+            key: key.clone(),
+        })?;
+        attr.check(value)
+            .map_err(|reason| SchemaError::InvalidAttr {
+                owner: owner.to_owned(),
+                key: key.clone(),
+                reason,
+            })?;
+    }
+    match missing {
+        Some(key) => Err(SchemaError::MissingAttr {
+            owner: owner.to_owned(),
+            key: key.to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn first_missing<'a>(
+    specs: &'a [AttrSpec],
+    attrs: &BTreeMap<String, AttrValue>,
+    required: impl Fn(&AttrSpec) -> bool,
+) -> Option<&'a str> {
+    specs
+        .iter()
+        .find(|attr| attr.default.is_none() && required(attr) && !attrs.contains_key(&attr.key))
+        .map(|attr| attr.key.as_str())
 }
 
 /// What a block type holds.
@@ -510,101 +554,39 @@ impl BlockSpec {
         self
     }
 
-    /// Let this type appear in `parents`.
-    #[must_use]
-    pub fn can_be_parent(mut self) -> BlockSpec {
-        self.can_be_parent = true;
-        self
-    }
-
-    /// Set the Enter behavior.
-    #[must_use]
-    pub fn enter(mut self, enter: Enter) -> BlockSpec {
-        self.enter = enter;
-        self
-    }
-
-    /// Set the Enter-on-empty behavior.
-    #[must_use]
-    pub fn enter_on_empty(mut self, behavior: EnterOnEmpty) -> BlockSpec {
-        self.enter_on_empty = behavior;
-        self
-    }
-
-    /// Set the Backspace-at-start behavior.
-    #[must_use]
-    pub fn backspace_at_start(mut self, behavior: BackspaceAtStart) -> BlockSpec {
-        self.backspace_at_start = behavior;
-        self
-    }
-
-    /// Make this a list item of the given style.
-    #[must_use]
-    pub fn list(mut self, style: ListStyle) -> BlockSpec {
-        self.list = Some(style);
-        self
-    }
-
-    /// Whether the prefix input rules may fire inside this container.
-    #[must_use]
-    pub fn rules_inside(mut self, allowed: bool) -> BlockSpec {
-        self.rules_inside = allowed;
-        self
-    }
-
-    /// Let the prefix input rules retype blocks of this type.
-    #[must_use]
-    pub fn block_rules(mut self) -> BlockSpec {
-        self.block_rules = true;
-        self
-    }
-
-    /// Mark the type as code-like.
-    #[must_use]
-    pub fn code_like(mut self) -> BlockSpec {
-        self.code_like = true;
-        self
-    }
-
-    /// Make this container a **table**: the blocks inside it are cells
-    /// and carry the cell attributes ([`crate::model::tables`]).
-    #[must_use]
-    pub fn table(mut self) -> BlockSpec {
-        self.table = true;
-        self
-    }
-
-    /// Make this container **instanced** ([`Self::instanced`]): each one
-    /// has an id, and may have attributes ([`Self::attr`]). Makes it
-    /// [`Self::selectable`] too; call [`Self::selectable`] after this to
-    /// say otherwise.
-    #[must_use]
-    pub fn instanced(mut self) -> BlockSpec {
-        self.instanced = true;
-        self.selectable = true;
-        self
-    }
-
-    /// Make this container **isolating** ([`Self::isolating`]).
-    #[must_use]
-    pub fn isolating(mut self) -> BlockSpec {
-        self.isolating = true;
-        self
-    }
-
-    /// Make this container **defining** ([`Self::defining`]).
-    #[must_use]
-    pub fn defining(mut self) -> BlockSpec {
-        self.defining = true;
-        self
-    }
-
-    /// Set whether a node selection may hold this container whole
-    /// ([`Self::selectable`]).
-    #[must_use]
-    pub fn selectable(mut self, selectable: bool) -> BlockSpec {
-        self.selectable = selectable;
-        self
+    setters! {
+        BlockSpec
+        /// Let this type appear in `parents`.
+        fn can_be_parent() => can_be_parent = true;
+        /// Set the Enter behavior.
+        fn enter(enter: Enter) => enter = enter;
+        /// Set the Enter-on-empty behavior.
+        fn enter_on_empty(behavior: EnterOnEmpty) => enter_on_empty = behavior;
+        /// Set the Backspace-at-start behavior.
+        fn backspace_at_start(behavior: BackspaceAtStart) => backspace_at_start = behavior;
+        /// Make this a list item of the given style.
+        fn list(style: ListStyle) => list = Some(style);
+        /// Whether the prefix input rules may fire inside this container.
+        fn rules_inside(allowed: bool) => rules_inside = allowed;
+        /// Let the prefix input rules retype blocks of this type.
+        fn block_rules() => block_rules = true;
+        /// Mark the type as code-like.
+        fn code_like() => code_like = true;
+        /// Make this container a **table**: the blocks inside it are cells
+        /// and carry the cell attributes ([`crate::model::tables`]).
+        fn table() => table = true;
+        /// Make this container **instanced** ([`Self::instanced`]): each one
+        /// has an id, and may have attributes ([`Self::attr`]). Makes it
+        /// [`Self::selectable`] too; call [`Self::selectable`] after this to
+        /// say otherwise.
+        fn instanced() => instanced = true, selectable = true;
+        /// Make this container **isolating** ([`Self::isolating`]).
+        fn isolating() => isolating = true;
+        /// Make this container **defining** ([`Self::defining`]).
+        fn defining() => defining = true;
+        /// Set whether a node selection may hold this container whole
+        /// ([`Self::selectable`]).
+        fn selectable(selectable: bool) => selectable = selectable;
     }
 
     /// The spec of attribute `key`.
@@ -746,39 +728,56 @@ impl MarkSpec {
         spec
     }
 
-    /// Set the expansion policy.
-    #[must_use]
-    pub fn expansion(mut self, expansion: Expansion) -> MarkSpec {
-        self.expansion = expansion;
-        self
-    }
-
-    /// Set [`Self::inclusive`].
-    #[must_use]
-    pub fn inclusive(mut self, inclusive: bool) -> MarkSpec {
-        self.inclusive = inclusive;
-        self
-    }
-
-    /// Set [`Self::exitable`].
-    #[must_use]
-    pub fn exitable(mut self, exitable: bool) -> MarkSpec {
-        self.exitable = exitable;
-        self
-    }
-
-    /// Set [`Self::keep_on_split`].
-    #[must_use]
-    pub fn keep_on_split(mut self, keep: bool) -> MarkSpec {
-        self.keep_on_split = keep;
-        self
-    }
-
-    /// Set [`Self::toggle_extends_empty_range`].
-    #[must_use]
-    pub fn toggle_extends_empty_range(mut self, extends: bool) -> MarkSpec {
-        self.toggle_extends_empty_range = extends;
-        self
+    setters! {
+        MarkSpec
+        /// Set the expansion policy.
+        fn expansion(expansion: Expansion) => expansion = expansion;
+        /// Set [`Self::inclusive`].
+        fn inclusive(inclusive: bool) => inclusive = inclusive;
+        /// Set [`Self::exitable`].
+        fn exitable(exitable: bool) => exitable = exitable;
+        /// Set [`Self::keep_on_split`].
+        fn keep_on_split(keep: bool) => keep_on_split = keep;
+        /// Set [`Self::toggle_extends_empty_range`].
+        fn toggle_extends_empty_range(extends: bool) => toggle_extends_empty_range = extends;
+        /// Make this an instanced family: the naming convention alone.
+        ///
+        /// Not enough to make anything: an *instance* is a range
+        /// ([`Self::annotated`]) or one sentinel ([`Self::atomic`]), and
+        /// those two are what [`crate::document::Edit::annotate`] and
+        /// [`crate::document::Edit::insert_atom`] ask for. A family that is
+        /// neither has no [`Self::instance_kind`] and nothing can be made
+        /// in it.
+        fn instanced() => instanced = true;
+        /// Make this an **annotated** instanced family: one instance per
+        /// annotation, covering a range of the document's own text, with a
+        /// [`crate::model::Payload`] in a side object. The family name is the
+        /// annotation's kind.
+        ///
+        /// Sets [`Self::instanced`] and forces [`Expansion::None`], as
+        /// [`Self::atomic`] does and for the same reason, so call this last.
+        fn annotated() => annotated = true, instanced = true, expansion = Expansion::None,
+            inclusive = false, keep_on_split = false;
+        /// Make this an **atomic** instanced family: one sentinel character
+        /// per instance, indivisible, metadata in a side object.
+        ///
+        /// Sets [`Self::instanced`] and forces [`Expansion::None`], because
+        /// both are part of what "atomic" means; a later
+        /// [`Self::expansion`] call would undo the second, so call this
+        /// last.
+        fn atomic() => atomic = true, instanced = true, expansion = Expansion::None,
+            inclusive = false, keep_on_split = false;
+        /// Make this an **inline container** family
+        /// ([`Self::inline_container`]): two boundary tokens per instance,
+        /// each marked alone with its role, attributes in a side object.
+        /// [`Schema::add_inline`] declares one with its [`InlineSpec`];
+        /// [`Schema::add_mark`] with this spec declares one with no
+        /// attributes.
+        ///
+        /// Sets [`Self::instanced`] and forces [`Expansion::None`], as
+        /// [`Self::atomic`] does and for the same reason, so call this last.
+        fn inline_container() => inline_container = true, instanced = true,
+            expansion = Expansion::None, inclusive = false, keep_on_split = false;
     }
 
     /// Add mark names this one excludes.
@@ -792,79 +791,12 @@ impl MarkSpec {
         self
     }
 
-    /// Make this an instanced family: the naming convention alone.
-    ///
-    /// Not enough to make anything: an *instance* is a range
-    /// ([`Self::annotated`]) or one sentinel ([`Self::atomic`]), and
-    /// those two are what [`crate::document::Edit::annotate`] and
-    /// [`crate::document::Edit::insert_atom`] ask for. A family that is
-    /// neither has no [`Self::instance_kind`] and nothing can be made
-    /// in it.
-    #[must_use]
-    pub fn instanced(mut self) -> MarkSpec {
-        self.instanced = true;
-        self
-    }
-
-    /// Make this an **annotated** instanced family: one instance per
-    /// annotation, covering a range of the document's own text, with a
-    /// [`crate::model::Payload`] in a side object. The family name is the
-    /// annotation's kind.
-    ///
-    /// Sets [`Self::instanced`] and forces [`Expansion::None`], as
-    /// [`Self::atomic`] does and for the same reason, so call this last.
-    #[must_use]
-    pub fn annotated(mut self) -> MarkSpec {
-        self.annotated = true;
-        self.instanced = true;
-        self.expansion = Expansion::None;
-        self.inclusive = false;
-        self.keep_on_split = false;
-        self
-    }
-
     /// Join content groups ([`Self::groups`]): `group("inline
     /// reference")` joins two. For an atom family.
     #[must_use]
     pub fn group(mut self, groups: &str) -> MarkSpec {
         self.groups
             .extend(groups.split_whitespace().map(str::to_owned));
-        self
-    }
-
-    /// Make this an **atomic** instanced family: one sentinel character
-    /// per instance, indivisible, metadata in a side object.
-    ///
-    /// Sets [`Self::instanced`] and forces [`Expansion::None`], because
-    /// both are part of what "atomic" means; a later
-    /// [`Self::expansion`] call would undo the second, so call this
-    /// last.
-    #[must_use]
-    pub fn atomic(mut self) -> MarkSpec {
-        self.atomic = true;
-        self.instanced = true;
-        self.expansion = Expansion::None;
-        self.inclusive = false;
-        self.keep_on_split = false;
-        self
-    }
-
-    /// Make this an **inline container** family
-    /// ([`Self::inline_container`]): two boundary tokens per instance,
-    /// each marked alone with its role, attributes in a side object.
-    /// [`Schema::add_inline`] declares one with its [`InlineSpec`];
-    /// [`Schema::add_mark`] with this spec declares one with no
-    /// attributes.
-    ///
-    /// Sets [`Self::instanced`] and forces [`Expansion::None`], as
-    /// [`Self::atomic`] does and for the same reason, so call this last.
-    #[must_use]
-    pub fn inline_container(mut self) -> MarkSpec {
-        self.inline_container = true;
-        self.instanced = true;
-        self.expansion = Expansion::None;
-        self.inclusive = false;
-        self.keep_on_split = false;
         self
     }
 
@@ -1172,23 +1104,97 @@ impl InlineSpec {
         self
     }
 
-    /// What a deletion of the node's whole content does when the
-    /// expression refuses empty content ([`WhenEmpty`], default
-    /// [`WhenEmpty::Remove`]).
-    #[must_use]
-    pub fn when_empty(mut self, when_empty: WhenEmpty) -> InlineSpec {
-        self.when_empty = when_empty;
-        self
-    }
-
-    /// What crossing each boundary token costs the caret: two stops on
-    /// its two sides, or one ([`TokenBoundary`], default
-    /// [`TokenBoundary::Distinct`] for both).
-    #[must_use]
-    pub fn boundaries(mut self, open: TokenBoundary, close: TokenBoundary) -> InlineSpec {
-        self.open_boundary = open;
-        self.close_boundary = close;
-        self
+    setters! {
+        InlineSpec
+        /// What a deletion of the node's whole content does when the
+        /// expression refuses empty content ([`WhenEmpty`], default
+        /// [`WhenEmpty::Remove`]).
+        fn when_empty(when_empty: WhenEmpty) => when_empty = when_empty;
+        /// What crossing each boundary token costs the caret: two stops on
+        /// its two sides, or one ([`TokenBoundary`], default
+        /// [`TokenBoundary::Distinct`] for both).
+        fn boundaries(open: TokenBoundary, close: TokenBoundary) =>
+            open_boundary = open, close_boundary = close;
+        /// With `true`, a caret stands inside the node only where its
+        /// content expression allows text
+        /// ([`Contents::inline_content_allows`](crate::model::Contents::inline_content_allows)):
+        /// the start of a member whose content is `reference text*` is no
+        /// stop, and neither is the end of a group whose content ends with
+        /// a member. The arrows step over such a position, and a caret put
+        /// there moves to the nearest stop. Default `false`, ProseMirror's
+        /// answer: every position inside a node is a caret, whatever its
+        /// content allows (`docs/tickets/proseframe-inline-containers.md`,
+        /// row 1).
+        fn caret_where_text_allowed(on: bool) => caret_where_text_allowed = on;
+        /// Whether a node of this type can be node-selected (ProseMirror's
+        /// `selectable`, default `true`): by
+        /// [`crate::engine::Command::SelectNode`] at its open token, by
+        /// selecting the parent node from inside, and, for an [`Self::atom`]
+        /// type, by an arrow beside it.
+        fn selectable(on: bool) => selectable = on;
+        /// With `true`, a text selection with one end inside a node and the
+        /// other outside it is widened to cover the node whole, as a
+        /// selection is widened over hidden text: a Shift-press that enters
+        /// the node crosses it, and a drag into it takes all of it. Default
+        /// `false`: a selection may cover part of a node, as in ProseMirror
+        /// (row 5).
+        fn selection_covers_whole(on: bool) => selection_covers_whole = on;
+        /// With `true`, the arrow keys take the node as one unit, as an
+        /// inline atom: an arrow beside it node-selects it (or, when it is
+        /// not [`Self::selectable`], passes it) and the next press passes it,
+        /// and Shift-arrow beside it extends over it whole. ProseMirror's
+        /// `atom: true` on a node with content (a footnote). Its content is
+        /// still text of the block: a caret put inside moves as anywhere
+        /// else. Default `false`.
+        fn atom(on: bool) => atom = on;
+        /// Whether input rules fire inside a node of this type: typed text
+        /// whose rule would match inside the node, at any depth, fires none
+        /// when this is `false`. Default `true`, ProseMirror's answer, the
+        /// one [`BlockSpec::rules_inside`] gives a container (row 17).
+        ///
+        /// Either way, a rule inside a node reads only the node's own text,
+        /// from its open token to the caret, as ProseMirror's
+        /// `$from.parent.textBetween` does, and a rule outside a node reads
+        /// the node as one object character it cannot match across: no
+        /// rule's match crosses a token. The block rules (a heading's `# `, a
+        /// quotation's `> `) never fire inside a node.
+        fn rules_inside(on: bool) => rules_inside = on;
+        /// The formatting marks the node's content may carry, by name and
+        /// space-separated: `marks("bold italic")`, or `marks("")` for none
+        /// (ProseMirror's `marks` on a node spec). A mark applied over a
+        /// range skips the content of a node that does not allow it, typing
+        /// inside one does not carry it, and the node's toggle state ignores
+        /// that content (row 18). Default: every mark.
+        ///
+        /// What the node itself carries is a separate question: a node that
+        /// is not an [`Self::atom`] never carries a mark (its tokens carry
+        /// none, as a ProseMirror inline node with content takes none from
+        /// `addMark`), and an atom one carries a mark when its parent allows
+        /// it.
+        fn marks(names: &str) =>
+            marks = Some(names.split_whitespace().map(str::to_owned).collect());
+        /// For an [`Self::atom`] type: whether a mark toggled over a range
+        /// that covers a node whole goes on its content too, or only on the
+        /// node (ProseMirror's `toggleMark` option `enterInlineAtoms`, here a
+        /// property of the type). Default `true`. A selection inside the
+        /// node marks its text either way; a type that is not an atom always
+        /// has its content marked, and never carries the mark itself.
+        fn enter_on_toggle(on: bool) => enter_on_toggle = on;
+        /// What a paste makes of a node of this type that the copy cut
+        /// through ([`PasteOpen`], default [`PasteOpen::Fit`], ProseMirror's
+        /// answer).
+        fn paste_open(how: PasteOpen) => paste_open = how;
+        /// What Backspace just after the node's close token does, and Delete
+        /// just before its open token ([`DeleteFromOutside`], default
+        /// [`DeleteFromOutside::DeleteNode`], ProseMirror's answer).
+        fn delete_from_outside(how: DeleteFromOutside) => delete_from_outside = how;
+        /// What Backspace just after the node's open token does, and Delete
+        /// just before its close token ([`InnerEdge`], default
+        /// [`InnerEdge::Nothing`]).
+        fn delete_at_inner_edge(how: InnerEdge) => delete_at_inner_edge = how;
+        /// What Enter inside the node does ([`OnSplit`], default
+        /// [`OnSplit::Split`], ProseMirror's answer).
+        fn on_split(how: OnSplit) => on_split = how;
     }
 
     /// The boundary of the token in `role`.
@@ -1199,141 +1205,10 @@ impl InlineSpec {
         }
     }
 
-    /// With `true`, a caret stands inside the node only where its content expression allows text
-    /// ([`Contents::inline_content_allows`](crate::model::Contents::inline_content_allows)): the
-    /// start of a member whose content is `reference text*` is no stop, and neither is the end of a
-    /// group whose content ends with a member. The arrows step over such a position, and a caret
-    /// put there moves to the nearest stop. Default `false`, ProseMirror's answer: every position
-    /// inside a node is a caret, whatever its content allows
-    /// (`docs/tickets/proseframe-inline-containers.md`, row 1).
-    #[must_use]
-    pub fn caret_where_text_allowed(mut self, on: bool) -> InlineSpec {
-        self.caret_where_text_allowed = on;
-        self
-    }
-
-    /// Whether a node of this type can be node-selected (ProseMirror's
-    /// `selectable`, default `true`): by
-    /// [`crate::engine::Command::SelectNode`] at its open token, by
-    /// selecting the parent node from inside, and, for an [`Self::atom`]
-    /// type, by an arrow beside it.
-    #[must_use]
-    pub fn selectable(mut self, on: bool) -> InlineSpec {
-        self.selectable = on;
-        self
-    }
-
-    /// With `true`, a text selection with one end inside a node and the
-    /// other outside it is widened to cover the node whole, as a
-    /// selection is widened over hidden text: a Shift-press that enters
-    /// the node crosses it, and a drag into it takes all of it. Default
-    /// `false`: a selection may cover part of a node, as in ProseMirror
-    /// (row 5).
-    #[must_use]
-    pub fn selection_covers_whole(mut self, on: bool) -> InlineSpec {
-        self.selection_covers_whole = on;
-        self
-    }
-
-    /// With `true`, the arrow keys take the node as one unit, as an
-    /// inline atom: an arrow beside it node-selects it (or, when it is
-    /// not [`Self::selectable`], passes it) and the next press passes it,
-    /// and Shift-arrow beside it extends over it whole. ProseMirror's
-    /// `atom: true` on a node with content (a footnote). Its content is
-    /// still text of the block: a caret put inside moves as anywhere
-    /// else. Default `false`.
-    #[must_use]
-    pub fn atom(mut self, on: bool) -> InlineSpec {
-        self.atom = on;
-        self
-    }
-
-    /// Whether input rules fire inside a node of this type: typed text
-    /// whose rule would match inside the node, at any depth, fires none
-    /// when this is `false`. Default `true`, ProseMirror's answer, the
-    /// one [`BlockSpec::rules_inside`] gives a container (row 17).
-    ///
-    /// Either way, a rule inside a node reads only the node's own text,
-    /// from its open token to the caret, as ProseMirror's
-    /// `$from.parent.textBetween` does, and a rule outside a node reads
-    /// the node as one object character it cannot match across: no
-    /// rule's match crosses a token. The block rules (a heading's `# `, a
-    /// quotation's `> `) never fire inside a node.
-    #[must_use]
-    pub fn rules_inside(mut self, on: bool) -> InlineSpec {
-        self.rules_inside = on;
-        self
-    }
-
-    /// The formatting marks the node's content may carry, by name and
-    /// space-separated: `marks("bold italic")`, or `marks("")` for none
-    /// (ProseMirror's `marks` on a node spec). A mark applied over a
-    /// range skips the content of a node that does not allow it, typing
-    /// inside one does not carry it, and the node's toggle state ignores
-    /// that content (row 18). Default: every mark.
-    ///
-    /// What the node itself carries is a separate question: a node that
-    /// is not an [`Self::atom`] never carries a mark (its tokens carry
-    /// none, as a ProseMirror inline node with content takes none from
-    /// `addMark`), and an atom one carries a mark when its parent allows
-    /// it.
-    #[must_use]
-    pub fn marks(mut self, names: &str) -> InlineSpec {
-        self.marks = Some(names.split_whitespace().map(str::to_owned).collect());
-        self
-    }
-
     /// Whether the content of a node of this type may carry the
     /// formatting mark `name` ([`Self::marks`]).
     pub fn allows_mark(&self, name: &str) -> bool {
         self.marks.as_ref().is_none_or(|marks| marks.contains(name))
-    }
-
-    /// For an [`Self::atom`] type: whether a mark toggled over a range
-    /// that covers a node whole goes on its content too, or only on the
-    /// node (ProseMirror's `toggleMark` option `enterInlineAtoms`, here a
-    /// property of the type). Default `true`. A selection inside the
-    /// node marks its text either way; a type that is not an atom always
-    /// has its content marked, and never carries the mark itself.
-    #[must_use]
-    pub fn enter_on_toggle(mut self, on: bool) -> InlineSpec {
-        self.enter_on_toggle = on;
-        self
-    }
-
-    /// What a paste makes of a node of this type that the copy cut
-    /// through ([`PasteOpen`], default [`PasteOpen::Fit`], ProseMirror's
-    /// answer).
-    #[must_use]
-    pub fn paste_open(mut self, how: PasteOpen) -> InlineSpec {
-        self.paste_open = how;
-        self
-    }
-
-    /// What Backspace just after the node's close token does, and Delete
-    /// just before its open token ([`DeleteFromOutside`], default
-    /// [`DeleteFromOutside::DeleteNode`], ProseMirror's answer).
-    #[must_use]
-    pub fn delete_from_outside(mut self, how: DeleteFromOutside) -> InlineSpec {
-        self.delete_from_outside = how;
-        self
-    }
-
-    /// What Backspace just after the node's open token does, and Delete
-    /// just before its close token ([`InnerEdge`], default
-    /// [`InnerEdge::Nothing`]).
-    #[must_use]
-    pub fn delete_at_inner_edge(mut self, how: InnerEdge) -> InlineSpec {
-        self.delete_at_inner_edge = how;
-        self
-    }
-
-    /// What Enter inside the node does ([`OnSplit`], default
-    /// [`OnSplit::Split`], ProseMirror's answer).
-    #[must_use]
-    pub fn on_split(mut self, how: OnSplit) -> InlineSpec {
-        self.on_split = how;
-        self
     }
 
     /// The spec of attribute `key`.
@@ -1618,104 +1493,68 @@ impl Schema {
         reason = "the expects state invariants of the built-in names; no argument reaches them"
     )]
     pub fn builtin() -> Schema {
+        use crate::model::{ListMarker, ListNumbering};
         use builtin::*;
-        let align = crate::model::Alignment::spec;
-        let lang = || AttrSpec::new(LANG, AttrKind::Str).with_default("");
-        let dir = crate::model::TextDirection::spec;
-        let tabs = crate::model::TabStops::spec;
-        let hang = crate::model::HangingIndent::spec;
-        let mut schema = Schema::new(
-            BlockSpec::text(PARAGRAPH)
-                .attr(align())
-                .attr(lang())
-                .attr(dir())
-                .attr(tabs())
-                .attr(hang())
-                .block_rules(),
-        )
-        .expect("a paragraph holds text and its attributes have defaults");
-        let add = |schema: &mut Schema, spec: BlockSpec| {
-            schema.add_block(spec).expect("built-in names are distinct");
+        let prose = |spec: BlockSpec| {
+            spec.attr(crate::model::Alignment::spec())
+                .attr(AttrSpec::new(LANG, AttrKind::Str).with_default(""))
+                .attr(crate::model::TextDirection::spec())
+                .attr(crate::model::TabStops::spec())
+                .attr(crate::model::HangingIndent::spec())
+                .block_rules()
         };
-        add(
-            &mut schema,
-            BlockSpec::text(HEADING)
-                .attr(AttrSpec::int_range("level", 1, 6).with_default(1_i64))
-                .attr(align())
-                .attr(lang())
-                .attr(dir())
-                .attr(tabs())
-                .attr(hang())
-                .enter(Enter::Default)
-                .block_rules(),
-        );
-        add(&mut schema, BlockSpec::container(BLOCKQUOTE));
-        add(&mut schema, BlockSpec::container(TABLE).table());
-        add(
-            &mut schema,
+        let item = |name, style, markers: &[ListMarker]| {
+            prose(BlockSpec::text(name))
+                .attr(ListMarker::spec(markers))
+                .list(style)
+                .can_be_parent()
+                .enter_on_empty(EnterOnEmpty::Lift)
+                .backspace_at_start(BackspaceAtStart::Lift)
+        };
+        let [start, continued] = ListNumbering::specs();
+        let mut schema = Schema::new(prose(BlockSpec::text(PARAGRAPH)))
+            .expect("a paragraph holds text and its attributes have defaults");
+        let blocks = [
+            prose(
+                BlockSpec::text(HEADING)
+                    .attr(AttrSpec::int_range("level", 1, 6).with_default(1_i64)),
+            )
+            .enter(Enter::Default),
+            BlockSpec::container(BLOCKQUOTE),
+            BlockSpec::container(TABLE).table(),
             BlockSpec::text(CODE_BLOCK)
                 .attr(AttrSpec::new("language", AttrKind::Str).with_default(""))
                 .enter(Enter::Newline)
                 .code_like(),
-        );
-        let [start, continued] = crate::model::ListNumbering::specs();
-        for (name, style, numbering) in [
-            (BULLET_ITEM, ListStyle::Bullet, None),
-            (ORDERED_ITEM, ListStyle::Number, Some((&start, &continued))),
-        ] {
-            let markers = match style {
-                ListStyle::Bullet => &crate::model::ListMarker::BULLETS[..],
-                ListStyle::Number => &crate::model::ListMarker::NUMBERS[..],
-            };
-            let mut spec = BlockSpec::text(name)
-                .attr(align())
-                .attr(lang())
-                .attr(dir())
-                .attr(tabs())
-                .attr(hang())
-                .attr(crate::model::ListMarker::spec(markers));
-            if let Some((start, continued)) = numbering {
-                spec = spec.attr(start.clone()).attr(continued.clone());
-            }
-            add(
-                &mut schema,
-                spec.list(style)
-                    .can_be_parent()
-                    .block_rules()
-                    .enter_on_empty(EnterOnEmpty::Lift)
-                    .backspace_at_start(BackspaceAtStart::Lift),
-            );
-        }
-        add(&mut schema, BlockSpec::atom(HORIZONTAL_RULE));
-        add(
-            &mut schema,
+            item(BULLET_ITEM, ListStyle::Bullet, &ListMarker::BULLETS),
+            item(ORDERED_ITEM, ListStyle::Number, &ListMarker::NUMBERS)
+                .attr(start)
+                .attr(continued),
+            BlockSpec::atom(HORIZONTAL_RULE),
             BlockSpec::atom(IMAGE)
                 .attr(AttrSpec::new("src", AttrKind::Str))
                 .attr(AttrSpec::new("alt", AttrKind::Str).with_default(""))
                 .attr(AttrSpec::int_range("width", 0, i64::MAX).with_default(0_i64))
                 .attr(AttrSpec::int_range("height", 0, i64::MAX).with_default(0_i64)),
-        );
-        for name in [BOLD, ITALIC, UNDERLINE, STRIKETHROUGH, SMALL_CAPS] {
-            schema
-                .add_mark(MarkSpec::flag(name))
-                .expect("built-in names are distinct");
-        }
-        for (name, other) in [(SUPERSCRIPT, SUBSCRIPT), (SUBSCRIPT, SUPERSCRIPT)] {
-            schema
-                .add_mark(MarkSpec::flag(name).excludes([other]))
-                .expect("built-in names are distinct");
-        }
-        schema
-            .add_mark(MarkSpec::flag(CODE).exitable(true))
-            .expect("built-in names are distinct");
-        schema
-            .add_mark(
+        ];
+        let marks = [BOLD, ITALIC, UNDERLINE, STRIKETHROUGH, SMALL_CAPS]
+            .map(MarkSpec::flag)
+            .into_iter()
+            .chain([
+                MarkSpec::flag(SUPERSCRIPT).excludes([SUBSCRIPT]),
+                MarkSpec::flag(SUBSCRIPT).excludes([SUPERSCRIPT]),
+                MarkSpec::flag(CODE).exitable(true),
                 MarkSpec::with_attr(LINK, AttrSpec::new("href", AttrKind::Str))
                     .exitable(true)
                     .keep_on_split(false)
                     .toggle_extends_empty_range(true),
-            )
-            .expect("built-in names are distinct");
+            ]);
+        for spec in blocks {
+            schema.add_block(spec).expect("built-in names are distinct");
+        }
+        for spec in marks {
+            schema.add_mark(spec).expect("built-in names are distinct");
+        }
         schema
     }
 
@@ -1958,32 +1797,13 @@ impl Schema {
         let spec = self
             .inline(name)
             .ok_or_else(|| SchemaError::UnknownMark(name.to_owned()))?;
-        for (key, value) in attrs {
-            let attr = spec
-                .attr_spec(key)
-                .ok_or_else(|| SchemaError::UnknownAttr {
-                    owner: name.to_owned(),
-                    key: key.clone(),
-                })?;
-            attr.check(value)
-                .map_err(|reason| SchemaError::InvalidAttr {
-                    owner: name.to_owned(),
-                    key: key.clone(),
-                    reason,
-                })?;
-        }
-        if complete
-            && let Some(missing) = spec
-                .attrs
-                .iter()
-                .find(|attr| attr.default.is_none() && !attrs.contains_key(&attr.key))
-        {
-            return Err(SchemaError::MissingAttr {
-                owner: name.to_owned(),
-                key: missing.key.clone(),
-            });
-        }
-        Ok(())
+        let missing = first_missing(&spec.attrs, attrs, |_| complete);
+        check_attrs(
+            name,
+            attrs,
+            |key| Ok(spec.attr_spec(key).map(Cow::Borrowed)),
+            missing,
+        )
     }
 
     /// Allow links to `scheme` (`"git"`, `"obsidian"`) beside the web,
@@ -2191,32 +2011,10 @@ impl Schema {
         }
         match self.mark(&mark.name) {
             Some(spec) => {
-                for (key, value) in &mark.attrs {
-                    let attr = spec
-                        .attr
-                        .as_ref()
-                        .filter(|a| a.key == *key)
-                        .ok_or_else(|| SchemaError::UnknownAttr {
-                            owner: spec.name.clone(),
-                            key: key.clone(),
-                        })?;
-                    attr.check(value)
-                        .map_err(|reason| SchemaError::InvalidAttr {
-                            owner: spec.name.clone(),
-                            key: key.clone(),
-                            reason,
-                        })?;
-                }
-                if let Some(attr) = &spec.attr
-                    && attr.default.is_none()
-                    && !mark.attrs.contains_key(&attr.key)
-                {
-                    return Err(SchemaError::MissingAttr {
-                        owner: spec.name.clone(),
-                        key: attr.key.clone(),
-                    });
-                }
-                Ok(())
+                let attr = spec.attr.as_slice();
+                let missing = first_missing(attr, &mark.attrs, |_| true);
+                let spec_of = |key: &str| Ok(attr.iter().find(|a| a.key == key).map(Cow::Borrowed));
+                check_attrs(&spec.name, &mark.attrs, spec_of, missing)
             }
             None => match mark.attrs.keys().collect::<Vec<_>>().as_slice() {
                 [] => Ok(()),
@@ -2269,51 +2067,21 @@ impl Schema {
                     }
                 }
             }
-            for (key, value) in &block.attrs {
-                let attr = match spec.attr_spec(key) {
-                    Some(own) => own.clone(),
-                    None => match crate::model::tables::cell_attr_spec(key) {
-                        Some(cell) if in_table => cell,
-                        Some(_) => {
-                            return Err(SchemaError::CellAttrOutsideTable {
-                                block: spec.name.clone(),
-                                key: key.clone(),
-                            });
-                        }
-                        None => {
-                            return Err(SchemaError::UnknownAttr {
-                                owner: spec.name.clone(),
-                                key: key.clone(),
-                            });
-                        }
-                    },
-                };
-                attr.check(value)
-                    .map_err(|reason| SchemaError::InvalidAttr {
-                        owner: spec.name.clone(),
-                        key: key.clone(),
-                        reason,
-                    })?;
-            }
-            for attr in &spec.attrs {
-                if attr.default.is_none() && !block.attrs.contains_key(&attr.key) {
-                    return Err(SchemaError::MissingAttr {
-                        owner: spec.name.clone(),
-                        key: attr.key.clone(),
-                    });
-                }
-            }
-            if in_table {
-                for key in crate::model::tables::REQUIRED_CELL_ATTRS {
-                    if !block.attrs.contains_key(key) {
-                        return Err(SchemaError::MissingAttr {
-                            owner: spec.name.clone(),
-                            key: key.to_owned(),
-                        });
-                    }
-                }
-            }
-            Ok(())
+            let spec_of = |key: &str| match spec.attr_spec(key) {
+                Some(own) => Ok(Some(Cow::Borrowed(own))),
+                None => match crate::model::tables::cell_attr_spec(key) {
+                    Some(cell) if in_table => Ok(Some(Cow::Owned(cell))),
+                    Some(_) => Err(SchemaError::CellAttrOutsideTable {
+                        block: spec.name.clone(),
+                        key: key.to_owned(),
+                    }),
+                    None => Ok(None),
+                },
+            };
+            let cell_keys = crate::model::tables::REQUIRED_CELL_ATTRS.iter().filter(|_| in_table);
+            let missing = first_missing(&spec.attrs, &block.attrs, |_| true)
+                .or_else(|| cell_keys.copied().find(|key| !block.attrs.contains_key(*key)));
+            check_attrs(&spec.name, &block.attrs, spec_of, missing)
         }
 
         fn container_instance<'a>(&self, entry: &'a str) -> Option<(&'a str, &'a str)> {
@@ -2364,33 +2132,10 @@ impl Schema {
                     reason: "only an instanced container has attributes of its own".to_owned(),
                 });
             }
-            for (key, value) in attrs {
-                let attr = spec
-                    .attr_spec(key)
-                    .ok_or_else(|| SchemaError::UnknownAttr {
-                        owner: name.to_owned(),
-                        key: key.clone(),
-                    })?;
-                attr.check(value)
-                    .map_err(|reason| SchemaError::InvalidAttr {
-                        owner: name.to_owned(),
-                        key: key.clone(),
-                        reason,
-                    })?;
-            }
-            if complete
-                && let Some(missing) = spec.attrs.iter().find(|attr| {
-                    attr.default.is_none()
-                        && attr.kind != AttrKind::Text
-                        && !attrs.contains_key(&attr.key)
-                })
-            {
-                return Err(SchemaError::MissingAttr {
-                    owner: name.to_owned(),
-                    key: missing.key.clone(),
-                });
-            }
-            Ok(())
+            let missing = first_missing(&spec.attrs, attrs, |attr| {
+                complete && attr.kind != AttrKind::Text
+            });
+            check_attrs(name, attrs, |key| Ok(spec.attr_spec(key).map(Cow::Borrowed)), missing)
         }
 
         fn has_text_attrs(&self) -> bool {
