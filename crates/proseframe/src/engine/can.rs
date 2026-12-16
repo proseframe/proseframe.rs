@@ -38,10 +38,7 @@ impl Editor {
     /// one rewrites it ([`crate::document::Plugin::rewrite`]) the answer is
     /// the rewritten command's. A `can` asked from inside a plugin's
     /// question, a [`crate::engine::CommandSpec::decide`] or a command
-    /// running inside another asks no plugin. Proseframe 0.2's
-    /// [`crate::engine::EnginePlugin`]s are not asked: their
-    /// `before_command` takes `&mut self`, and a question must not count
-    /// as a command.
+    /// running inside another asks no plugin.
     ///
     /// A [`Command::Custom`] command registered with a
     /// [`crate::engine::CommandSpec::decide`] is answered by it. Any other
@@ -59,7 +56,7 @@ impl Editor {
         if *cmd == Command::IndentListItemOrInsertTab {
             return self.can(&self.indent_or_tab());
         }
-        if self.depth == 0 && !self.asking.get() && self.has_new_plugins() {
+        if self.depth == 0 && !self.asking.get() && !self.plugins.is_empty() {
             let _asking = Asking::start(&self.asking);
             return self.can_asked(cmd);
         }

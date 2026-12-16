@@ -134,9 +134,5 @@ pub use html::{from_html, from_html_with, to_html, to_html_with};
 pub use keymap::{Keymap, Keystroke, Platform};
 pub use moving::{Boundary, NodeRef};
 pub use plugin::{CompositionAt, Request};
-crate::model::pub_for_internals_item! {
-    #[allow(unused_imports, reason = "the engine's own plugins name them through `plugin`")]
-    pub use plugin::{EnginePlugin, Interception};
-}
 pub use selection::{CellSelection, Collapse, Selection};
 pub use stops::Stop;

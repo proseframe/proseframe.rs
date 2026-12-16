@@ -145,7 +145,7 @@ impl Editor {
         if let Some(at) = &moved {
             self.selection = Selection::caret(at.pos);
         }
-        if let Some(refused) = self.plugin_before_composition() {
+        if let Err(refused) = self.allowed(&Request::Composition) {
             self.selection = before;
             return Ok(Outcome::Rejected(refused));
         }
@@ -301,8 +301,8 @@ impl Editor {
         let before = self.selection.clone();
         let start = self.composition_undo_start.take();
         let restore = self.composition_restore.take();
-        let closed_group = match self.close_composition_group(&closed) {
-            Ok(closed_group) => closed_group,
+        let recorded = match self.close_composition_group(&closed) {
+            Ok(recorded) => recorded,
             Err(e) => {
                 self.commit_may_join = None;
                 self.restore_composition_selection(restore);
@@ -311,16 +311,6 @@ impl Editor {
                 return Err(e);
             }
         };
-        if let Err(refused) = closed_group {
-            self.commit_may_join = None;
-            self.restore_composition_selection(restore);
-            self.sync_doc_selection();
-            self.nested_changes.clear();
-            let _ = self.doc.take_changes();
-            self.plugin_after_composition(Some(refused.clone()));
-            return Ok(Outcome::Rejected(refused));
-        }
-        let recorded = closed_group.unwrap_or(false);
         self.sync_doc_selection();
         self.commit_may_join = match (closed.range.is_empty(), start) {
             (true, Some(_)) if recorded => Some((self.doc.undo_depth(), self.selection.head())),
@@ -331,22 +321,14 @@ impl Editor {
         Ok(step)
     }
 
-    pub(crate) fn close_composition_group(
-        &mut self,
-        closed: &Composition,
-    ) -> Result<std::result::Result<bool, Rejection>> {
-        let ran = self.commit_composed_letters(closed);
-        let refused = match ran {
-            Ok(None) => return Ok(Ok(self.doc.end_undo_group())),
-            Ok(Some(refused)) => refused,
+    pub(crate) fn close_composition_group(&mut self, closed: &Composition) -> Result<bool> {
+        match self.commit_composed_letters(closed) {
+            Ok(()) => Ok(self.doc.end_undo_group()),
             Err(e) => {
                 self.nested_changes.clear();
-                return Err(self.doc.roll_back_group(e));
+                Err(self.doc.roll_back_group(e))
             }
-        };
-        self.nested_changes.clear();
-        self.doc.cancel_undo_group()?;
-        Ok(Err(refused))
+        }
     }
 
     /// Abandon the composition: the composed text goes, and the text and

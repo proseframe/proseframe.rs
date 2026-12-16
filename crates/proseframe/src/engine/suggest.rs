@@ -69,11 +69,13 @@
 //! Nothing here runs unless an application asks for it:
 //!
 //! 1. the schema declares the three marks ([`add_marks`]);
-//! 2. the document has a [`SuggestChanges`] plugin, ahead of the other
+//! 2. the document has the suggesting plugin
+//!    ([`crate::document::suggest::feature`]), ahead of the other
 //!    plugins so it sees typing before rules that would turn it into
 //!    something else;
-//! 3. the application switches it on ([`SuggestChanges::set_enabled`])
-//!    for an author ([`SuggestChanges::set_author`]).
+//! 3. the application switches it on
+//!    ([`crate::document::suggest::Suggesting::set_suggesting`]); each
+//!    suggestion is by the session's author.
 //!
 //! # What suggesting records
 //!
@@ -102,10 +104,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::engine::command::{Command, CommandArgs, CommandStep, Direction, Granularity, MoveUnit};
+use crate::engine::command::{Command, CommandArgs, CommandStep, Direction, MoveUnit};
 use crate::engine::config::Rejection;
 use crate::engine::editor::Editor;
-use crate::engine::plugin::{EnginePlugin, Interception, PluginResult};
 use crate::engine::selection::Selection;
 use crate::model::{
     AttrKind, AttrSpec, AttrValue, Document, Expansion, Mark, MarkSpec, Range, Result, Schema,
@@ -763,92 +764,6 @@ fn decide_command(name: &str, id: Option<&str>) -> Command {
     }
 }
 
-/// Where the suggesting plugin's clock comes from: milliseconds the
-/// application chooses (wall-clock by default).
-pub type Clock = std::rc::Rc<dyn Fn() -> i64>;
-
-fn wall_clock() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// The plugin that turns edits into suggestions while it is on
-/// ([module docs](self)). Off when installed.
-pub struct SuggestChanges {
-    enabled: bool,
-    author: String,
-    clock: Clock,
-    next: u64,
-    salt: String,
-}
-
-impl std::fmt::Debug for SuggestChanges {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SuggestChanges")
-            .field("enabled", &self.enabled)
-            .field("author", &self.author)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for SuggestChanges {
-    fn default() -> SuggestChanges {
-        SuggestChanges::new("")
-    }
-}
-
-impl SuggestChanges {
-    /// Suggesting as `author`, off.
-    pub fn new(author: impl Into<String>) -> SuggestChanges {
-        SuggestChanges {
-            enabled: false,
-            author: author.into(),
-            clock: std::rc::Rc::new(wall_clock),
-            next: 0,
-            salt: uuid::Uuid::new_v4().simple().to_string()[..8].to_owned(),
-        }
-    }
-
-    /// Whether edits are recorded as suggestions.
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    /// Record edits as suggestions (`true`) or make them (`false`).
-    pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    /// Who the suggestions are by.
-    pub fn author(&self) -> &str {
-        &self.author
-    }
-
-    /// Suggest as `author` from now on.
-    pub fn set_author(&mut self, author: impl Into<String>) {
-        self.author = author.into();
-    }
-
-    /// Stamp suggestions with `clock`'s milliseconds.
-    pub fn set_clock(&mut self, clock: Clock) {
-        self.clock = clock;
-    }
-
-    fn fresh_id(&mut self) -> String {
-        self.next += 1;
-        format!("{}-{}", self.salt, self.next)
-    }
-
-    fn args(&mut self) -> CommandArgs {
-        CommandArgs::new()
-            .with("author", self.author.as_str())
-            .with("id", self.fresh_id().as_str())
-            .with("time", AttrValue::Int((self.clock)()))
-    }
-}
-
 fn who(args: &CommandArgs) -> (String, String, i64) {
     (
         args.str("author").unwrap_or_default().to_owned(),
@@ -1021,82 +936,4 @@ pub(crate) fn decide(ed: &mut Editor, args: &CommandArgs, accepting: bool) -> Re
     let head = ed.selection().head().min(len.saturating_sub(1)).max(1);
     let _ = ed.set_selection(Selection::caret(head));
     Ok(CommandStep::done())
-}
-
-fn custom(name: &str, args: CommandArgs) -> Interception {
-    Interception::Replace(Command::Custom {
-        name: name.into(),
-        args,
-    })
-}
-
-impl EnginePlugin for SuggestChanges {
-    fn name(&self) -> &str {
-        PLUGIN
-    }
-
-    fn install(&mut self, editor: &mut Editor) -> PluginResult<()> {
-        editor.register_command(INSERT_COMMAND, suggest_insert)?;
-        editor.register_command(DELETE_COMMAND, suggest_delete)?;
-        editor.register_command(FORMAT_COMMAND, suggest_format)?;
-        editor.register_command(ACCEPT_COMMAND, |ed, args| decide(ed, args, true))?;
-        editor.register_command(REJECT_COMMAND, |ed, args| decide(ed, args, false))?;
-        Ok(())
-    }
-
-    fn uninstall(&mut self, editor: &mut Editor) {
-        for name in [
-            INSERT_COMMAND,
-            DELETE_COMMAND,
-            FORMAT_COMMAND,
-            ACCEPT_COMMAND,
-            REJECT_COMMAND,
-        ] {
-            editor.unregister_command(name);
-        }
-    }
-
-    fn before_command(&mut self, cmd: &Command, editor: &Editor) -> Interception {
-        if !self.enabled || !matches!(editor.selection(), Selection::Text { .. }) {
-            return Interception::Pass;
-        }
-        match cmd {
-            Command::InsertText(text) => {
-                let args = self.args().with("text", text.as_str());
-                custom(INSERT_COMMAND, args)
-            }
-            Command::Paste(payload) => {
-                let args = self.args().with("text", payload.text.as_str());
-                custom(INSERT_COMMAND, args)
-            }
-            Command::DeleteBackward(g) | Command::DeleteForward(g) => {
-                let direction = if matches!(cmd, Command::DeleteForward(_)) {
-                    "forward"
-                } else {
-                    "backward"
-                };
-                let granularity = if *g == Granularity::Word {
-                    "word"
-                } else {
-                    "grapheme"
-                };
-                let args = self
-                    .args()
-                    .with("direction", direction)
-                    .with("granularity", granularity);
-                custom(DELETE_COMMAND, args)
-            }
-            Command::ToggleFormat(mark) if !editor.selection().is_collapsed() => {
-                let mut args = self.args().with("mark", mark.name.as_str());
-                if let Some(value) = mark.attrs.values().next().and_then(AttrValue::as_str) {
-                    args = args.with("value", value);
-                }
-                custom(FORMAT_COMMAND, args)
-            }
-            Command::Cut => Interception::Reject(Rejection::Plugin(
-                "cutting is not suggested yet; copy instead".into(),
-            )),
-            _ => Interception::Pass,
-        }
-    }
 }

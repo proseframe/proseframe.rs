@@ -18,9 +18,7 @@ use crate::engine::hidden::{Hidden, HiddenText, Hiding};
 use crate::engine::html::{AtomCodecs, InstanceCodec};
 use crate::engine::input_rules::InputRules;
 use crate::engine::keymap::Keystroke;
-use crate::engine::plugin::{
-    EnginePlugin, Followed, Installed, PluginError, PluginResult, Request,
-};
+use crate::engine::plugin::{Followed, Installed, PluginError, PluginResult, Request};
 use crate::engine::selection::{Collapse, Selection};
 
 #[derive(Clone, Debug)]
@@ -333,53 +331,6 @@ impl Editor {
             self.selection = selection;
             self.stored_marks = None;
             self.sync_doc_selection();
-        }
-    }
-
-    crate::model::pub_for_internals_item! {
-        /// Install a plugin: [`EnginePlugin::install`] runs first, so the
-        /// plugin can register its commands, input rules and keymap layer,
-        /// and then it joins the list. Plugins are consulted in the order
-        /// they were added; see [`crate::engine::plugin`] for the hooks and the
-        /// borrow rules.
-        ///
-        /// Refused with [`PluginError::PluginNameTaken`] when a plugin of
-        /// that name is already installed, and with whatever `install`
-        /// returned when that fails; either way nothing is added, and a
-        /// failed `install` has [`EnginePlugin::uninstall`] run on it so
-        /// whatever it managed to register first comes back off.
-        ///
-        /// # Errors
-        ///
-        /// [`PluginError::PluginNameTaken`], and
-        /// whatever the plugin's [`EnginePlugin::install`] answers.
-        pub fn add_plugin(&mut self, plugin: Box<dyn EnginePlugin>) -> PluginResult<()> {
-            let mut plugin = plugin;
-            if self.plugins.iter().any(|p| p.name() == plugin.name()) {
-                return Err(PluginError::PluginNameTaken(plugin.name().to_owned()));
-            }
-            if let Err(e) = plugin.install(self) {
-                plugin.uninstall(self);
-                return Err(e);
-            }
-            self.plugins.push(Installed::Legacy(plugin));
-            Ok(())
-        }
-    }
-
-    crate::model::pub_for_internals_item! {
-        /// Remove the first plugin with this name, call
-        /// [`EnginePlugin::uninstall`] on it, and hand it back.
-        pub fn remove_plugin(&mut self, name: &str) -> Option<Box<dyn EnginePlugin>> {
-            let i = self
-                .plugins
-                .iter()
-                .position(|p| p.legacy().is_some_and(|p| p.name() == name))?;
-            let Installed::Legacy(mut plugin) = self.plugins.remove(i) else {
-                unreachable!("the position is a legacy plugin's")
-            };
-            plugin.uninstall(self);
-            Some(plugin)
         }
     }
 
@@ -882,11 +833,11 @@ impl Editor {
     /// rewrites or reformats a composed character, or puts text between
     /// two of them, commits the composition as it stands, as ProseMirror
     /// ends a composition on any change to its text node. The outcome's
-    /// changes include what that commit's plugin commands wrote
-    /// ([`crate::engine::plugin::EnginePlugin::on_composition_commit`]).
-    /// When one of them is refused or fails, the composition is rolled
-    /// back and [`Applied::composition_rolled_back`] says why; the merge
-    /// itself stays taken in.
+    /// changes include what the plugins' follow-ups to that commit wrote
+    /// ([`crate::document::Plugin::after_edit`]). When one of them fails,
+    /// the composition is rolled back and
+    /// [`Applied::composition_rolled_back`] says why; the merge itself
+    /// stays taken in.
     pub fn merge(&mut self, other: &mut Document) -> Result<Outcome> {
         self.take_in(|doc| (Some(()), doc.merge(other))).1
     }
@@ -998,11 +949,9 @@ impl Editor {
         if self.composed_letters_hold(c) && !self.hidden().intersects(c.range) {
             return None;
         }
-        match self.commit_composition() {
-            Ok(None) => None,
-            Ok(Some(refused)) => Some(RolledBack::Refused(refused)),
-            Err(e) => Some(RolledBack::Failed(e.to_string())),
-        }
+        self.commit_composition()
+            .err()
+            .map(|e| RolledBack::Failed(e.to_string()))
     }
 
     fn composed_letters_hold(&self, c: &Composition) -> bool {
@@ -1188,8 +1137,8 @@ impl Editor {
                 changes.extend(self.doc.take_changes());
                 self.fold_changes(changes);
                 let outcome = Outcome::Rejected(reason);
-                if let Some(requested) = requested {
-                    self.announce(&cmd, &requested, &outcome);
+                if let Some(requested) = &requested {
+                    self.finished(&Request::Command(requested), &outcome);
                 }
                 return Ok(outcome);
             }
@@ -1211,8 +1160,10 @@ impl Editor {
                 } else {
                     Outcome::Rejected(Rejection::FormattingDisabled)
                 };
-                if let (Some(ran), Some(requested)) = (outcome.forwarded().cloned(), requested) {
-                    self.announce(&ran, &requested, &outcome);
+                if outcome.forwarded().is_some()
+                    && let Some(requested) = &requested
+                {
+                    self.finished(&Request::Command(requested), &outcome);
                 }
                 return Ok(outcome);
             }
@@ -1274,8 +1225,8 @@ impl Editor {
             self.fold_changes(changes);
             undone?;
             let outcome = Outcome::Rejected(reason);
-            if let (Some(ran), Some(requested)) = (announced, requested) {
-                self.announce(&ran, &requested, &outcome);
+            if let Some(requested) = &requested {
+                self.finished(&Request::Command(requested), &outcome);
             }
             return Ok(outcome);
         }
@@ -1305,8 +1256,8 @@ impl Editor {
                 changes.extend(self.doc.take_changes());
                 self.fold_changes(changes);
                 let outcome = Outcome::Rejected(rejection);
-                if let (Some(ran), Some(requested)) = (announced, requested) {
-                    self.announce(&ran, &requested, &outcome);
+                if let Some(requested) = &requested {
+                    self.finished(&Request::Command(requested), &outcome);
                 }
                 return Ok(outcome);
             }
@@ -1326,8 +1277,8 @@ impl Editor {
             CommandStep::Rejected(r) => Outcome::Rejected(r),
             CommandStep::Done(fx) => self.applied(before, fx, changes),
         };
-        if let (Some(ran), Some(requested)) = (announced, requested) {
-            self.announce(&ran, &requested, &outcome);
+        if let Some(requested) = &requested {
+            self.finished(&Request::Command(requested), &outcome);
         }
         Ok(outcome)
     }
@@ -2055,34 +2006,23 @@ impl Editor {
         Ok(())
     }
 
-    pub(crate) fn commit_composition(&mut self) -> Result<Option<Rejection>> {
+    pub(crate) fn commit_composition(&mut self) -> Result<()> {
         let Some(closed) = self.composition.take() else {
-            return Ok(None);
+            return Ok(());
         };
         self.composition_undo_start = None;
         let restore = self.composition_restore.take();
-        let refused = match self.close_composition_group(&closed) {
-            Ok(Ok(_)) => {
-                self.plugin_after_composition(None);
-                return Ok(None);
-            }
-            Ok(Err(refused)) => Ok(Some(refused)),
-            Err(e) => Err(e),
+        let Err(e) = self.close_composition_group(&closed) else {
+            self.plugin_after_composition(None);
+            return Ok(());
         };
         self.restore_composition_selection(restore);
         self.sync_doc_selection();
-        let ended = match &refused {
-            Ok(Some(reason)) => reason.clone(),
-            Ok(None) | Err(_) => Rejection::Canceled,
-        };
-        self.plugin_after_composition(Some(ended));
-        refused
+        self.plugin_after_composition(Some(Rejection::Canceled));
+        Err(e)
     }
 
-    pub(crate) fn commit_composed_letters(
-        &mut self,
-        closed: &Composition,
-    ) -> Result<Option<Rejection>> {
+    pub(crate) fn commit_composed_letters(&mut self, closed: &Composition) -> Result<()> {
         if self.composed_letters_hold(closed) {
             return self.plugin_composition_commit(closed.range);
         }
@@ -2096,12 +2036,9 @@ impl Editor {
             let last = self
                 .doc
                 .position(stretch.last().expect("a stretch has a letter"))?;
-            let committed = Range::new(start, (last + 1).max(start));
-            if let Some(refused) = self.plugin_composition_commit(committed)? {
-                return Ok(Some(refused));
-            }
+            self.plugin_composition_commit(Range::new(start, (last + 1).max(start)))?;
         }
-        Ok(None)
+        Ok(())
     }
 
     fn composed_stretches(&self, c: &Composition) -> Result<Vec<Vec<Cursor>>> {

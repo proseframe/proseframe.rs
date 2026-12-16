@@ -95,7 +95,7 @@ struct PastedTable {
 impl Editor {
     /// The selection as a fragment (`None` when collapsed).
     ///
-    /// The raw producer: the plugins' [`crate::engine::EnginePlugin::on_copy`]
+    /// The raw producer: the plugins' [`crate::document::Plugin::on_copy`]
     /// hooks are **not** run here, only by the `Copy` and `Cut` commands.
     pub fn copy_selection(&self) -> Option<ClipboardPayload> {
         self.copy_of(&self.selection)

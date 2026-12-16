@@ -229,45 +229,48 @@ Rules only fire on single typed characters, so inserting `"# "` as one string wo
 
 To add a rule of your own, see [Add a mark, a shortcut, an input rule and a command](../how-to/formatting-and-shortcuts.md#add-an-input-rule).
 
-## Engine plugins
+## Plugins
 
-An [`EnginePlugin`](https://docs.rs/proseframe/latest/proseframe/engine/plugin/trait.EnginePlugin.html) is your app's rules layered onto the editor. It sees every command before it runs and can let it pass, replace it with another command, or refuse it with a reason of its own. It sees the outcome afterward, and it can rewrite what copy produces and what paste receives. This one refuses any link that doesn't use https.
+A [`Plugin`](https://docs.rs/proseframe/latest/proseframe/document/trait.Plugin.html) is your app's rules layered onto a document. It is asked about every command before it runs and can let it pass, refuse it with a reason of its own, or answer another command to run instead. It can write a follow-up after the command, it hears the outcome, and it can rewrite what copy produces and what paste receives. This one refuses any link that doesn't use https.
 
-This sample shows an earlier API and will be rewritten for 0.3.
+```rust
+use proseframe::document::{Initial, Memory, Plugin, PluginKey, Profile, Read, Request, Session};
+use proseframe::engine::{Command, Outcome, Rejection};
+use proseframe::model::Schema;
+use proseframe::{Document, SurfaceConfig};
 
-```rust,ignore
-# use proseframe::engine::plugin::{EnginePlugin, Interception};
-# use proseframe::engine::{Command, Editor, Outcome, Rejection, SurfaceConfig};
-# use proseframe::model::Document;
 struct HttpsOnly;
 
-impl EnginePlugin for HttpsOnly {
-    fn name(&self) -> &str { "https-only" }
+static HTTPS_ONLY: PluginKey<HttpsOnly> = PluginKey::new("https-only");
 
-    fn before_command(&mut self, cmd: &Command, _editor: &Editor) -> Interception {
-        match cmd {
-            Command::SetLink { href } if !href.starts_with("https://") => {
-                Interception::Reject(Rejection::Plugin("links must use https".into()))
+impl Plugin for HttpsOnly {
+    fn allows(&self, request: &Request<'_>, _doc: &Read<'_>) -> Result<(), Rejection> {
+        match request.command() {
+            Some(Command::SetLink { href }) if !href.starts_with("https://") => {
+                Err(Rejection::Plugin("links must use https".into()))
             }
-            _ => Interception::Pass,
+            _ => Ok(()),
         }
     }
 }
 
-let mut editor = Editor::with_document(Document::in_memory(), SurfaceConfig::rich_text());
-editor.add_plugin(Box::new(HttpsOnly)).unwrap();
-editor.execute(Command::InsertText("the venue".into())).unwrap();
-editor.execute(Command::SelectAll).unwrap();
+let profile = Profile::new("notes", Schema::builtin(), SurfaceConfig::rich_text());
+let doc = Document::create(Memory, profile, Session::new("p-17"), Initial::new())?;
+doc.add_plugin(&HTTPS_ONLY, HttpsOnly)?;
+doc.execute(Command::InsertText("the venue".into()))?;
+doc.execute(Command::SelectAll)?;
 let link = Command::SetLink { href: "http://example.com".into() };
-assert_eq!(editor.execute(link).unwrap(), Outcome::Rejected(Rejection::Plugin("links must use https".into())));
+assert!(!doc.can(&link)?);
+assert_eq!(doc.execute(link)?, Outcome::Rejected(Rejection::Plugin("links must use https".into())));
+# Ok::<(), proseframe::document::Error>(())
 ```
 
 A few things to know before you write one.
 
-- **Hooks read, handlers write.** A hook gets a shared `&Editor`, so it can read the document and the selection but not edit them. A plugin that wants to do something registers a handler with `register_command` and replaces the incoming command with a `Command::Custom` naming it.
-- **Hooks see commands, not everything.** They see what goes through `execute`, which is every command and keystroke. They don't see a selection the view sets from a click, or a merge from another copy of the document. A plugin that must never be bypassed watches `after_command` and repairs, rather than vetoing.
-- **Compositions have hooks of their own.** An input method's composition isn't a command (on macOS, typing an accented letter with a dead key is one, and so is every word from a Chinese or Japanese input method). `before_composition` can refuse one before anything is written. `on_composition_commit` gets the range the committed text holds and can answer a command, which runs in the composition's undo step, so one undo takes back the text and your plugin's work. If that command is refused, the whole composition is rolled back. `after_composition` tells you whether the text stayed.
-- **`can` skips plugins.** A button whose command a plugin would refuse still looks enabled.
+- **Questions read, follow-ups write.** `allows` and `rewrite` get a read-only view of the document, so they can look at the document and the selection but not change them. A plugin that wants to do something instead answers a `Command::Custom` naming a handler from `rewrite`, or writes in `after_edit`, whose writes join the command's undo entry, so one undo takes back both.
+- **Plugins see commands, not everything.** They are asked about what goes through `execute`, which is every command and keystroke. They aren't asked about a selection the view sets from a click, or a merge from another copy of the document. A plugin that must never be bypassed watches `finished` and the document's changes, and repairs rather than refusing.
+- **A composition is asked as typing.** An input method's composition isn't a command (on macOS, typing an accented letter with a dead key is one, and so is every word from a Chinese or Japanese input method). `allows` is asked about it as `Request::Composition` before anything is written, so a plugin that refuses typing refuses composed text too. `after_edit` gets the range the committed text holds and writes in the composition's undo step, so one undo takes back the text and your plugin's work. If the follow-up fails, the whole composition is rolled back.
+- **`can` asks plugins.** A button whose command a plugin would refuse looks disabled.
 
 [Add a mark, a shortcut, an input rule and a command](../how-to/formatting-and-shortcuts.md#intercept-commands-with-a-plugin) builds a plugin that also registers a command and transforms pastes.
 
