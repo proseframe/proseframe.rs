@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::document::plugin::model_error;
+use crate::document::plugin::{Keyed, model_error};
 use crate::document::{Edit, Error, Plugin, PluginKey, Profile};
 use crate::engine::drawn::DrawnText;
 use crate::engine::hidden::HiddenText;
 use crate::engine::html::InstanceCodec;
 use crate::engine::input_rules::{InputRule, InputRules};
+use crate::engine::plugin::Hooks;
 use crate::engine::{
     Command, CommandArgs, CommandSpec, CommandStep, CustomCommand, Editor, Keystroke, Platform,
     SurfaceConfig,
@@ -17,7 +18,7 @@ use crate::view::extension::BlockParts;
 use crate::view::inline::InlineNodeView;
 use crate::view::{BlockRenderer, Extension, InlineRenderer, Look, TextColors};
 
-type MakePlugin = Rc<dyn Fn() -> Box<dyn Plugin>>;
+type MakePlugin = Rc<dyn Fn() -> Box<dyn Hooks>>;
 type MakeExtension = Rc<dyn Fn() -> Box<dyn Extension>>;
 
 /// One idea an editor can do, as one value: its blocks and marks, how each
@@ -225,7 +226,7 @@ impl Feature {
         key: &PluginKey<P>,
         make: impl Fn() -> P + 'static,
     ) -> Feature {
-        let made: MakePlugin = Rc::new(move || Box::new(make()) as Box<dyn Plugin>);
+        let made: MakePlugin = Rc::new(move || Box::new(Keyed(make())) as Box<dyn Hooks>);
         self.plugins.push((key.name(), made));
         self
     }
@@ -907,7 +908,7 @@ impl Placed {
         }
         for &(name, ref make) in &feature.plugins {
             editor
-                .install_boxed(name, make())
+                .install_hooks(name, make())
                 .map_err(|_| taken(name))?;
             self.plugins.push(name);
         }
@@ -916,7 +917,7 @@ impl Placed {
 
     pub(crate) fn take_off(&self, editor: &mut Editor) {
         for name in &self.plugins {
-            editor.take_installed(name);
+            editor.take_hooks(name);
         }
         if self.drawn {
             editor.remove_drawn_text(self.name());

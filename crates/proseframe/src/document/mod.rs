@@ -88,7 +88,6 @@ pub use feature::{Feature, FeatureError, Kit};
 pub use field::Field;
 pub use history::{HistoryEntry, HistoryPage, HistoryQuery, Revision};
 pub use observe::{Changed, Notice, Subscription, Watch, What};
-pub(crate) use plugin::model_error;
 pub use plugin::{Plugin, PluginKey};
 pub use session::{Initial, Profile, Session};
 pub use sync::{
