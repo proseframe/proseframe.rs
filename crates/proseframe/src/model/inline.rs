@@ -1532,7 +1532,7 @@ impl Document {
                 },
             );
             let mut name = id.stored_name();
-            let end_of = |b: usize| self.cache.block_start(b) + 1 + self.cache.block_parts(b).1;
+            let end_of = |b: usize| self.cache.text_bounds(b).1;
             writes.push((
                 end_of(first),
                 open,

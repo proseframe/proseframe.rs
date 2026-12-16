@@ -995,8 +995,7 @@ impl<P: DrawnBlocks> DrawnText for DrawByBlock<P> {
             doc,
             |doc, block| self.provider.reach(doc, block),
             |doc, block| {
-                let text = doc.cache.block_start(block) + 1;
-                let end = text + doc.cache.block_parts(block).1;
+                let (text, end) = doc.cache.text_bounds(block);
                 self.provider
                     .runs(doc, block)
                     .into_iter()
@@ -1607,8 +1606,7 @@ fn drawable_at(doc: &Contents, hidden: &Hidden, pos: usize) -> bool {
     if doc.cache.is_atom(index, doc.schema()) {
         return false;
     }
-    let start = doc.cache.block_start(index) + 1;
-    let end = start + doc.cache.block_parts(index).1;
+    let (start, end) = doc.cache.text_bounds(index);
     (start..=end).contains(&pos) && hidden.caret_allowed(doc, pos)
 }
 
@@ -1642,8 +1640,7 @@ pub(crate) fn shown_fits(doc: &Contents, hidden: &[Range], run: &DrawnRun) -> bo
     if doc.cache.is_atom(index, doc.schema()) {
         return false;
     }
-    let start = doc.cache.block_start(index) + 1;
-    let end = start + doc.cache.block_parts(index).1;
+    let (start, end) = doc.cache.text_bounds(index);
     if range.start < start || range.end > end {
         return false;
     }
@@ -1688,8 +1685,7 @@ type AnswerAt = (Stamp, Rc<Answer>, Vec<usize>);
 
 #[derive(Debug)]
 pub(crate) struct Drawing {
-    providers: RefCell<Vec<(String, Rc<dyn DrawnText>)>>,
-    generation: Cell<u64>,
+    providers: crate::engine::hidden::Providers<dyn DrawnText>,
     asked: Cell<u64>,
     raw: RefCell<Option<AskedAt>>,
     answer: RefCell<Option<AnswerAt>>,
@@ -1709,8 +1705,7 @@ impl std::fmt::Debug for Asked {
 impl Default for Drawing {
     fn default() -> Drawing {
         Drawing {
-            providers: RefCell::new(Vec::new()),
-            generation: Cell::new(0),
+            providers: Default::default(),
             asked: Cell::new(0),
             raw: RefCell::new(None),
             answer: RefCell::new(None),
@@ -1727,7 +1722,7 @@ impl Drawing {
         doc: &Contents,
         first: Option<&[std::ops::Range<usize>]>,
     ) -> Option<Rc<Asked>> {
-        if self.providers.borrow().is_empty() {
+        if self.providers.is_empty() {
             return None;
         }
         let at = (doc.change_mark(), self.asked.get());
@@ -1739,7 +1734,7 @@ impl Drawing {
         }
         let mut runs: Vec<Sourced> = Vec::new();
         let mut left = Vec::new();
-        for (_, provider) in self.providers.borrow().iter() {
+        for (_, provider) in self.providers.list().iter() {
             let (answer, later) = doc.asking_first(first, || provider.runs(doc));
             runs.extend(answer.into_iter().map(|run| (run, Some(provider.clone()))));
             left.extend(later);
@@ -1766,7 +1761,8 @@ impl Drawing {
         if !self.is_active() && hidden.is_empty() {
             return self.empty.clone();
         }
-        let stamp = (doc.change_mark(), hiding_generation, self.generation.get());
+        let generation = self.providers.generation();
+        let stamp = (doc.change_mark(), hiding_generation, generation);
         if let Some(drawn) = self.cache.borrow().as_ref()
             && drawn.stamp == Some(stamp)
             && crate::engine::hidden::covers(&drawn.left, first)
@@ -1819,11 +1815,11 @@ impl Drawing {
     }
 
     pub(crate) fn generation(&self) -> u64 {
-        self.generation.get()
+        self.providers.generation()
     }
 
     pub(crate) fn is_active(&self) -> bool {
-        !self.providers.borrow().is_empty() || self.preview.borrow().is_some()
+        !self.providers.is_empty() || self.preview.borrow().is_some()
     }
 
     pub(crate) fn set_preview(&self, doc: &Contents, preview: Option<DrawnPreview>) {
@@ -1842,16 +1838,12 @@ impl Drawing {
         }
         *slot = preview;
         drop(slot);
-        self.generation.set(self.generation.get() + 1);
+        self.providers.bump();
         *self.cache.borrow_mut() = None;
     }
 
     pub(crate) fn names(&self) -> Vec<String> {
-        self.providers
-            .borrow()
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect()
+        self.providers.names()
     }
 
     pub(crate) fn set(
@@ -1859,30 +1851,19 @@ impl Drawing {
         name: String,
         provider: Rc<dyn DrawnText>,
     ) -> Option<Rc<dyn DrawnText>> {
-        let mut providers = self.providers.borrow_mut();
-        let previous = match providers.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, slot)) => Some(std::mem::replace(slot, provider)),
-            None => {
-                providers.push((name, provider));
-                None
-            }
-        };
-        drop(providers);
+        let previous = self.providers.set(name, provider);
         self.changed();
         previous
     }
 
     pub(crate) fn remove(&self, name: &str) -> Option<Rc<dyn DrawnText>> {
-        let mut providers = self.providers.borrow_mut();
-        let at = providers.iter().position(|(n, _)| n == name)?;
-        let (_, previous) = providers.remove(at);
-        drop(providers);
+        let previous = self.providers.remove(name)?;
         self.changed();
         Some(previous)
     }
 
     pub(crate) fn changed(&self) {
-        self.generation.set(self.generation.get() + 1);
+        self.providers.bump();
         self.asked.set(self.asked.get() + 1);
         *self.cache.borrow_mut() = None;
         *self.answer.borrow_mut() = None;
@@ -1891,8 +1872,7 @@ impl Drawing {
 
     pub(crate) fn detached(&self) -> Drawing {
         Drawing {
-            providers: RefCell::new(self.providers.borrow().clone()),
-            generation: Cell::new(self.generation.get()),
+            providers: self.providers.detached(),
             asked: Cell::new(self.asked.get()),
             raw: RefCell::new(None),
             answer: RefCell::new(None),

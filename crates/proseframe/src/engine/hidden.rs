@@ -891,8 +891,7 @@ impl Hidden {
         if self.hides_block(index) {
             return false;
         }
-        let text_start = doc.cache.block_start(index) + 1;
-        let text_end = text_start + doc.cache.block_parts(index).1;
+        let (text_start, text_end) = doc.cache.text_bounds(index);
         !(pos > text_start && pos < text_end && self.hides(pos - 1) && self.hides(pos))
     }
 
@@ -916,8 +915,7 @@ impl Hidden {
             return Some(pos);
         }
         let index = doc.cache.block_index_at(pos.saturating_sub(1));
-        let text_start = doc.cache.block_start(index) + 1;
-        let text_end = text_start + doc.cache.block_parts(index).1;
+        let (text_start, text_end) = doc.cache.text_bounds(index);
         if !self.hides_block(index) {
             let span = self.span_at(pos)?;
             return Some(if forward {
@@ -937,12 +935,8 @@ impl Hidden {
             if self.hides_block(block) {
                 continue;
             }
-            let start = doc.cache.block_start(block) + 1;
-            return Some(if forward {
-                start
-            } else {
-                start + doc.cache.block_parts(block).1
-            });
+            let (start, end) = doc.cache.text_bounds(block);
+            return Some(if forward { start } else { end });
         }
     }
 
@@ -1081,6 +1075,71 @@ fn whole_blocks(doc: &Contents, spans: &[Range]) -> Vec<usize> {
     out
 }
 
+#[derive(Debug)]
+pub(crate) struct Providers<P: ?Sized> {
+    list: RefCell<Vec<(String, Rc<P>)>>,
+    generation: Cell<u64>,
+}
+
+impl<P: ?Sized> Default for Providers<P> {
+    fn default() -> Providers<P> {
+        Providers {
+            list: RefCell::new(Vec::new()),
+            generation: Cell::new(0),
+        }
+    }
+}
+
+impl<P: ?Sized> Providers<P> {
+    pub(crate) fn list(&self) -> std::cell::Ref<'_, Vec<(String, Rc<P>)>> {
+        self.list.borrow()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.borrow().is_empty()
+    }
+
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.list
+            .borrow()
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    pub(crate) fn bump(&self) {
+        self.generation.set(self.generation.get() + 1);
+    }
+
+    pub(crate) fn set(&self, name: String, provider: Rc<P>) -> Option<Rc<P>> {
+        let mut list = self.list.borrow_mut();
+        match list.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, slot)) => Some(std::mem::replace(slot, provider)),
+            None => {
+                list.push((name, provider));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn remove(&self, name: &str) -> Option<Rc<P>> {
+        let mut list = self.list.borrow_mut();
+        let at = list.iter().position(|(n, _)| n == name)?;
+        Some(list.remove(at).1)
+    }
+
+    pub(crate) fn detached(&self) -> Providers<P> {
+        Providers {
+            list: RefCell::new(self.list.borrow().clone()),
+            generation: Cell::new(self.generation.get()),
+        }
+    }
+}
+
 /// The application's hidden text for one editor: the providers, by name,
 /// and what they answered for the document as it last stood. It carries
 /// the application's drawn text too ([`crate::engine::drawn`]), which is
@@ -1095,8 +1154,7 @@ fn whole_blocks(doc: &Contents, spans: &[Range]) -> Vec<usize> {
 /// caret is moved out of what became hidden.
 #[derive(Debug)]
 pub struct Hiding {
-    providers: RefCell<Vec<(String, Rc<dyn HiddenText>)>>,
-    generation: Cell<u64>,
+    providers: Providers<dyn HiddenText>,
     cache: RefCell<Option<(Rc<Hidden>, u64)>>,
     empty: Rc<Hidden>,
     drawing: crate::engine::drawn::Drawing,
@@ -1112,8 +1170,7 @@ impl Hiding {
     /// Nothing hidden.
     pub fn new() -> Hiding {
         Hiding {
-            providers: RefCell::new(Vec::new()),
-            generation: Cell::new(0),
+            providers: Providers::default(),
             cache: RefCell::new(None),
             empty: Rc::new(Hidden::default()),
             drawing: crate::engine::drawn::Drawing::default(),
@@ -1142,7 +1199,7 @@ impl Hiding {
     }
 
     fn resolve_for(&self, doc: &Contents, first: Option<&[std::ops::Range<usize>]>) -> Rc<Hidden> {
-        if self.providers.borrow().is_empty()
+        if self.providers.is_empty()
             && self
                 .drawing
                 .asked_for(doc, first)
@@ -1150,7 +1207,7 @@ impl Hiding {
         {
             return self.empty.clone();
         }
-        let stamp = (doc.change_mark(), self.generation.get());
+        let stamp = (doc.change_mark(), self.providers.generation());
         let drawn_at = self.drawing.asked_count();
         if let Some((hidden, at)) = self.cache.borrow().as_ref()
             && hidden.stamp == Some(stamp)
@@ -1161,7 +1218,7 @@ impl Hiding {
         }
         let mut left = Vec::new();
         let mut ranges: Vec<HiddenRange> = Vec::new();
-        for (_, provider) in self.providers.borrow().iter() {
+        for (_, provider) in self.providers.list().iter() {
             let (answer, later) = doc.asking_first(first, || provider.hidden(doc));
             ranges.extend(answer);
             left.extend(later);
@@ -1205,21 +1262,17 @@ impl Hiding {
     /// [`crate::document::Edit::redraw`] runs: a change to
     /// what is hidden that is not a change to the document.
     pub fn generation(&self) -> u64 {
-        self.generation.get()
+        self.providers.generation()
     }
 
     /// Whether any provider is installed.
     pub fn is_active(&self) -> bool {
-        !self.providers.borrow().is_empty()
+        !self.providers.is_empty()
     }
 
     /// The names of the providers, in the order they were added.
     pub fn names(&self) -> Vec<String> {
-        self.providers
-            .borrow()
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect()
+        self.providers.names()
     }
 
     pub(crate) fn set(
@@ -1227,37 +1280,25 @@ impl Hiding {
         name: String,
         provider: Rc<dyn HiddenText>,
     ) -> Option<Rc<dyn HiddenText>> {
-        let mut providers = self.providers.borrow_mut();
-        let previous = match providers.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, slot)) => Some(std::mem::replace(slot, provider)),
-            None => {
-                providers.push((name, provider));
-                None
-            }
-        };
-        drop(providers);
+        let previous = self.providers.set(name, provider);
         self.changed();
         previous
     }
 
     pub(crate) fn remove(&self, name: &str) -> Option<Rc<dyn HiddenText>> {
-        let mut providers = self.providers.borrow_mut();
-        let at = providers.iter().position(|(n, _)| n == name)?;
-        let (_, previous) = providers.remove(at);
-        drop(providers);
+        let previous = self.providers.remove(name)?;
         self.changed();
         Some(previous)
     }
 
     pub(crate) fn changed(&self) {
-        self.generation.set(self.generation.get() + 1);
+        self.providers.bump();
         *self.cache.borrow_mut() = None;
     }
 
     pub(crate) fn detached(&self) -> Hiding {
         Hiding {
-            providers: RefCell::new(self.providers.borrow().clone()),
-            generation: Cell::new(self.generation.get()),
+            providers: self.providers.detached(),
             cache: RefCell::new(None),
             empty: self.empty.clone(),
             drawing: self.drawing.detached(),
@@ -1291,7 +1332,7 @@ impl Hiding {
         }
         let hidden = self.resolve_for(doc, first);
         self.drawing
-            .resolve_for(doc, &hidden, self.generation.get(), first)
+            .resolve_for(doc, &hidden, self.providers.generation(), first)
     }
 
     /// A counter that moves every time a drawn-text provider is added or

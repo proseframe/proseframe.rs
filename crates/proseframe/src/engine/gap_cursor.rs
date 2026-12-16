@@ -102,56 +102,29 @@ fn default_is_textblock(parent: &Node) -> bool {
     }
 }
 
-fn closed_before(tree: &Tree, path: &[Node], next: usize) -> bool {
+fn closed(tree: &Tree, path: &[Node], next: usize, forward: bool) -> bool {
+    let near = |node: &Node| if forward { node.end } else { node.start };
     let depth = path.len() - 1;
     for d in (0..=depth).rev() {
         let parent = &path[d];
-        let child_start = if d == depth { next } else { path[d + 1].start };
-        if child_start == parent.start {
+        let edge = if d == depth { next } else { near(&path[d + 1]) };
+        if edge == near(parent) {
             if parent.isolating() {
                 return true;
             }
             continue;
         }
-        let mut before = tree.child_at(d, child_start - 1);
-        let mut before_depth = d + 1;
-        loop {
-            if needs_gap(&before) {
-                return true;
-            }
-            if before.kind == Kind::Textblock {
+        let mut side = tree.child_at(d, if forward { edge } else { edge - 1 });
+        let mut side_depth = d + 1;
+        while !needs_gap(&side) {
+            if side.kind == Kind::Textblock {
                 return false;
             }
-            before = tree.child_at(before_depth, before.end - 1);
-            before_depth += 1;
+            let inner = if forward { side.start } else { side.end - 1 };
+            side = tree.child_at(side_depth, inner);
+            side_depth += 1;
         }
-    }
-    true
-}
-
-fn closed_after(tree: &Tree, path: &[Node], next: usize) -> bool {
-    let depth = path.len() - 1;
-    for d in (0..=depth).rev() {
-        let parent = &path[d];
-        let child_end = if d == depth { next } else { path[d + 1].end };
-        if child_end == parent.end {
-            if parent.isolating() {
-                return true;
-            }
-            continue;
-        }
-        let mut after = tree.child_at(d, child_end);
-        let mut after_depth = d + 1;
-        loop {
-            if needs_gap(&after) {
-                return true;
-            }
-            if after.kind == Kind::Textblock {
-                return false;
-            }
-            after = tree.child_at(after_depth, after.start);
-            after_depth += 1;
-        }
+        return true;
     }
     true
 }
@@ -160,7 +133,7 @@ pub(crate) fn valid(tree: &Tree, pos: &PmPos) -> bool {
     let PmPos::Between { path, next } = pos else {
         return false;
     };
-    if !closed_before(tree, path, *next) || !closed_after(tree, path, *next) {
+    if !closed(tree, path, *next, false) || !closed(tree, path, *next, true) {
         return false;
     }
     default_is_textblock(path.last().expect("a path holds the document"))
@@ -351,18 +324,6 @@ impl Editor {
         end_of_textblock: bool,
     ) -> Option<CommandStep> {
         let forward = direction == Direction::Forward;
-        if let Selection::Text { anchor, head, .. } = self.selection
-            && axis == Axis::Horizontal
-        {
-            let side = if forward {
-                anchor.max(head)
-            } else {
-                anchor.min(head)
-            };
-            if !self.end_of_textblock_horizontal(side, forward) {
-                return None;
-            }
-        }
         let tree = self.tree();
         let (start, must_move) = match self.selection.clone() {
             Selection::Text { anchor, head, .. } => {

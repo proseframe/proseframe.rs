@@ -755,6 +755,11 @@ impl SpanCache {
         }
     }
 
+    pub(crate) fn text_bounds(&self, index: usize) -> (usize, usize) {
+        let start = self.starts[index] + 1;
+        (start, start + self.blocks[index].len)
+    }
+
     pub(crate) fn block_parts(&self, index: usize) -> (&Block, usize) {
         let cached = &self.blocks[index];
         (&cached.block, cached.len)

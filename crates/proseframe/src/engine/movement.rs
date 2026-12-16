@@ -317,21 +317,21 @@ impl Editor {
         let block = self.caret_block(end.pos);
         let (text, gaps) = self.drawn_word_text(block.index)?;
         let at = gaps.iter().position(|gap| *gap == end)?;
-        let last = gaps.len() - 1;
-        let len = self.doc.len();
-        Some(if forward {
-            match segmentation::next_word_end(&text, at) {
+        Some(
+            match landing(&text, at, gaps.len() - 1, MoveUnit::Word, forward) {
                 Some(g) => gaps[g],
-                None if at < last => gaps[last],
-                None => self.arrival((end.pos + 1).min(len), true),
-            }
-        } else {
-            match segmentation::prev_word_start(&text, at) {
-                Some(g) => gaps[g],
-                None if at > 0 => gaps[0],
+                None if forward => self.arrival((end.pos + 1).min(self.doc.len()), true),
                 None => self.arrival(end.pos.saturating_sub(1).max(1), false),
-            }
-        })
+            },
+        )
+    }
+
+    fn unit_text(&self, index: usize, unit: MoveUnit) -> String {
+        if unit == MoveUnit::Word {
+            self.word_text(index)
+        } else {
+            self.doc.block_text(index).unwrap_or_default()
+        }
     }
 
     pub(crate) fn step(&self, pos: usize, unit: MoveUnit, direction: Direction) -> usize {
@@ -370,23 +370,9 @@ impl Editor {
         if hiding.is_empty() {
             return self.step_in_text(pos, unit, direction);
         }
-        let text = if unit == MoveUnit::Word {
-            self.word_text(block.index)
-        } else {
-            self.doc.block_text(block.index).unwrap_or_default()
-        };
-        let visible = hiding.visible(&text, true);
+        let visible = hiding.visible(&self.unit_text(block.index, unit), true);
         let at = visible.visible_offset(pos - text_start);
-        let landed = match (unit, forward) {
-            (MoveUnit::Word, false) => {
-                segmentation::prev_word_start(&visible.text, at).or((at > 0).then_some(0))
-            }
-            (MoveUnit::Word, true) => segmentation::next_word_end(&visible.text, at)
-                .or((at < visible.len()).then_some(visible.len())),
-            (_, false) => segmentation::prev_grapheme(&visible.text, at),
-            (_, true) => segmentation::next_grapheme(&visible.text, at),
-        };
-        let landed = landed.and_then(|v| {
+        let landed = landing(&visible.text, at, visible.len(), unit, forward).and_then(|v| {
             if forward {
                 visible.after_unit(v)
             } else {
@@ -407,38 +393,14 @@ impl Editor {
         let text_end = block.range.end;
         let len = self.doc.len();
         match (unit, direction) {
-            (MoveUnit::Grapheme, Direction::Backward) => {
-                if pos > text_start {
-                    let text = self.doc.block_text(block.index).unwrap_or_default();
-                    text_start + segmentation::prev_grapheme(&text, pos - text_start).unwrap_or(0)
-                } else {
-                    pos.saturating_sub(1).max(1)
-                }
-            }
-            (MoveUnit::Grapheme, Direction::Forward) => {
-                if pos < text_end {
-                    let text = self.doc.block_text(block.index).unwrap_or_default();
-                    text_start
-                        + segmentation::next_grapheme(&text, pos - text_start)
-                            .unwrap_or(text_end - text_start)
-                } else {
-                    (pos + 1).min(len)
-                }
-            }
-            (MoveUnit::Word, Direction::Backward) => {
-                let text = self.word_text(block.index);
-                match segmentation::prev_word_start(&text, pos - text_start) {
-                    Some(off) => text_start + off,
-                    None if pos > text_start => text_start,
+            (MoveUnit::Grapheme | MoveUnit::Word, _) => {
+                let forward = direction == Direction::Forward;
+                let text = self.unit_text(block.index, unit);
+                let at = pos.saturating_sub(text_start);
+                match landing(&text, at, text_end - text_start, unit, forward) {
+                    Some(offset) => text_start + offset,
+                    None if forward => (pos + 1).min(len),
                     None => pos.saturating_sub(1).max(1),
-                }
-            }
-            (MoveUnit::Word, Direction::Forward) => {
-                let text = self.word_text(block.index);
-                match segmentation::next_word_end(&text, pos - text_start) {
-                    Some(off) => text_start + off,
-                    None if pos < text_end => text_end,
-                    None => (pos + 1).min(len),
                 }
             }
             (MoveUnit::BlockBoundary, Direction::Backward) => {
@@ -546,4 +508,18 @@ impl Editor {
         }
         Range::new(text_start + local.start, text_start + local.end)
     }
+}
+
+fn landing(text: &str, at: usize, len: usize, unit: MoveUnit, forward: bool) -> Option<usize> {
+    let landed = match (unit, forward) {
+        (MoveUnit::Word, false) => segmentation::prev_word_start(text, at),
+        (MoveUnit::Word, true) => segmentation::next_word_end(text, at),
+        (_, false) => segmentation::prev_grapheme(text, at),
+        (_, true) => segmentation::next_grapheme(text, at),
+    };
+    landed.or(if forward {
+        (at < len).then_some(len)
+    } else {
+        (at > 0).then_some(0)
+    })
 }

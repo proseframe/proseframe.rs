@@ -180,8 +180,8 @@ impl<'a> Stops<'a> {
     pub(crate) fn text_of(&self, pos: usize) -> Range {
         let cache = &self.doc.cache;
         let index = cache.block_index_at(pos.saturating_sub(1));
-        let start = cache.block_start(index) + 1;
-        Range::new(start, start + cache.block_parts(index).1)
+        let (start, end) = cache.text_bounds(index);
+        Range::new(start, end)
     }
 
     fn fold_at(&self, t: usize) -> Option<Option<usize>> {

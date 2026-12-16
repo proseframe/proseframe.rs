@@ -527,142 +527,100 @@ impl Keymap {
         use Command::*;
         let mut k = Keymap::empty(platform);
         k.layers[0].name = "defaults".into();
-        let word = if platform.is_mac() { "alt" } else { "ctrl" };
-
-        k.bind_str("backspace", DeleteBackward(Granularity::Grapheme));
-        k.bind_str("shift-backspace", DeleteBackward(Granularity::Grapheme));
-        k.bind_str("delete", DeleteForward(Granularity::Grapheme));
+        let mac = platform.is_mac();
+        let word = if mac { "alt" } else { "ctrl" };
+        let format = |name: &str| ToggleFormat(Mark::flag(name));
+        let quote = || ToggleBlockType(Block::new(builtin::PARAGRAPH).within(builtin::BLOCKQUOTE));
+        let code_block = || ToggleBlockType(Block::new(builtin::CODE_BLOCK));
+        let arrow = |direction| CodeBlockArrow { direction };
+        let fixed = [
+            ("backspace", DeleteBackward(Granularity::Grapheme)),
+            ("shift-backspace", DeleteBackward(Granularity::Grapheme)),
+            ("delete", DeleteForward(Granularity::Grapheme)),
+            ("enter", SplitBlock),
+            ("shift-enter", InsertLineBreak),
+            ("mod-enter", InsertLineBreak),
+            ("up", arrow(Direction::Backward)),
+            ("down", arrow(Direction::Forward)),
+            ("tab", IndentListItem),
+            ("shift-tab", Lift),
+            ("mod-b", format(builtin::BOLD)),
+            ("mod-i", format(builtin::ITALIC)),
+            ("mod-u", format(builtin::UNDERLINE)),
+            ("mod-shift-x", format(builtin::STRIKETHROUGH)),
+            ("mod-e", format(builtin::CODE)),
+            ("mod-shift-=", format(builtin::SUPERSCRIPT)),
+            ("mod-=", format(builtin::SUBSCRIPT)),
+            ("mod-shift-k", format(builtin::SMALL_CAPS)),
+            ("mod-\\", ClearFormatting),
+            (
+                "mod-k",
+                ToggleLink {
+                    href: String::new(),
+                },
+            ),
+            ("mod-alt-0", SetBlockType(Block::new(builtin::PARAGRAPH))),
+            ("mod-shift-8", ToggleList(builtin::BULLET_ITEM.to_owned())),
+            ("mod-shift-7", ToggleList(builtin::ORDERED_ITEM.to_owned())),
+            ("mod-shift-9", quote()),
+            ("mod->", quote()),
+            ("mod-shift-b", quote()),
+            ("mod-alt-c", code_block()),
+            ("mod-`", code_block()),
+            ("mod-z", Undo),
+            ("mod-shift-z", Redo),
+            ("mod-a", SelectAll),
+            ("mod-c", Copy),
+            ("mod-x", Cut),
+        ];
+        let native = if mac {
+            vec![
+                ("ctrl-a", SelectTextblockStart),
+                ("ctrl-e", SelectTextblockEnd),
+            ]
+        } else {
+            vec![("ctrl-y", Redo)]
+        };
+        for (keys, command) in fixed.into_iter().chain(native) {
+            k.bind_str(keys, command);
+        }
         k.bind_str(
             &format!("{word}-backspace"),
             DeleteBackward(Granularity::Word),
         );
         k.bind_str(&format!("{word}-delete"), DeleteForward(Granularity::Word));
-        k.bind_str("enter", SplitBlock);
-        k.bind_str("shift-enter", InsertLineBreak);
-        k.bind_str("mod-enter", InsertLineBreak);
-        k.bind_str(
-            "up",
-            CodeBlockArrow {
-                direction: Direction::Backward,
-            },
-        );
-        k.bind_str(
-            "down",
-            CodeBlockArrow {
-                direction: Direction::Forward,
-            },
-        );
-        k.bind_str("tab", IndentListItem);
-        k.bind_str("shift-tab", Lift);
-
-        k.bind_str("mod-b", ToggleFormat(Mark::flag(builtin::BOLD)));
-        k.bind_str("mod-i", ToggleFormat(Mark::flag(builtin::ITALIC)));
-        k.bind_str("mod-u", ToggleFormat(Mark::flag(builtin::UNDERLINE)));
-        k.bind_str(
-            "mod-shift-x",
-            ToggleFormat(Mark::flag(builtin::STRIKETHROUGH)),
-        );
-        k.bind_str("mod-e", ToggleFormat(Mark::flag(builtin::CODE)));
-        k.bind_str(
-            "mod-shift-=",
-            ToggleFormat(Mark::flag(builtin::SUPERSCRIPT)),
-        );
-        k.bind_str("mod-=", ToggleFormat(Mark::flag(builtin::SUBSCRIPT)));
-        k.bind_str("mod-shift-k", ToggleFormat(Mark::flag(builtin::SMALL_CAPS)));
-        k.bind_str("mod-\\", ClearFormatting);
-        k.bind_str(
-            "mod-k",
-            ToggleLink {
-                href: String::new(),
-            },
-        );
-
-        k.bind_str("mod-alt-0", SetBlockType(Block::new(builtin::PARAGRAPH)));
         for level in 1..=6u8 {
             k.bind_str(
                 &format!("mod-alt-{level}"),
                 ToggleBlockType(Block::new(builtin::HEADING).with_attr("level", level)),
             );
         }
-        k.bind_str("mod-shift-8", ToggleList(builtin::BULLET_ITEM.to_owned()));
-        k.bind_str("mod-shift-7", ToggleList(builtin::ORDERED_ITEM.to_owned()));
-        k.bind_str(
-            "mod-shift-9",
-            ToggleBlockType(Block::new(builtin::PARAGRAPH).within(builtin::BLOCKQUOTE)),
-        );
-        k.bind_str(
-            "mod->",
-            ToggleBlockType(Block::new(builtin::PARAGRAPH).within(builtin::BLOCKQUOTE)),
-        );
-        k.bind_str(
-            "mod-shift-b",
-            ToggleBlockType(Block::new(builtin::PARAGRAPH).within(builtin::BLOCKQUOTE)),
-        );
-        k.bind_str(
-            "mod-alt-c",
-            ToggleBlockType(Block::new(builtin::CODE_BLOCK)),
-        );
-        k.bind_str("mod-`", ToggleBlockType(Block::new(builtin::CODE_BLOCK)));
-
-        k.bind_str("mod-z", Undo);
-        k.bind_str("mod-shift-z", Redo);
-        if !platform.is_mac() {
-            k.bind_str("ctrl-y", Redo);
-        }
-        k.bind_str("mod-a", SelectAll);
-        k.bind_str("mod-c", Copy);
-        k.bind_str("mod-x", Cut);
-
-        for (dir, key) in [(Direction::Backward, "left"), (Direction::Forward, "right")] {
-            for extend in [false, true] {
-                let shift = if extend { "shift-" } else { "" };
-                k.bind_str(
-                    &format!("{shift}{key}"),
-                    MoveBy {
-                        unit: MoveUnit::Grapheme,
-                        direction: dir,
-                        extend,
-                    },
-                );
-                k.bind_str(
-                    &format!("{word}-{shift}{key}"),
-                    MoveBy {
-                        unit: MoveUnit::Word,
-                        direction: dir,
-                        extend,
-                    },
-                );
-            }
-        }
-        for (dir, key, edge) in [
-            (Direction::Backward, "up", "home"),
-            (Direction::Forward, "down", "end"),
+        for (direction, side, vertical, edge) in [
+            (Direction::Backward, "left", "up", "home"),
+            (Direction::Forward, "right", "down", "end"),
         ] {
-            for extend in [false, true] {
-                let shift = if extend { "shift-" } else { "" };
-                let by_block = MoveBy {
-                    unit: MoveUnit::BlockBoundary,
-                    direction: dir,
-                    extend,
+            for shift in ["", "shift-"] {
+                let by = |unit| MoveBy {
+                    unit,
+                    direction,
+                    extend: !shift.is_empty(),
                 };
-                let to_edge = MoveBy {
-                    unit: MoveUnit::DocumentBoundary,
-                    direction: dir,
-                    extend,
-                };
-                if platform.is_mac() {
-                    k.bind_str(&format!("alt-{shift}{key}"), by_block);
-                    k.bind_str(&format!("cmd-{shift}{key}"), to_edge);
+                let (block_key, edge_key) = if mac {
+                    (
+                        format!("alt-{shift}{vertical}"),
+                        format!("cmd-{shift}{vertical}"),
+                    )
                 } else {
-                    k.bind_str(&format!("ctrl-{shift}{key}"), by_block);
-                    k.bind_str(&format!("ctrl-{shift}{edge}"), to_edge);
-                }
+                    (
+                        format!("ctrl-{shift}{vertical}"),
+                        format!("ctrl-{shift}{edge}"),
+                    )
+                };
+                k.bind_str(&format!("{shift}{side}"), by(MoveUnit::Grapheme));
+                k.bind_str(&format!("{word}-{shift}{side}"), by(MoveUnit::Word));
+                k.bind_str(&block_key, by(MoveUnit::BlockBoundary));
+                k.bind_str(&edge_key, by(MoveUnit::DocumentBoundary));
             }
-        }
-
-        if platform.is_mac() {
-            k.bind_str("ctrl-a", SelectTextblockStart);
-            k.bind_str("ctrl-e", SelectTextblockEnd);
         }
         k
     }

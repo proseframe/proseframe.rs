@@ -254,10 +254,8 @@ impl SearchQuery {
         }
     }
 
-    fn keeps(&self, doc: &Document, chars: &[char], m: &SearchMatch, text_start: usize) -> bool {
-        (!self.whole_word
-            || (word_boundary(chars, m.range.start - text_start)
-                && word_boundary(chars, m.range.end - text_start)))
+    fn keeps(&self, doc: &Document, chars: &[char], at: StdRange<usize>, m: &SearchMatch) -> bool {
+        (!self.whole_word || (word_boundary(chars, at.start) && word_boundary(chars, at.end)))
             && self.filter.as_ref().is_none_or(|f| f(doc, m))
     }
 }
@@ -313,11 +311,34 @@ impl BlockText {
         })
     }
 
-    fn end(&self) -> usize {
-        self.start + self.chars.len()
+    fn window(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        let end = self.start + self.chars.len();
+        let lo = from.max(self.start) - self.start;
+        let hi = to.min(end).saturating_sub(self.start);
+        (lo < hi).then_some((lo, hi))
     }
 
-    fn first(&self, query: &SearchQuery, from: usize, to: usize) -> Option<(usize, usize, Groups)> {
+    fn collect(
+        &self,
+        doc: &Document,
+        query: &SearchQuery,
+        (mut lo, hi): (usize, usize),
+        to_match: impl Fn(Found) -> SearchMatch,
+        out: &mut Vec<SearchMatch>,
+    ) {
+        while let Some(found) = self.first(query, lo, hi) {
+            let at = found.0..found.1;
+            let m = to_match(found);
+            if query.keeps(doc, &self.chars, at.clone(), &m) {
+                lo = at.end;
+                out.push(m);
+            } else {
+                lo = at.start + 1;
+            }
+        }
+    }
+
+    fn first(&self, query: &SearchQuery, from: usize, to: usize) -> Option<Found> {
         if from >= to {
             return None;
         }
@@ -362,7 +383,7 @@ impl BlockText {
     }
 
     #[cfg(feature = "internals")]
-    fn last(&self, query: &SearchQuery, from: usize, to: usize) -> Option<(usize, usize, Groups)> {
+    fn last(&self, query: &SearchQuery, from: usize, to: usize) -> Option<Found> {
         if from >= to {
             return None;
         }
@@ -393,7 +414,7 @@ impl BlockText {
             .all(|(&c, &n)| if case_sensitive { c == n } else { fold(c) == n })
     }
 
-    fn to_match(&self, (start, end, groups): (usize, usize, Groups)) -> SearchMatch {
+    fn to_match(&self, (start, end, groups): Found) -> SearchMatch {
         let at = |i: usize| self.start + i;
         let mut all = vec![Some(Range::new(at(start), at(end)))];
         all.extend(
@@ -410,6 +431,7 @@ impl BlockText {
 }
 
 type Groups = Vec<Option<StdRange<usize>>>;
+type Found = (usize, usize, Groups);
 
 fn utf8(chars: &[char]) -> (String, Vec<usize>) {
     let mut s = String::with_capacity(chars.len());
@@ -435,6 +457,23 @@ fn blocks_between(doc: &Document, from: usize, to: usize) -> StdRange<usize> {
     first..last + 1
 }
 
+fn hit_in(
+    doc: &Document,
+    query: &SearchQuery,
+    mut blocks: impl Iterator<Item = usize>,
+    (from, to): (usize, usize),
+    find: fn(&BlockText, &SearchQuery, usize, usize) -> Option<Found>,
+) -> Option<(bool, SearchMatch)> {
+    blocks.find_map(|index| {
+        let text = BlockText::read(doc, index)?;
+        let (lo, hi) = text.window(from, to)?;
+        let found = find(&text, query, lo, hi)?;
+        let at = found.0..found.1;
+        let m = text.to_match(found);
+        Some((query.keeps(doc, &text.chars, at, &m), m))
+    })
+}
+
 crate::model::pub_for_internals_item! {
     /// The first match in `from..to` (`SearchQuery.findNext`): starting at or
     /// after `from`, ending by `to`.
@@ -449,26 +488,15 @@ crate::model::pub_for_internals_item! {
         }
         let to = to.min(doc.len());
         let mut from = from;
-        loop {
-            if from >= to {
-                return None;
-            }
-            let found = blocks_between(doc, from, to).find_map(|index| {
-                let text = BlockText::read(doc, index)?;
-                let lo = from.max(text.start) - text.start;
-                let hi = to.min(text.end()).saturating_sub(text.start);
-                if from > text.end() || lo >= hi {
-                    return None;
-                }
-                text.first(query, lo, hi)
-                    .map(|m| (text.to_match(m), text.chars, text.start))
-            });
-            let (m, chars, start) = found?;
-            if query.keeps(doc, &chars, &m, start) {
+        while from < to {
+            let blocks = blocks_between(doc, from, to);
+            let (kept, m) = hit_in(doc, query, blocks, (from, to), BlockText::first)?;
+            if kept {
                 return Some(m);
             }
             from = m.range.start + 1;
         }
+        None
     }
 }
 
@@ -483,26 +511,15 @@ pub(crate) fn find_prev(
         return None;
     }
     let mut from = from.min(doc.len());
-    loop {
-        if from <= to {
-            return None;
-        }
-        let found = blocks_between(doc, to, from).rev().find_map(|index| {
-            let text = BlockText::read(doc, index)?;
-            let lo = to.max(text.start).saturating_sub(text.start);
-            let hi = from.min(text.end()).saturating_sub(text.start);
-            if to > text.end() || lo >= hi {
-                return None;
-            }
-            text.last(query, lo, hi)
-                .map(|m| (text.to_match(m), text.chars, text.start))
-        });
-        let (m, chars, start) = found?;
-        if query.keeps(doc, &chars, &m, start) {
+    while from > to {
+        let blocks = blocks_between(doc, to, from).rev();
+        let (kept, m) = hit_in(doc, query, blocks, (to, from), BlockText::last)?;
+        if kept {
             return Some(m);
         }
         from = m.range.end - 1;
     }
+    None
 }
 
 /// Every match, in document order, inside `scope` or the whole document:
@@ -514,19 +531,10 @@ pub fn find_all(doc: &Document, query: &SearchQuery, scope: Option<Range>) -> Ve
     }
     let (from, to) = bounds(doc, scope);
     for index in blocks_between(doc, from, to) {
-        let Some(text) = BlockText::read(doc, index) else {
-            continue;
-        };
-        let hi = to.min(text.end()).saturating_sub(text.start);
-        let mut lo = from.max(text.start).saturating_sub(text.start);
-        while let Some(found) = text.first(query, lo, hi) {
-            let m = text.to_match(found);
-            if query.keeps(doc, &text.chars, &m, text.start) {
-                lo = m.range.end - text.start;
-                out.push(m);
-            } else {
-                lo = m.range.start - text.start + 1;
-            }
+        if let Some(text) = BlockText::read(doc, index)
+            && let Some(window) = text.window(from, to)
+        {
+            text.collect(doc, query, window, |found| text.to_match(found), &mut out);
         }
     }
     out
@@ -580,20 +588,9 @@ pub fn find_all_as_read_where(
             continue;
         }
         let read = ReadText::of(drawn.reading(doc, clipped), index, drawn, reads);
-        let hi = read.text.chars.len();
-        let mut lo = 0;
-        while let Some(found) = read.text.first(query, lo, hi) {
-            let (start, end) = (found.0, found.1);
-            let m = read.to_match(found);
-            let words = !query.whole_word
-                || (word_boundary(&read.text.chars, start) && word_boundary(&read.text.chars, end));
-            if words && query.filter.as_ref().is_none_or(|f| f(doc, &m)) {
-                lo = end;
-                out.push(m);
-            } else {
-                lo = start + 1;
-            }
-        }
+        let window = (0, read.text.chars.len());
+        read.text
+            .collect(doc, query, window, |found| read.to_match(found), &mut out);
     }
     out
 }
@@ -658,7 +655,7 @@ impl ReadText {
         Range::new(self.before[chars.start], self.after[chars.end - 1])
     }
 
-    fn to_match(&self, (start, end, groups): (usize, usize, Groups)) -> SearchMatch {
+    fn to_match(&self, (start, end, groups): Found) -> SearchMatch {
         let range = self.range(start..end);
         let mut all = vec![Some(range)];
         all.extend(groups.into_iter().map(|g| g.map(|g| self.range(g))));
