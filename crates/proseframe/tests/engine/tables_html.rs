@@ -1,13 +1,19 @@
-use crate::engine::common::editors::editor;
+use crate::engine::common::cpu_time::cpu_timed;
+use crate::engine::common::editors::{editor, html_payload, paste_html};
 use crate::engine::common::tables::{cell_pos, type_in};
+use crate::harness::{editor_at, render, shown};
 use proseframe::engine::{
     ClipboardPayload, Command, Editor, Platform, SurfaceConfig, from_html, to_html,
 };
-use proseframe::model::TableId;
 use proseframe::model::testing;
 use proseframe::model::{FragmentBlock, FragmentRun};
 
-use crate::engine::common::cpu_time::cpu_timed;
+const MERGED: &str = r#"doc(table(tr(th(p("A")), th(p("B")), th(p("C"))), tr(td({colspan: 2}, p("x"), p("y")), td(p("z")))))"#;
+
+const MERGED_HTML: &str = "<table><thead><tr><th><p>A</p></th><th><p>B</p></th>\
+     <th><p>C</p></th></tr></thead><tbody><tr>\
+     <td colspan=\"2\"><p>x</p><p>y</p></td><td><p>z</p></td>\
+     </tr></tbody></table>";
 
 fn blocks_of(ed: &Editor) -> Vec<FragmentBlock> {
     ed.document()
@@ -25,103 +31,119 @@ fn blocks_of(ed: &Editor) -> Vec<FragmentBlock> {
         .collect()
 }
 
-fn merged_table() -> (Editor, TableId) {
-    let mut ed = editor();
-    let out = ed
-        .execute(Command::InsertTable {
-            rows: 2,
-            cols: 3,
-            header_row: false,
-        })
-        .unwrap();
-    let id = out.table().expect("a table").table.clone();
-    for (row, col, text) in [
-        (0, 0, "A"),
-        (0, 1, "B"),
-        (0, 2, "C"),
-        (1, 0, "x"),
-        (1, 1, "y"),
-        (1, 2, "z"),
-    ] {
-        type_in(&mut ed, &id, row, col, text);
-    }
-    let pos = cell_pos(&ed, &id, 0, 0);
-    ed.execute(Command::MoveTo { pos, extend: false }).unwrap();
-    ed.execute(Command::ToggleHeaderRow).unwrap();
-    let anchor = cell_pos(&ed, &id, 1, 0);
-    let head = cell_pos(&ed, &id, 1, 1);
-    ed.execute(Command::SelectCells { anchor, head }).unwrap();
-    ed.execute(Command::MergeCells).unwrap();
-    (ed, id)
+fn html_of(start: &str) -> String {
+    let ed = editor_at(start);
+    to_html(&blocks_of(&ed), ed.document().schema())
+}
+
+fn pasted(start: &str, payload: ClipboardPayload) -> Editor {
+    let mut ed = editor_at(start);
+    ed.execute(Command::Paste(payload)).unwrap();
+    assert_eq!(ed.document().validate(), vec![], "{}", shown(&ed));
+    ed
+}
+
+fn copy_all(start: &str) -> ClipboardPayload {
+    let mut ed = editor_at(start);
+    ed.execute(Command::SelectAll).unwrap();
+    ed.copy_selection().expect("a copy")
 }
 
 #[test]
-fn a_table_is_written_as_a_table() {
-    let (ed, _) = merged_table();
-    assert_eq!(
-        to_html(&blocks_of(&ed), ed.document().schema()),
-        "<table><thead><tr><th><p>A</p></th><th><p>B</p></th>\
-         <th><p>C</p></th></tr></thead><tbody><tr>\
-         <td colspan=\"2\"><p>x</p><p>y</p></td><td><p>z</p></td>\
-         </tr></tbody></table>"
+fn a_table_is_written_as_a_table_with_a_thead_only_for_a_leading_all_header_row() {
+    for (start, html) in [
+        (MERGED, MERGED_HTML),
+        (
+            r#"doc(table(tr(cEmpty, cEmpty), tr(hEmpty, hEmpty), tr(cEmpty, cEmpty)))"#,
+            "<table><tbody><tr><td><p></p></td><td><p></p></td></tr>\
+             <tr><th><p></p></th><th><p></p></th></tr>\
+             <tr><td><p></p></td><td><p></p></td></tr></tbody></table>",
+        ),
+        (
+            r#"doc(table(tr(hEmpty, hEmpty), tr(hEmpty, hEmpty), tr(cEmpty, cEmpty)))"#,
+            "<table><thead><tr><th><p></p></th><th><p></p></th></tr>\
+             <tr><th><p></p></th><th><p></p></th></tr></thead>\
+             <tbody><tr><td><p></p></td><td><p></p></td></tr></tbody></table>",
+        ),
+    ] {
+        assert_eq!(html_of(start), html, "{start}");
+        let back = from_html(html, &proseframe::model::Schema::builtin()).blocks;
+        assert_eq!(
+            to_html(&back, &proseframe::model::Schema::builtin()),
+            html,
+            "written, read and written"
+        );
+    }
+}
+
+#[test]
+fn a_table_read_or_pasted_keeps_its_grid_its_spans_and_its_header() {
+    for (start, payload, want) in [
+        (
+            r#"doc(p("<a>"))"#,
+            html_payload(MERGED_HTML),
+            r#"doc(table(tr(th(p("A")), th(p("B")), th(p("C"))), tr(td({colspan: 2}, p("x"), p("y")), td(p("z<a>")))), p())"#,
+        ),
+        (
+            r#"doc(p("<a>"))"#,
+            copy_all(MERGED),
+            r#"doc(table(tr(th(p("A")), th(p("B")), th(p("C"))), tr(td({colspan: 2}, p("x"), p("y")), td(p("z<a>")))), p())"#,
+        ),
+        (
+            r#"doc(p("<a>"))"#,
+            html_payload(
+                "<table><tr><th>Name</th><th>Role</th></tr>\
+                 <tr><td rowspan=2>Kim</td><td>lead</td></tr>\
+                 <tr><td>writer</td></tr></table>",
+            ),
+            r#"doc(table(tr(th(p("Name")), th(p("Role"))), tr(td({rowspan: 2}, p("Kim")), td(p("lead"))), tr(td(p("writer<a>")))), p())"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("<a>")))))"#,
+            copy_all(MERGED),
+            r#"doc(table(tr(th(p("A<anchor>")), th(p("B")), th(p("C"))), tr(td({colspan: 2}, p("x"), p("y")), td(p("z<head>")))))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("<anchor>")), cEmpty), tr(cEmpty, cEmpty)))"#,
+            html_payload(
+                "<table><tr><td>a</td><td>b</td></tr><tr><td colspan=\"2\">c</td></tr></table>\
+                 <p>x</p><table><tr><td>d</td></tr></table>",
+            ),
+            r#"doc(table(tr(td(p("a<anchor>"), p("b"), p("c"), p("x"), p("d")), cEmpty), tr(cEmpty, cEmpty)))"#,
+        ),
+        (
+            r#"doc(p("before"), table(tr(td(p("<anchor>words and more")), cEmpty), tr(cEmpty, td(p("<head>")))), p())"#,
+            html_payload("<table><caption>t</caption><tr><th>h</th><th>i</th></tr></table>"),
+            r#"doc(p("before"), table(tr(td(p("t<anchor>"), p("h"), p("i")), td(p("t"), p("h"), p("i"))), tr(td(p("t"), p("h"), p("i")), td(p("t<head>"), p("h"), p("i")))), p())"#,
+        ),
+        (
+            r#"doc(p("<a>abcd"))"#,
+            html_payload("<hr>"),
+            r#"doc(hr, p("<a>abcd"))"#,
+        ),
+    ] {
+        let ed = pasted(start, payload.clone());
+        assert_eq!(shown(&ed), want, "pasted into {start}");
+    }
+    let source = editor_at(MERGED);
+    let ed = pasted(r#"doc(p("<a>"))"#, copy_all(MERGED));
+    assert_ne!(
+        ed.document().tables(),
+        source.document().tables(),
+        "a paste mints a fresh id"
     );
 }
 
 #[test]
-fn only_a_leading_all_header_row_goes_in_a_thead() {
-    let mut ed = editor();
-    let out = ed
-        .execute(Command::InsertTable {
-            rows: 3,
-            cols: 2,
-            header_row: false,
-        })
-        .unwrap();
-    let id = out.table().unwrap().table.clone();
-    let anchor = cell_pos(&ed, &id, 1, 0);
-    let head = cell_pos(&ed, &id, 1, 1);
-    ed.execute(Command::SelectCells { anchor, head }).unwrap();
-    ed.execute(Command::ToggleHeaderCell).unwrap();
-    let html = to_html(&blocks_of(&ed), ed.document().schema());
-    assert!(!html.contains("<thead>"), "{html}");
-    assert_eq!(html.matches("<th>").count(), 2, "{html}");
-    assert!(!html.contains("</tbody><thead>"));
-
-    let pos = cell_pos(&ed, &id, 0, 0);
-    ed.execute(Command::MoveTo { pos, extend: false }).unwrap();
-    ed.execute(Command::ToggleHeaderRow).unwrap();
-    let html = to_html(&blocks_of(&ed), ed.document().schema());
-    assert_eq!(html.matches("<thead>").count(), 1, "{html}");
-    assert!(html.contains("</thead><tbody>"), "{html}");
-}
-
-#[test]
-fn the_round_trip_keeps_the_grid_the_spans_and_the_header() {
-    let (ed, _) = merged_table();
-    let schema = ed.document().schema();
-    let html = to_html(&blocks_of(&ed), schema);
-    let back = from_html(&html, schema).blocks;
-    assert_eq!(to_html(&back, schema), html, "written, read and written");
-    let cells: Vec<&FragmentBlock> = back.iter().filter(|b| b.block.is_cell()).collect();
-    assert_eq!(cells.len(), 6, "five cells, one of which is two blocks");
-    assert!(cells.iter().take(3).all(|b| b.block.cell_header()));
-    assert_eq!(cells[3].block.cell_colspan(), 2);
-    assert_eq!(cells[3].block.cell_row(), cells[4].block.cell_row());
-    assert_eq!(cells[3].block.cell_col(), cells[4].block.cell_col());
-    assert_eq!(cells[4].block.cell_colspan(), 1);
-    assert_ne!(cells[5].block.cell_col(), cells[3].block.cell_col());
-}
-
-#[test]
 fn a_column_width_travels_as_data_colwidth() {
-    let (mut ed, id) = merged_table();
+    let mut ed = editor_at(MERGED);
+    let id = ed.document().tables()[0].clone();
     let cols = ed.document().table(&id).unwrap().cols().to_vec();
     ed.document_mut()
         .set_column_width(&id, &cols[2], Some(140))
         .unwrap();
     ed.execute(Command::SelectAll).unwrap();
-    let payload = ed.copy_selection().expect("a copy");
-    let html = payload.html.expect("html");
+    let html = ed.copy_selection().unwrap().html.unwrap();
     assert!(html.contains("data-colwidth=\"140\""), "{html}");
     let back = from_html(&html, ed.document().schema()).blocks;
     let widths: Vec<i64> = back
@@ -132,95 +154,15 @@ fn a_column_width_travels_as_data_colwidth() {
 }
 
 #[test]
-fn a_foreign_table_reads_as_a_table() {
-    let ed = editor();
-    let back = from_html(
-        "<table><tr><th>Name</th><th>Role</th></tr>\
-         <tr><td rowspan=2>Kim</td><td>lead</td></tr>\
-         <tr><td>writer</td></tr></table>",
-        ed.document().schema(),
-    )
-    .blocks;
-    let cells: Vec<&FragmentBlock> = back.iter().filter(|b| b.block.is_cell()).collect();
-    assert_eq!(cells.len(), 5);
-    assert_eq!(cells[2].block.cell_rowspan(), 2);
-    assert_eq!(cells[4].block.cell_col(), cells[3].block.cell_col());
-    assert_ne!(cells[4].block.cell_col(), cells[2].block.cell_col());
-}
-
-#[test]
 fn a_copy_of_a_cell_selection_is_a_table_of_its_own() {
-    let (mut ed, id) = merged_table();
-    let anchor = cell_pos(&ed, &id, 0, 1);
-    let head = cell_pos(&ed, &id, 1, 2);
-    ed.execute(Command::SelectCells { anchor, head }).unwrap();
-    let payload = ed.copy_selection().expect("a copy");
-    let html = payload.html.expect("html");
+    let ed = editor_at(
+        r#"doc(table(tr(th(p("A")), th(p("B<anchor>")), th(p("C"))), tr(td({colspan: 2}, p("x"), p("y")), td(p("z<head>")))))"#,
+    );
     assert_eq!(
-        html,
+        ed.copy_selection().unwrap().html.unwrap(),
         "<table data-proseframe=\"\"><thead><tr><th><p>B</p></th><th><p>C</p></th></tr></thead>\
          <tbody><tr><td><p>x</p><p>y</p></td><td><p>z</p></td></tr></tbody></table>"
     );
-}
-
-#[test]
-fn a_pasted_table_becomes_a_table_of_this_document() {
-    let (mut ed, id) = merged_table();
-    ed.execute(Command::SelectAll).unwrap();
-    let payload = ed.copy_selection().expect("a copy");
-
-    let mut other = editor();
-    other.execute(Command::Paste(payload)).unwrap();
-    let tables = other.document().tables();
-    assert_eq!(tables.len(), 1);
-    assert_ne!(tables[0], id, "a paste mints a fresh id, like an atom");
-    let map = other.document().table(&tables[0]).expect("a table");
-    assert_eq!((map.height(), map.width()), (2, 3));
-    assert!(map.problems().is_empty(), "{:?}", map.problems());
-    assert!(map.row_is_header(0));
-    assert_eq!(map.cell_at(1, 0).unwrap().colspan(), 2);
-    assert_eq!(
-        to_html(&blocks_of(&other), other.document().schema()),
-        format!(
-            "{}<p></p>",
-            to_html(&blocks_of(&ed), ed.document().schema())
-        )
-    );
-}
-
-#[test]
-fn a_table_pasted_into_a_cell_is_written_over_the_grid() {
-    let (mut ed, _) = merged_table();
-    ed.execute(Command::SelectAll).unwrap();
-    let payload = ed.copy_selection().expect("a copy");
-
-    let mut other = editor();
-    let out = other
-        .execute(Command::InsertTable {
-            rows: 1,
-            cols: 1,
-            header_row: false,
-        })
-        .unwrap();
-    let id = out.table().unwrap().table.clone();
-    let pos = cell_pos(&other, &id, 0, 0);
-    other
-        .execute(Command::MoveTo { pos, extend: false })
-        .unwrap();
-    other.execute(Command::Paste(payload)).unwrap();
-    assert_eq!(other.document().tables().len(), 1);
-    let map = other.document().table(&id).expect("a table");
-    assert_eq!((map.height(), map.width()), (2, 3));
-    assert!(map.problems().is_empty(), "{:?}", map.problems());
-    assert_eq!(map.cell_at(1, 0).unwrap().colspan(), 2);
-    let text: String = (0..map.height())
-        .flat_map(|r| (0..map.width()).map(move |c| (r, c)))
-        .filter_map(|(r, c)| map.cell_at(r, c))
-        .flat_map(|cell| cell.blocks.clone())
-        .filter_map(|i| other.document().block_text(i))
-        .collect();
-    assert!(text.contains("A") && text.contains("xyz"), "{text}");
-    assert!(other.cell_selection().is_some());
 }
 
 #[test]
@@ -283,50 +225,8 @@ fn tiled_cells_keep_to_the_selection_they_are_pasted_over() {
 }
 
 #[test]
-fn a_table_with_more_beside_it_is_not_pasted_as_cells() {
-    let mut ed = editor();
-    let out = ed
-        .execute(Command::InsertTable {
-            rows: 2,
-            cols: 2,
-            header_row: false,
-        })
-        .unwrap();
-    let id = out.table().unwrap().table.clone();
-    let (anchor, head) = (cell_pos(&ed, &id, 0, 0), cell_pos(&ed, &id, 0, 0));
-    ed.execute(Command::SelectCells { anchor, head }).unwrap();
-    ed.execute(Command::Paste(ClipboardPayload {
-        text: String::new(),
-        html: Some(
-            "<table><tr><td>a</td><td>b</td></tr><tr><td colspan=\"2\">c</td></tr></table>\
-             <p>x</p><table><tr><td>d</td></tr></table>"
-                .into(),
-        ),
-        fragment: None,
-    }))
-    .unwrap();
-    assert!(
-        ed.document().validate().is_empty(),
-        "{:?}",
-        ed.document().validate()
-    );
-    let map = ed.document().table(&id).expect("a table");
-    assert_eq!((map.height(), map.width()), (2, 2), "the grid stays");
-    let text: String = map
-        .cell_at(0, 0)
-        .unwrap()
-        .blocks
-        .iter()
-        .filter_map(|&i| ed.document().block_text(i))
-        .collect();
-    assert_eq!(text, "abcxd", "all of it in the one cell");
-}
-
-#[test]
 fn a_surface_without_tables_takes_the_words_and_not_the_grid() {
-    let (mut ed, _) = merged_table();
-    ed.execute(Command::SelectAll).unwrap();
-    let own = ed.copy_selection().expect("a copy");
+    let own = copy_all(MERGED);
     let foreign = ClipboardPayload {
         text: String::new(),
         html: Some(
@@ -453,51 +353,6 @@ fn cells_pasted_into_a_table_bring_their_columns_widths() {
     assert_eq!(ed.document().block_text(d).as_deref(), Some("d"));
 }
 
-#[test]
-fn a_rule_pasted_at_the_very_start_of_the_document_goes_before_the_first_block() {
-    let mut ed = editor();
-    ed.execute(Command::InsertText("abcd".into())).unwrap();
-    ed.execute(Command::MoveTo {
-        pos: 1,
-        extend: false,
-    })
-    .unwrap();
-    ed.execute(Command::Paste(ClipboardPayload {
-        text: String::new(),
-        fragment: None,
-        html: Some("<hr>".into()),
-    }))
-    .unwrap();
-    assert!(
-        ed.document().validate().is_empty(),
-        "{:?}",
-        ed.document().validate()
-    );
-    let kinds: Vec<(String, String)> = ed
-        .document()
-        .blocks()
-        .map(|b| {
-            (
-                b.block.type_name.clone(),
-                ed.document()
-                    .block_runs(b.index)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|r| r.text.clone())
-                    .collect::<String>(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        kinds,
-        vec![
-            ("horizontal-rule".to_owned(), String::new()),
-            ("paragraph".to_owned(), "abcd".to_owned()),
-        ]
-    );
-    assert_eq!(ed.selection().head(), 2);
-}
-
 fn within<T: Send + 'static>(
     limit: std::time::Duration,
     f: impl FnOnce() -> T + Send + 'static,
@@ -508,15 +363,6 @@ fn within<T: Send + 'static>(
     });
     rx.recv_timeout(limit)
         .unwrap_or_else(|_| panic!("did not finish within {limit:?}"))
-}
-
-fn paste_html(ed: &mut Editor, html: &str) {
-    ed.execute(Command::Paste(ClipboardPayload {
-        text: "fallback".into(),
-        fragment: None,
-        html: Some(html.to_owned()),
-    }))
-    .unwrap_or_else(|e| panic!("{html}: {e}"));
 }
 
 fn pastes_valid(html: &str, words: &[&str]) -> Editor {
@@ -639,135 +485,75 @@ fn a_table_over_the_bound_arrives_as_its_words() {
 }
 
 #[test]
-fn a_ragged_table_and_an_overlong_rowspan_arrive_valid() {
-    let ed = pastes_valid(
-        "<table><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td></tr></table>",
-        &["a", "d"],
-    );
-    assert_eq!(size(&ed), (2, 3));
-    let ed = pastes_valid(
-        "<table><tr><td rowspan=3>x</td><td>y</td></tr></table>",
-        &["x", "y"],
-    );
-    assert_eq!(size(&ed), (1, 2));
-    let ed = pastes_valid("<table><tr><td rowspan=\"2\">x</td></tr></table>", &["x"]);
-    assert_eq!(size(&ed), (1, 1));
-}
-
-#[test]
-fn what_a_table_holds_outside_its_cells_goes_before_it() {
-    let ed = pastes_valid(
-        "<table class=\"wikitable\"><caption>Planets</caption><tbody>\
-         <tr><th>Name</th><th>Moons</th></tr><tr><td>Earth</td><td>1</td></tr></tbody></table>",
-        &["Planets", "Earth"],
-    );
-    let first = ed.document().blocks().next().expect("a block");
-    assert!(
-        !first.block.is_cell(),
-        "the caption stands before the table"
-    );
-    assert_eq!(
-        ed.document().block_text(first.index).as_deref(),
-        Some("Planets")
-    );
-    for (html, words) in [
-        ("<table>x</table>", &["x"][..]),
-        ("<table>a<ul><li>b</li></ul></table>", &["a", "b"]),
-        ("<table>x<p>y</p></table>", &["x", "y"]),
-        ("<table><tr><td>a</td></tr>stray</table>", &["a", "stray"]),
+fn ragged_and_foreign_tables_arrive_valid_with_their_words() {
+    for (html, words, grid) in [
+        (
+            "<table><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td></tr></table>",
+            &["a", "d"][..],
+            Some((2, 3)),
+        ),
+        (
+            "<table><tr><td rowspan=3>x</td><td>y</td></tr></table>",
+            &["x", "y"],
+            Some((1, 2)),
+        ),
+        (
+            "<table><tr><td rowspan=\"2\">x</td></tr></table>",
+            &["x"],
+            Some((1, 1)),
+        ),
+        ("<table>x</table>", &["x"], None),
+        ("<table>a<ul><li>b</li></ul></table>", &["a", "b"], None),
+        ("<table>x<p>y</p></table>", &["x", "y"], None),
+        (
+            "<table><tr><td>a</td></tr>stray</table>",
+            &["a", "stray"],
+            None,
+        ),
         (
             "<table><tbody><tr><td><hr></td><td><p>c</p></td></tr></tbody></table>",
             &["c"],
+            None,
         ),
         (
             "<table><tr><td><img src=\"flag.png\" width=\"23\" height=\"15\"> France</td>\
              <td>67M</td></tr></table>",
             &["France", "67M"],
+            None,
         ),
         (
             "<table><tr><td><p class=MsoListParagraph style='mso-list:l0 level1 lfo1'>\
              <![if !supportLists]>·<![endif]>item</p></td></tr></table>",
             &["item"],
+            None,
+        ),
+        (
+            "<table><tr><td><ul><ul><li>indented</li></ul></ul></td></tr></table>",
+            &["indented"],
+            None,
         ),
     ] {
-        pastes_valid(html, words);
+        let ed = pastes_valid(html, words);
+        if let Some(grid) = grid {
+            assert_eq!(size(&ed), grid, "{html}");
+        }
     }
-}
-
-#[test]
-fn a_table_pasted_over_a_rectangle_is_flattened_into_every_cell() {
-    let mut ed = editor();
-    ed.execute(Command::InsertText("before".into())).unwrap();
-    let out = ed
-        .execute(Command::InsertTable {
-            rows: 2,
-            cols: 2,
-            header_row: false,
-        })
-        .unwrap();
-    let id = out.table().expect("a table").table.clone();
-    let end = ed.document().len();
-    ed.document_mut()
-        .split_block(end, proseframe::model::BlockType::Paragraph)
-        .unwrap();
-    type_in(&mut ed, &id, 0, 0, "words and more");
-    let (anchor, head) = (cell_pos(&ed, &id, 0, 0), cell_pos(&ed, &id, 1, 1));
-    ed.execute(Command::SelectCells { anchor, head }).unwrap();
-    paste_html(
-        &mut ed,
-        "<table><caption>t</caption><tr><th>h</th><th>i</th></tr></table>",
+    let ed = pastes_valid(
+        "<table class=\"wikitable\"><caption>Planets</caption><tbody>\
+         <tr><th>Name</th><th>Moons</th></tr><tr><td>Earth</td><td>1</td></tr></tbody></table>",
+        &["Planets", "Earth"],
     );
     assert!(
-        ed.document().validate().is_empty(),
-        "{:?}",
-        ed.document().validate()
+        render(ed.document(), None).starts_with(r#"doc(p("Planets"), table("#),
+        "the caption stands before the table"
     );
-    assert_eq!(ed.document().tables(), vec![id.clone()]);
-    let map = ed.document().table(&id).unwrap();
-    for cell in map.grid_cells() {
-        let texts: Vec<String> = cell
-            .blocks
-            .iter()
-            .map(|&i| ed.document().block_text(i).unwrap_or_default())
-            .collect();
-        assert_eq!(texts, ["t", "h", "i"]);
-    }
-}
-
-#[test]
-fn a_nested_list_without_its_item_in_a_cell_arrives_valid() {
-    let mut ed = editor();
-    ed.execute(Command::InsertText("hello world".into()))
-        .unwrap();
-    ed.execute(Command::MoveTo {
-        pos: 4,
-        extend: false,
-    })
-    .unwrap();
-    paste_html(
-        &mut ed,
-        "<table><tr><td><ul><ul><li>indented</li></ul></ul></td></tr></table>",
-    );
-    assert!(ed.document().text().contains("indented"));
-    assert!(
-        ed.document().validate().is_empty(),
-        "{:?}",
-        ed.document().validate()
-    );
-}
-
-#[test]
-fn a_div_around_a_cells_content_keeps_its_span_and_role() {
     let blocks = from_html(
         "<table><tr><th colspan=\"2\"><div><p>Head</p></div></th></tr>\
          <tr><td>a</td><td>b</td></tr></table>",
         &proseframe::model::Schema::builtin(),
     )
     .blocks;
-    let head = blocks
-        .iter()
-        .find(|b| b.text() == "Head")
-        .expect("the head");
+    let head = blocks.iter().find(|b| b.text() == "Head").unwrap();
     assert_eq!(
         (head.block.cell_colspan(), head.block.cell_header()),
         (2, true)
