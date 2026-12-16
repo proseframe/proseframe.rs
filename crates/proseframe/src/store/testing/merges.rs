@@ -3,75 +3,12 @@
 use crate::store::At;
 use std::ops::Range;
 
-use super::differential::{
-    CHUNKS, EXPANSIONS, KEYS, Lcg, NAMES, Op, PAIRS, apply, marker_positions, markers, meta,
-    object, pieces, replay, rows, scalars,
-};
+use super::differential::{EXPANSIONS, Lcg, Op, PAIRS, apply, pieces, random_op, replay, rows};
 use super::{Mirror, Replicas};
 use crate::store::ids::ElementId;
 use crate::store::patch::{Patch, PatchAction};
 use crate::store::socket::Store;
-use crate::store::value::{Expand, Kind, Scalar};
-
-fn edit(rng: &mut Lcg, store: &dyn Store) -> Op {
-    loop {
-        let len = store.len();
-        let op = match rng.below(20) {
-            0..=5 => Op::Insert(1 + rng.below(len), rng.pick(&CHUNKS)),
-            6..=8 if len > 1 => match marker_positions(store).as_slice() {
-                [_, rest @ ..] if !rest.is_empty() && rng.below(2) == 0 => {
-                    let at = rest[rng.below(rest.len())] + rng.below(2);
-                    let n = 1 + rng.below(3);
-                    match at.checked_sub(n) {
-                        Some(pos) if pos >= 1 => Op::Delete(pos, n),
-                        _ => continue,
-                    }
-                }
-                _ => {
-                    let pos = 1 + rng.below(len - 1);
-                    Op::Delete(pos, 1 + rng.below((len - pos).min(6)))
-                }
-            },
-            9..=10 => Op::Block(1 + rng.below(len), rng.below(3) == 0),
-            11..=13 => {
-                let (a, b) = (rng.below(len), rng.below(len + 1));
-                if a == b {
-                    continue;
-                }
-                let value = match rng.below(4) {
-                    0 => None,
-                    1 => Some(Scalar::Bool(true)),
-                    _ => Some(Scalar::from(["x", "y"][rng.below(2)])),
-                };
-                Op::Mark(a.min(b)..a.max(b), rng.below(NAMES.len()), value)
-            }
-            14 => Op::Put(rng.pick(&KEYS), rng.pick(&scalars())),
-            15 => Op::PutObject("sub", [Kind::Map, Kind::List][rng.below(2)]),
-            16 if object(store, &meta(store), "sub", Kind::Map).is_some() => {
-                Op::PutInside(rng.pick(&KEYS), rng.pick(&scalars()))
-            }
-            17 => Op::PutAttr(
-                rng.below(markers(store)),
-                rng.pick(&KEYS),
-                rng.pick(&scalars()),
-            ),
-            18 => match rows(store) {
-                Some(rows) if rng.below(4) != 0 => {
-                    let n = store.list_ids(&rows).len();
-                    if n > 0 && rng.below(3) == 0 {
-                        Op::ListDelete(rng.below(n))
-                    } else {
-                        Op::ListInsert(rng.below(n + 1), rng.pick(&scalars()))
-                    }
-                }
-                _ => Op::NewList,
-            },
-            19 => Op::DeleteKey(rng.pick(&KEYS)),
-            _ => continue,
-        };
-        return op;
-    }
-}
+use crate::store::value::Expand;
 
 #[derive(Debug, PartialEq)]
 struct Reads {
@@ -173,7 +110,11 @@ pub fn random_merges(store: &mut dyn Store, seeds: Range<u64>, steps: usize) {
         for step in 0..steps {
             let at = rng.below(3);
             for _ in 0..1 + rng.below(4) {
-                let op = edit(&mut rng, replicas[at].as_ref());
+                let op = loop {
+                    if let Some(op) = random_op(&mut rng, replicas[at].as_ref(), None, false) {
+                        break op;
+                    }
+                };
                 if apply(replicas[at].as_mut(), &expand, &op).is_ok() {
                     history.push(format!("{step}: replica {at}: {op:?}"));
                 }
