@@ -1307,8 +1307,7 @@ impl AnnotationWriter<'_, '_> {
     /// the store's error. Nothing is written before these checks pass.
     pub fn move_to(&mut self, range: &TextRange) -> Result<(), Error> {
         let r = self.edit.positions(range)?;
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.move_annotation(id, r))
+        self.edit.unmoved(|ed| ed.doc.move_annotation(&self.id, r))
     }
 
     /// Set one key of the annotation's payload.
@@ -1318,9 +1317,8 @@ impl AnnotationWriter<'_, '_> {
     /// [`model::ModelError::UnknownAnnotation`] when the annotation is gone, and the
     /// store's error.
     pub fn set_payload(&mut self, key: &str, value: impl Into<ObjectValue>) -> Result<(), Error> {
-        let id = &self.id;
         self.edit
-            .unmoved(|ed| ed.doc.set_annotation_payload(id, key, value))
+            .unmoved(|ed| ed.doc.set_annotation_payload(&self.id, key, value))
     }
 
     /// Remove one key of the annotation's payload, and answer whether it
@@ -1331,9 +1329,8 @@ impl AnnotationWriter<'_, '_> {
     /// [`model::ModelError::UnknownAnnotation`] when the annotation is gone, and the
     /// store's error.
     pub fn remove_payload(&mut self, key: &str) -> Result<bool, Error> {
-        let id = &self.id;
         self.edit
-            .unmoved(|ed| ed.doc.remove_annotation_payload(id, key))
+            .unmoved(|ed| ed.doc.remove_annotation_payload(&self.id, key))
     }
 
     /// Remove the annotation: its mark and its payload.
@@ -1343,8 +1340,7 @@ impl AnnotationWriter<'_, '_> {
     /// [`model::ModelError::UnknownAnnotation`] when the annotation is gone, and the
     /// store's error.
     pub fn remove(&mut self) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.remove_annotation(id))
+        self.edit.unmoved(|ed| ed.doc.remove_annotation(&self.id))
     }
 
     /// Put the annotation back under its id, over `range` or over no text.
@@ -1360,9 +1356,8 @@ impl AnnotationWriter<'_, '_> {
         annotation: &Annotation,
     ) -> Result<(), Error> {
         let r = range.map(|r| self.edit.positions(r)).transpose()?;
-        let id = &self.id;
         self.edit
-            .unmoved(|ed| ed.doc.restore_annotation(id, r, annotation))
+            .unmoved(|ed| ed.doc.restore_annotation(&self.id, r, annotation))
     }
 }
 
@@ -1381,8 +1376,8 @@ impl AtomWriter<'_, '_> {
     /// [`model::ModelError::UnknownAtom`] when the atom is gone, and the store's
     /// error.
     pub fn set_meta(&mut self, key: &str, value: impl Into<ObjectValue>) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.set_atom_meta(id, key, value))
+        self.edit
+            .unmoved(|ed| ed.doc.set_atom_meta(&self.id, key, value))
     }
 
     /// Remove one key of the atom's metadata, and answer whether it was
@@ -1393,8 +1388,8 @@ impl AtomWriter<'_, '_> {
     /// [`model::ModelError::UnknownAtom`] when the atom is gone, and the store's
     /// error.
     pub fn remove_meta(&mut self, key: &str) -> Result<bool, Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.remove_atom_meta(id, key))
+        self.edit
+            .unmoved(|ed| ed.doc.remove_atom_meta(&self.id, key))
     }
 
     /// Remove the atom.
@@ -1404,8 +1399,7 @@ impl AtomWriter<'_, '_> {
     /// [`model::ModelError::UnknownAtom`] when the atom is gone, and the store's
     /// error.
     pub fn remove(&mut self) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.remove_atom(id))
+        self.edit.unmoved(|ed| ed.doc.remove_atom(&self.id))
     }
 }
 
@@ -1424,8 +1418,7 @@ impl InlineWriter<'_, '_> {
     /// [`model::ModelError::UnknownInline`] when the container is gone,
     /// [`model::ModelError::BadInlineEdit`] for a restore of a dangling one, and the store's error.
     pub fn unwrap(&mut self) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.unwrap_inline(id))
+        self.edit.unmoved(|ed| ed.doc.unwrap_inline(&self.id))
     }
 
     /// Remove the container and its content.
@@ -1435,8 +1428,7 @@ impl InlineWriter<'_, '_> {
     /// [`model::ModelError::UnknownInline`] when the container is gone,
     /// [`model::ModelError::BadInlineEdit`] for a restore of a dangling one, and the store's error.
     pub fn remove(&mut self) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.remove_inline(id))
+        self.edit.unmoved(|ed| ed.doc.remove_inline(&self.id))
     }
 
     /// Repair the container's content as `how` says.
@@ -1446,8 +1438,7 @@ impl InlineWriter<'_, '_> {
     /// [`model::ModelError::UnknownInline`] when the container is gone,
     /// [`model::ModelError::BadInlineEdit`] for a restore of a dangling one, and the store's error.
     pub fn repair(&mut self, how: InlineRepair) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.repair_inline(id, how))
+        self.edit.unmoved(|ed| ed.doc.repair_inline(&self.id, how))
     }
 
     /// Replace the container's attributes.
@@ -1457,8 +1448,8 @@ impl InlineWriter<'_, '_> {
     /// [`model::ModelError::UnknownInline`] when the container is gone,
     /// [`model::ModelError::Schema`] for attributes its spec refuses, and the store's error.
     pub fn set_attrs(&mut self, attrs: &BTreeMap<String, AttrValue>) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.set_inline_attrs(id, attrs))
+        self.edit
+            .unmoved(|ed| ed.doc.set_inline_attrs(&self.id, attrs))
     }
 }
 
@@ -1482,8 +1473,7 @@ impl ObjectWriter<'_, '_> {
     /// [`model::ModelError::Invariant`] when the name is taken, and the store's
     /// error.
     pub fn create(&mut self) -> Result<(), Error> {
-        let name = self.name.as_str();
-        self.edit.unmoved(|ed| ed.doc.create_object(name))
+        self.edit.unmoved(|ed| ed.doc.create_object(&self.name))
     }
 
     /// Remove the object, and answer whether it was there.
@@ -1492,8 +1482,7 @@ impl ObjectWriter<'_, '_> {
     ///
     /// The store's error.
     pub fn remove(&mut self) -> Result<bool, Error> {
-        let name = self.name.as_str();
-        self.edit.unmoved(|ed| ed.doc.remove_object(name))
+        self.edit.unmoved(|ed| ed.doc.remove_object(&self.name))
     }
 
     /// Put a scalar at `path`, replacing what was there.
@@ -1620,8 +1609,7 @@ impl TableWriter<'_, '_> {
     ///
     /// [`model::ModelError::UnknownTable`] when the table is gone, and the store's error.
     pub fn remove(&mut self) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.remove_table(id))
+        self.edit.unmoved(|ed| ed.doc.remove_table(&self.id))
     }
 
     /// Insert a row at index `at`, and answer its id.
@@ -1631,8 +1619,7 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::UnknownTable`] when the table is gone,
     /// [`model::ModelError::UnknownCell`] for an index past the end, and the store's error.
     pub fn insert_row(&mut self, at: usize) -> Result<AxisId, Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.insert_row(id, at))
+        self.edit.unmoved(|ed| ed.doc.insert_row(&self.id, at))
     }
 
     /// Insert a column at index `at`, and answer its id.
@@ -1642,8 +1629,7 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::UnknownTable`] when the table is gone,
     /// [`model::ModelError::UnknownCell`] for an index past the end, and the store's error.
     pub fn insert_column(&mut self, at: usize) -> Result<AxisId, Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.insert_column(id, at))
+        self.edit.unmoved(|ed| ed.doc.insert_column(&self.id, at))
     }
 
     /// Remove the row `row`.
@@ -1654,8 +1640,7 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::UnknownCell`] for a row the table does not hold,
     /// [`model::ModelError::BadTableEdit`] for the last row, and the store's error.
     pub fn remove_row(&mut self, row: &str) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.remove_row(id, row))
+        self.edit.unmoved(|ed| ed.doc.remove_row(&self.id, row))
     }
 
     /// Remove the column `col`.
@@ -1666,8 +1651,7 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::UnknownCell`] for a column the table does not hold,
     /// [`model::ModelError::BadTableEdit`] for the last column, and the store's error.
     pub fn remove_column(&mut self, col: &str) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.remove_column(id, col))
+        self.edit.unmoved(|ed| ed.doc.remove_column(&self.id, col))
     }
 
     /// Merge the cells from `anchor` to `head` into one, and answer it.
@@ -1679,8 +1663,8 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::BadTableEdit`] when a cell crosses the rectangle's edge or the
     /// rectangle is one cell, and the store's error.
     pub fn merge_cells(&mut self, anchor: &CellRef, head: &CellRef) -> Result<CellRef, Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.merge_cells(id, anchor, head))
+        self.edit
+            .unmoved(|ed| ed.doc.merge_cells(&self.id, anchor, head))
     }
 
     /// Split a merged cell back into one cell per slot.
@@ -1691,8 +1675,7 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::UnknownCell`] for a cell the table does not hold,
     /// [`model::ModelError::BadTableEdit`] for a cell that spans nothing, and the store's error.
     pub fn split_cell(&mut self, cell: &CellRef) -> Result<(), Error> {
-        let id = &self.id;
-        self.edit.unmoved(|ed| ed.doc.split_cell(id, cell))
+        self.edit.unmoved(|ed| ed.doc.split_cell(&self.id, cell))
     }
 
     /// Divide a merged cell in two along `axis`, at `at`.
@@ -1704,9 +1687,8 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::BadTableEdit`] for a line that does not cross the cell, and the store's
     /// error.
     pub fn divide_cell(&mut self, cell: &CellRef, axis: Axis, at: usize) -> Result<(), Error> {
-        let id = &self.id;
         self.edit
-            .unmoved(|ed| ed.doc.divide_cell(id, cell, axis, at))
+            .unmoved(|ed| ed.doc.divide_cell(&self.id, cell, axis, at))
     }
 
     /// Set or clear the stored width of the column `col`.
@@ -1717,9 +1699,8 @@ impl TableWriter<'_, '_> {
     /// [`model::ModelError::UnknownCell`] for a column the table does not hold, and the store's
     /// error.
     pub fn set_column_width(&mut self, col: &str, width: Option<i64>) -> Result<(), Error> {
-        let id = &self.id;
         self.edit
-            .unmoved(|ed| ed.doc.set_column_width(id, col, width))
+            .unmoved(|ed| ed.doc.set_column_width(&self.id, col, width))
     }
 
     /// Set one attribute of a cell.
@@ -1736,9 +1717,8 @@ impl TableWriter<'_, '_> {
         key: &str,
         value: impl Into<AttrValue>,
     ) -> Result<(), Error> {
-        let id = &self.id;
         self.edit
-            .unmoved(|ed| ed.doc.set_cell_attr(id, cell, key, value))
+            .unmoved(|ed| ed.doc.set_cell_attr(&self.id, cell, key, value))
     }
 }
 
