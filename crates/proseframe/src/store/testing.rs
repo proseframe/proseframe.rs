@@ -222,6 +222,21 @@ fn object_id(store: &dyn Store, obj: &ObjectId, k: &str) -> ObjectId {
         .unwrap_or_else(|| panic!("{obj}.{k} is not an object"))
 }
 
+fn blk(id: ObjectId, marks: MarkSet) -> Segment {
+    Segment::Block {
+        id,
+        map: paragraph(),
+        marks,
+    }
+}
+
+fn txt(text: &str, marks: MarkSet) -> Segment {
+    Segment::Text {
+        text: text.into(),
+        marks,
+    }
+}
+
 fn check_spans(store: &dyn Store) {
     if let Some(problem) = spans_problem(store) {
         panic!("{problem}");
@@ -334,14 +349,7 @@ pub fn the_root_marker_is_position_zero(store: &mut dyn Store) {
     assert_eq!(id.to_string(), marker.to_string());
     assert_eq!(store.hydrate(&marker), Ok(Value::Map(paragraph())));
     assert_eq!(store.path_of(&marker), Some(marker_path(&l, 0)));
-    assert_eq!(
-        store.spans(),
-        vec![Segment::Block {
-            id: marker.clone(),
-            map: paragraph(),
-            marks: MarkSet::new()
-        }]
-    );
+    assert_eq!(store.spans(), vec![blk(marker.clone(), MarkSet::new())]);
     let mut keys: Vec<&str> = created.iter().map(|(k, _)| k.as_str()).collect();
     keys.sort();
     assert_eq!(
@@ -384,15 +392,8 @@ pub fn text_is_one_element_per_code_point(store: &mut dyn Store) {
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "héllo😀".into(),
-                marks: MarkSet::new()
-            }
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("héllo😀", MarkSet::new())
         ]
     );
     assert_eq!(store.insert_text(1, "").unwrap(), Vec::new());
@@ -454,32 +455,12 @@ pub fn spans_group_by_marks_and_break_at_markers(store: &mut dyn Store) {
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "h".into(),
-                marks: plain.clone()
-            },
-            Segment::Text {
-                text: "ell".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "o ".into(),
-                marks: plain.clone()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "world".into(),
-                marks: plain
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("h", plain.clone()),
+            txt("ell", bold()),
+            txt("o ", plain.clone()),
+            blk(second, MarkSet::new()),
+            txt("world", plain),
         ]
     );
     check_spans(store);
@@ -593,24 +574,10 @@ pub fn a_mark_over_a_marker_alone_is_on_that_marker(store: &mut dyn Store) {
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "a".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: hl
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: MarkSet::new()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("a", MarkSet::new()),
+            blk(second, hl),
+            txt("b", MarkSet::new()),
         ]
     );
     store
@@ -638,32 +605,12 @@ pub fn a_mark_across_a_marker_is_on_the_text_and_the_marker(store: &mut dyn Stor
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "a".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: bold()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "c".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "d".into(),
-                marks: MarkSet::new()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("a", MarkSet::new()),
+            txt("b", bold()),
+            blk(second, bold()),
+            txt("c", bold()),
+            txt("d", MarkSet::new()),
         ]
     );
     check_spans(store);
@@ -687,32 +634,12 @@ pub fn a_cleared_sub_range_across_a_marker_is_absent_from_it(store: &mut dyn Sto
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "a".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "c".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "d".into(),
-                marks: bold()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("a", bold()),
+            txt("b", MarkSet::new()),
+            blk(second, MarkSet::new()),
+            txt("c", MarkSet::new()),
+            txt("d", bold()),
         ]
     );
     check_spans(store);
@@ -751,24 +678,10 @@ pub fn deleting_text_beside_a_marker_keeps_the_markers_marks(store: &mut dyn Sto
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "x".into(),
-                marks: link("u")
-            },
-            Segment::Block {
-                id: second.clone(),
-                map: paragraph(),
-                marks: hl.clone()
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: MarkSet::new()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("x", link("u")),
+            blk(second.clone(), hl.clone()),
+            txt("b", MarkSet::new()),
         ]
     );
     check_spans(store);
@@ -934,23 +847,10 @@ pub fn clearing_is_a_none_mark_in_patches_and_absent_in_reads(store: &mut dyn St
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "he".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "ll".into(),
-                marks: plain
-            },
-            Segment::Text {
-                text: "o".into(),
-                marks: bold()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("he", bold()),
+            txt("ll", plain),
+            txt("o", bold()),
         ]
     );
     check_spans(store);
