@@ -13,8 +13,8 @@
 //! read or write the `XmlFragment` documents y-prosemirror makes. What it
 //! costs next to Automerge: a save is several times larger (deleted
 //! content is kept for the history reads, and each mark is a format item
-//! holding a map); a merge that meets concurrent edits or marks walks
-//! the whole text once (Yrs's delta); typing costs a Yrs position lookup
+//! holding a map); a merge made while patches are logged reads the whole
+//! document before and after, and patches what differs; typing costs a Yrs position lookup
 //! that walks the text from its start; and `abandon` puts back what the
 //! transaction deleted as copies under new ids (see Transactions). Yrs
 //! 0.28's text removal drops the marks of a block marker when text
@@ -51,10 +51,9 @@
 //! in place: an insert learns its item's id from the transaction (the
 //! client's clock before it, or one Yrs position lookup when Yrs also
 //! wrote format items) and splices; a delete removes a range; a format
-//! sets one mark name over a range. A merge splices the cache from
-//! Yrs's events (`merge`); a load and an abandon that had something to
-//! put back read the whole cache again (one with nothing written since
-//! the last commit reads nothing).
+//! sets one mark name over a range. A merge, a load and an abandon that
+//! had something to put back read the whole cache again (one with
+//! nothing written since the last commit reads nothing).
 //! In test builds (`cfg(test)` or the `testing` feature),
 //! `set_cache_check` (or `YRS_CHECK_CACHE=1`) compares the cache with a
 //! full read after every write.
@@ -93,9 +92,8 @@
 //! against an empty snapshot (one walk of the field, which is short); its
 //! positions are code points, converted against its string, and a cursor
 //! resolves through Yjs's relative positions, refused unless it lands in
-//! the field's own branch. A merge describes each text object that
-//! changed on its own: the sequence as above, a field text from a diff of
-//! the field between the snapshots before and after the update.
+//! the field's own branch. A merge patches a field text, as it does the
+//! sequence, with what differs between its characters before and after.
 //!
 //! # History
 //!
@@ -394,8 +392,6 @@ pub struct YrsStore {
     logging: bool,
     reset: bool,
     patches: Vec<Patch>,
-    #[cfg(test)]
-    last_merge: &'static str,
 }
 
 impl YrsStore {
@@ -526,8 +522,6 @@ impl YrsStore {
             logging: false,
             reset: false,
             patches: Vec::new(),
-            #[cfg(test)]
-            last_merge: "",
         };
         store.refresh_seq();
         store.rebuild_parents();
@@ -634,7 +628,7 @@ impl YrsStore {
         let all = self.doc.transact().snapshot().delete_set;
         let noted = self.versions.deleted();
         assert!(
-            merge::covers(&all, noted) && merge::covers(noted, &all),
+            all.diff(noted).is_empty() && noted.diff(&all).is_empty(),
             "yrs delete set out of step after {after}"
         );
         let kept: Vec<ObjectId> = self.lists.borrow().keys().cloned().collect();
@@ -2280,7 +2274,7 @@ impl ReplicatedStore for YrsStore {
         }
         let sv = self.doc.transact().state_vector();
         let update = other.doc.transact().encode_state_as_update_v1(&sv);
-        self.merge_update(&update, other)
+        self.merge_update(&update)
     }
 
     fn fork(&mut self) -> Result<Box<dyn Store>> {

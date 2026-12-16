@@ -136,17 +136,31 @@ enum Holder {
 
 const ROOT_NAME: &str = super::ROOT_NAME;
 
-pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
-    let mut by_client: HashMap<ClientID, Vec<usize>> = HashMap::new();
-    for (k, b) in blocks.iter().enumerate() {
-        by_client.entry(b.client).or_default().push(k);
+pub(super) struct BlockIndex<'a> {
+    blocks: &'a [Block],
+    by_client: HashMap<ClientID, Vec<usize>>,
+}
+
+impl<'a> BlockIndex<'a> {
+    pub(super) fn new(blocks: &'a [Block]) -> BlockIndex<'a> {
+        let mut by_client: HashMap<ClientID, Vec<usize>> = HashMap::new();
+        for (k, b) in blocks.iter().enumerate() {
+            by_client.entry(b.client).or_default().push(k);
+        }
+        BlockIndex { blocks, by_client }
     }
-    let find = |id: &ID| -> Option<usize> {
-        let list = by_client.get(&id.client)?;
+
+    pub(super) fn find(&self, id: &ID) -> Option<usize> {
+        let list = self.by_client.get(&id.client)?;
+        let blocks = self.blocks;
         let at = list.partition_point(|&k| blocks[k].start + blocks[k].len <= id.clock);
         let k = *list.get(at)?;
         (blocks[k].start <= id.clock).then_some(k)
-    };
+    }
+}
+
+pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
+    let index = BlockIndex::new(blocks);
     let mut holders: Vec<Option<Holder>> = vec![None; blocks.len()];
     let mut on_chain = vec![false; blocks.len()];
     for start in 0..blocks.len() {
@@ -169,7 +183,7 @@ pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
                 }
                 Parent::Named(_) => break Holder::Unknown,
                 Parent::Type(id) => {
-                    let Some(p) = find(id) else {
+                    let Some(p) = index.find(id) else {
                         break Holder::Unknown;
                     };
                     match blocks[p].item.as_ref().map(|i| &i.content) {
@@ -184,7 +198,10 @@ pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
                     }
                 }
                 Parent::FromOrigin => {
-                    let next = item.origin.or(item.right_origin).and_then(|id| find(&id));
+                    let next = item
+                        .origin
+                        .or(item.right_origin)
+                        .and_then(|id| index.find(&id));
                     let Some(next) = next else {
                         break Holder::Unknown;
                     };

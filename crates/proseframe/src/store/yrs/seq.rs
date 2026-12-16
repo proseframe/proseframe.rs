@@ -35,10 +35,6 @@ impl Elem {
             ElemKind::Block(_) => 1,
         }
     }
-
-    pub(crate) fn is_block(&self) -> bool {
-        matches!(self.kind, ElemKind::Block(_))
-    }
 }
 
 impl Item for Elem {

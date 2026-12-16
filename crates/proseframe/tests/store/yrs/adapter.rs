@@ -421,3 +421,30 @@ fn a_deleted_list_items_cursor_answers_where_it_was_among_a_peers_items() {
         "after the s, before the t"
     );
 }
+
+#[test]
+fn a_merge_that_replaces_the_sequence_logs_one_reset() {
+    use proseframe::adapter::store::{Kind, ObjectId, Patch, PatchAction};
+    let mut a = YrsStore::new();
+    layout(&mut a);
+    a.insert_text(1, "hello").unwrap();
+    a.commit();
+    let mut b = a.fork().unwrap();
+    b.delete_key(&ObjectId::root(), At::Key("content")).unwrap();
+    b.put_object(&ObjectId::root(), "content", Kind::Text)
+        .unwrap();
+    b.insert_text(0, "new").unwrap();
+    b.commit();
+    a.begin_log();
+    a.merge(b.as_mut()).unwrap();
+    a.insert_text(0, "x").unwrap();
+    assert_eq!(
+        a.take_patches(),
+        vec![Patch {
+            obj: ObjectId::root(),
+            path: Vec::new(),
+            action: PatchAction::Reset,
+        }]
+    );
+    assert_eq!(text(&a), "xnew");
+}
