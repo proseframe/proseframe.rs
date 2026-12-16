@@ -1017,6 +1017,49 @@ fn assert_one_of(got: &Option<Scalar>, allowed: &[Option<Scalar>], what: &str) {
 
 const EXPANSIONS: [Expand; 4] = [Expand::None, Expand::Before, Expand::After, Expand::Both];
 
+fn seam_value(c: char) -> Option<Scalar> {
+    match c {
+        '-' => None,
+        '*' => Some(Scalar::Bool(true)),
+        c => Some(Scalar::from(c.to_string().as_str())),
+    }
+}
+
+fn assert_typed(
+    store: &mut dyn Store,
+    seam: (&str, &str, Calls<'_>),
+    at: usize,
+    allowed: &str,
+    what: &str,
+) {
+    let (text, name, calls) = seam;
+    let got = typed_at_seam(store, text, name, calls, at);
+    let allowed: Vec<_> = allowed.chars().map(seam_value).collect();
+    assert_one_of(&got, &allowed, what);
+}
+
+type SeamCalls<'a> = &'a [(Range<usize>, char)];
+type SeamProbes<'a> = &'a [(usize, [&'a str; 4], &'a str)];
+
+fn probe_every_expansion(
+    store: &mut dyn Store,
+    text: &str,
+    name: &str,
+    calls: SeamCalls<'_>,
+    probes: SeamProbes<'_>,
+) {
+    for (i, e) in EXPANSIONS.into_iter().enumerate() {
+        let calls: Vec<_> = calls
+            .iter()
+            .map(|(range, value)| (range.clone(), seam_value(*value), e))
+            .collect();
+        for (at, allowed, what) in probes {
+            let what = format!("{what} under {e:?}");
+            assert_typed(store, (text, name, &calls), *at, allowed[i], &what);
+        }
+    }
+}
+
 /// Store-defined case 1 of [`Store::mark`]: two calls with the same
 /// value over abutting ranges, one expansion for the name. Under
 /// `Before`, `After` and `Both` text typed at the seam joins, as the
@@ -1026,27 +1069,19 @@ const EXPANSIONS: [Expand; 4] = [Expand::None, Expand::Before, Expand::After, Ex
 /// exact under every expansion.
 pub fn typing_at_a_seam_between_two_calls_with_the_same_value(store: &mut dyn Store) {
     layout(store);
-    let on = || Some(Scalar::Bool(true));
-    for e in EXPANSIONS {
-        let calls: Calls<'_> = &[(1..3, on(), e), (3..6, on(), e)];
-        let mut probe = |at| typed_at_seam(store, "-hello-", "hl", calls, at);
-        let seam = probe(3);
-        if e == Expand::None {
-            assert_one_of(&seam, &[None, on()], "the seam under None");
-        } else {
-            assert_eq!(seam, on(), "the seam under {e:?}");
-        }
-        assert_eq!(probe(2), on(), "inside the first call under {e:?}");
-        assert_eq!(probe(4), on(), "inside the second call under {e:?}");
-        let joins_start = matches!(e, Expand::Before | Expand::Both);
-        let joins_end = matches!(e, Expand::After | Expand::Both);
-        assert_eq!(
-            probe(1),
-            on().filter(|_| joins_start),
-            "the start under {e:?}"
-        );
-        assert_eq!(probe(6), on().filter(|_| joins_end), "the end under {e:?}");
-    }
+    probe_every_expansion(
+        store,
+        "-hello-",
+        "hl",
+        &[(1..3, '*'), (3..6, '*')],
+        &[
+            (3, ["-*", "*", "*", "*"], "the seam"),
+            (2, ["*", "*", "*", "*"], "inside the first call"),
+            (4, ["*", "*", "*", "*"], "inside the second call"),
+            (1, ["-", "*", "-", "*"], "the start"),
+            (6, ["-", "-", "*", "*"], "the end"),
+        ],
+    );
     check_spans(store);
 }
 
@@ -1061,134 +1096,55 @@ pub fn typing_at_a_seam_between_two_calls_with_the_same_value(store: &mut dyn St
 /// is exact under every expansion.
 pub fn typing_where_a_later_value_or_clearing_meets_an_earlier_run(store: &mut dyn Store) {
     layout(store);
-    let v = |s: &str| Some(Scalar::from(s));
-    let on = || Some(Scalar::Bool(true));
-    for e in EXPANSIONS {
-        let (none, before, after, both) = (
-            e == Expand::None,
-            e == Expand::Before,
-            e == Expand::After,
-            e == Expand::Both,
-        );
-        let pick = |n: Option<Scalar>, b: Option<Scalar>, a: Option<Scalar>, bo: Option<Scalar>| {
-            if none {
-                n
-            } else if before {
-                b
-            } else if after {
-                a
-            } else {
-                bo
-            }
-        };
-
-        let nested: Calls<'_> = &[(1..8, v("a"), e), (3..5, v("b"), e)];
-        let mut probe = |at| typed_at_seam(store, "-abcdefg-", "link", nested, at);
-        let inner_start = probe(3);
-        if none {
-            assert_one_of(&inner_start, &[None, v("a")], "nested, inner start, None");
-        } else {
-            assert_eq!(
-                inner_start,
-                pick(None, v("b"), v("a"), v("b")),
-                "nested, inner start, {e:?}"
-            );
-        }
-        let inner_end = probe(5);
-        if none {
-            assert_one_of(&inner_end, &[None, v("a")], "nested, inner end, None");
-        } else if both {
-            assert_one_of(&inner_end, &[v("a"), v("b")], "nested, inner end, Both");
-        } else {
-            assert_eq!(
-                inner_end,
-                pick(None, v("a"), v("b"), None),
-                "nested, inner end, {e:?}"
-            );
-        }
-        assert_eq!(probe(2), v("a"), "nested, inside the outer run, {e:?}");
-        assert_eq!(probe(4), v("b"), "nested, inside the inner run, {e:?}");
-        assert_eq!(
-            probe(6),
-            v("a"),
-            "nested, inside the outer run past the inner, {e:?}"
-        );
-        assert_eq!(
-            probe(1),
-            pick(None, v("a"), None, v("a")),
-            "nested, outer start, {e:?}"
-        );
-        assert_eq!(
-            probe(8),
-            pick(None, None, v("a"), v("a")),
-            "nested, outer end, {e:?}"
-        );
-
-        let pair: Calls<'_> = &[(1..8, v("a"), e), (3..5, v("b"), e), (5..7, v("c"), e)];
-        let between = typed_at_seam(store, "-abcdefg-", "link", pair, 5);
-        if none {
-            assert_one_of(&between, &[None, v("a")], "between two nested values, None");
-        } else {
-            assert_eq!(
-                between,
-                pick(None, v("c"), v("b"), v("c")),
-                "between two nested values, {e:?}"
-            );
-        }
-
-        let left_first: Calls<'_> = &[(1..3, v("a"), e), (3..6, v("b"), e)];
-        let right_first: Calls<'_> = &[(3..6, v("b"), e), (1..3, v("a"), e)];
-        let seam = pick(None, v("b"), v("a"), v("b"));
-        assert_eq!(
-            typed_at_seam(store, "-hello-", "link", left_first, 3),
-            seam,
-            "abutting values, left first, {e:?}"
-        );
-        let got = typed_at_seam(store, "-hello-", "link", right_first, 3);
-        if both {
-            assert_one_of(
-                &got,
-                &[v("a"), v("b")],
-                "abutting values, right first, Both",
-            );
-        } else {
-            assert_eq!(got, seam, "abutting values, right first, {e:?}");
-        }
-
-        let cleared: Calls<'_> = &[(1..6, on(), e), (3..5, None, e)];
-        let mut probe = |at| typed_at_seam(store, "-hello-", "bold", cleared, at);
-        let clear_start = probe(3);
-        if none {
-            assert_one_of(&clear_start, &[None, on()], "cleared, its start, None");
-        } else {
-            assert_eq!(
-                clear_start,
-                pick(None, None, on(), None),
-                "cleared, its start, {e:?}"
-            );
-        }
-        let clear_end = probe(5);
-        if none || both {
-            assert_one_of(&clear_end, &[None, on()], "cleared, its end, {e:?}");
-        } else {
-            assert_eq!(
-                clear_end,
-                pick(None, on(), None, None),
-                "cleared, its end, {e:?}"
-            );
-        }
-        assert_eq!(probe(4), None, "cleared, inside the clearing, {e:?}");
-        assert_eq!(probe(2), on(), "cleared, inside the run, {e:?}");
-        assert_eq!(
-            probe(1),
-            pick(None, on(), None, on()),
-            "cleared, the run's start, {e:?}"
-        );
-        assert_eq!(
-            probe(6),
-            pick(None, None, on(), on()),
-            "cleared, the run's end, {e:?}"
-        );
+    let table: &[(&str, &str, SeamCalls<'_>, SeamProbes<'_>)] = &[
+        (
+            "-abcdefg-",
+            "link",
+            &[(1..8, 'a'), (3..5, 'b')],
+            &[
+                (3, ["-a", "b", "a", "b"], "nested, inner start"),
+                (5, ["-a", "a", "b", "ab"], "nested, inner end"),
+                (2, ["a", "a", "a", "a"], "nested, inside the outer run"),
+                (4, ["b", "b", "b", "b"], "nested, inside the inner run"),
+                (6, ["a", "a", "a", "a"], "nested, past the inner run"),
+                (1, ["-", "a", "-", "a"], "nested, outer start"),
+                (8, ["-", "-", "a", "a"], "nested, outer end"),
+            ],
+        ),
+        (
+            "-abcdefg-",
+            "link",
+            &[(1..8, 'a'), (3..5, 'b'), (5..7, 'c')],
+            &[(5, ["-a", "c", "b", "c"], "between two nested values")],
+        ),
+        (
+            "-hello-",
+            "link",
+            &[(1..3, 'a'), (3..6, 'b')],
+            &[(3, ["-", "b", "a", "b"], "abutting values, left first")],
+        ),
+        (
+            "-hello-",
+            "link",
+            &[(3..6, 'b'), (1..3, 'a')],
+            &[(3, ["-", "b", "a", "ab"], "abutting values, right first")],
+        ),
+        (
+            "-hello-",
+            "bold",
+            &[(1..6, '*'), (3..5, '-')],
+            &[
+                (3, ["-*", "-", "*", "-"], "cleared, its start"),
+                (5, ["-*", "*", "-", "-*"], "cleared, its end"),
+                (4, ["-", "-", "-", "-"], "cleared, inside the clearing"),
+                (2, ["*", "*", "*", "*"], "cleared, inside the run"),
+                (1, ["-", "*", "-", "*"], "cleared, the run's start"),
+                (6, ["-", "-", "*", "*"], "cleared, the run's end"),
+            ],
+        ),
+    ];
+    for (text, name, calls, probes) in table {
+        probe_every_expansion(store, text, name, calls, probes);
     }
     check_spans(store);
 }
@@ -1204,24 +1160,38 @@ pub fn typing_where_a_later_value_or_clearing_meets_an_earlier_run(store: &mut d
 pub fn typing_where_a_name_changed_expansion_between_calls(store: &mut dyn Store) {
     layout(store);
     let on = || Some(Scalar::Bool(true));
-    let tail: Calls<'_> = &[(1..6, on(), Expand::After), (4..6, None, Expand::None)];
-    let mut probe = |at| typed_at_seam(store, "-hello-", "bold", tail, at);
-    assert_one_of(&probe(6), &[None, on()], "a cleared tail's end");
-    assert_one_of(&probe(4), &[on(), None], "where the run meets the clearing");
-    assert_eq!(probe(5), None, "inside the clearing");
-    assert_eq!(probe(1), None, "the run's start");
-
-    let again: Calls<'_> = &[(1..6, on(), Expand::After), (1..6, on(), Expand::None)];
-    let mut probe = |at| typed_at_seam(store, "-hello-", "bold", again, at);
-    assert_one_of(&probe(6), &[None, on()], "a re-marked run's end");
-    assert_eq!(probe(3), on(), "inside a re-marked run");
-    assert_eq!(probe(1), None, "a re-marked run's start");
-
-    let gone: Calls<'_> = &[(1..6, on(), Expand::Before), (1..6, None, Expand::None)];
-    let mut probe = |at| typed_at_seam(store, "-hello-", "bold", gone, at);
-    assert_one_of(&probe(1), &[None, on()], "a cleared run's start");
-    assert_eq!(probe(3), None, "inside a cleared run");
-    assert_eq!(probe(6), None, "a cleared run's end");
+    let table: &[(Calls<'_>, &[(usize, &str, &str)])] = &[
+        (
+            &[(1..6, on(), Expand::After), (4..6, None, Expand::None)],
+            &[
+                (6, "-*", "a cleared tail's end"),
+                (4, "*-", "where the run meets the clearing"),
+                (5, "-", "inside the clearing"),
+                (1, "-", "the run's start"),
+            ],
+        ),
+        (
+            &[(1..6, on(), Expand::After), (1..6, on(), Expand::None)],
+            &[
+                (6, "-*", "a re-marked run's end"),
+                (3, "*", "inside a re-marked run"),
+                (1, "-", "a re-marked run's start"),
+            ],
+        ),
+        (
+            &[(1..6, on(), Expand::Before), (1..6, None, Expand::None)],
+            &[
+                (1, "-*", "a cleared run's start"),
+                (3, "-", "inside a cleared run"),
+                (6, "-", "a cleared run's end"),
+            ],
+        ),
+    ];
+    for (calls, probes) in table {
+        for (at, allowed, what) in *probes {
+            assert_typed(store, ("-hello-", "bold", calls), *at, allowed, what);
+        }
+    }
     check_spans(store);
 }
 
