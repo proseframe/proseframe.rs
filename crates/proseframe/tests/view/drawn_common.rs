@@ -8,11 +8,12 @@ use std::rc::Rc;
 use proseframe::engine::drawn::{
     DrawnEdit, DrawnKind, DrawnRun, DrawnText, Materialized, Materializing, TextEnd,
 };
+use proseframe::engine::{ClipboardPayload, Command, Selection};
 use proseframe::extension::MeasureText;
 use proseframe::extension::inline::{InlineNodeInfo, InlineNodeView};
 use proseframe::model::{
     AttrKind, AttrSpec, AttrValue, Contents, DeleteFromOutside, Document, InlineFragment,
-    InlineSpec, InnerEdge, OnSplit, Schema, TokenBoundary, TokenRole, TokenSide, WhenEmpty,
+    InlineSpec, InnerEdge, OnSplit, Range, Schema, TokenBoundary, TokenRole, TokenSide, WhenEmpty,
     testing,
 };
 use proseframe::view::test_host::TestHost;
@@ -177,6 +178,52 @@ impl InlineNodeView for Brackets {
     fn token_width(&self, _: &InlineNodeInfo<'_>, _: TokenRole, _: &dyn MeasureText) -> f32 {
         self.0
     }
+}
+
+pub(crate) fn host_drawing(
+    doc: Document,
+    column: f32,
+    drawing: Option<Rc<dyn DrawnText>>,
+) -> TestHost {
+    let mut host = TestHost::new(doc);
+    host.size = (column + 2.0 * TestHost::typography().padding, 600.0);
+    if let Some(drawing) = drawing {
+        host.editor.set_drawn_text("slots", drawing);
+    }
+    host.prepare();
+    host
+}
+
+pub(crate) fn host_over(doc: Document, column: f32, slots: &EmptySlots) -> TestHost {
+    host_drawing(doc, column, Some(slots.rc()))
+}
+
+pub(crate) fn ends(host: &TestHost) -> (TextEnd, TextEnd) {
+    host.editor.selection_ends()
+}
+
+pub(crate) fn caret_at(host: &mut TestHost, end: TextEnd) {
+    host.editor.set_selection(Selection::caret_at(end)).unwrap();
+    host.prepare();
+}
+
+pub(crate) fn copy(host: &mut TestHost) -> ClipboardPayload {
+    let outcome = host.editor.execute(Command::Copy).unwrap();
+    outcome.clipboard().cloned().expect("a copy")
+}
+
+pub(crate) fn painted_caret_x(host: &mut TestHost) -> Option<f32> {
+    let caret = host.prepare().decorations.caret?;
+    Some(caret.x + caret.width / 2.0)
+}
+
+pub(crate) fn slot_text(doc: &Document, p: usize) -> String {
+    let slot = doc
+        .inline_at(p)
+        .into_iter()
+        .find(|node| node.family() == SLOT)
+        .expect("a slot there");
+    doc.text_range(Range::new(slot.open + 1, slot.close))
 }
 
 pub(crate) fn head(host: &TestHost) -> TextEnd {

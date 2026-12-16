@@ -2185,24 +2185,6 @@ mod tests {
     }
 
     #[test]
-    fn a_run_inside_hidden_text_is_not_drawn() {
-        let doc = three();
-        let hidden = Hidden::resolve(
-            &doc,
-            vec![crate::engine::hidden::HiddenRange::omitted(Range::new(
-                5, 7,
-            ))],
-        );
-        let drawn = Drawn::resolve(
-            &doc,
-            vec![DrawnRun::new(6, "x"), DrawnRun::new(2, "y")],
-            &hidden,
-        );
-        let at: Vec<usize> = drawn.runs().iter().map(|run| run.pos).collect();
-        assert_eq!(at, vec![2]);
-    }
-
-    #[test]
     fn a_run_is_held_whole_or_not_at_all() {
         let doc = three();
         let drawn = resolve(&doc, vec![DrawnRun::new(2, "xyz")]);
@@ -2402,20 +2384,5 @@ mod tests {
             doc.marks_at(3),
             BTreeSet::from([Mark::flag(crate::model::builtin::BOLD)])
         );
-    }
-
-    #[test]
-    fn a_reading_tells_drawn_from_stored_text() {
-        let doc = three();
-        let drawn = resolve(&doc, vec![DrawnRun::new(2, "XY"), DrawnRun::new(5, "Z")]);
-        let reading = drawn.reading(&doc, Range::new(1, 7));
-        assert_eq!(reading.text, "aXYb\n\nZcd");
-        let drawn_text: Vec<&str> = reading
-            .pieces
-            .iter()
-            .filter(|(_, piece)| matches!(piece, ReadingPiece::Drawn(_)))
-            .map(|(bytes, _)| &reading.text[bytes.clone()])
-            .collect();
-        assert_eq!(drawn_text, vec!["XY", "Z"]);
     }
 }

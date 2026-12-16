@@ -1,18 +1,12 @@
 use proseframe::adapter::front_end::a11y::{A11yRequest, RunPosition};
 use proseframe::engine::drawn::TextEnd;
-use proseframe::engine::{ClipboardPayload, Command, Selection};
-use proseframe::model::{Document, Range, testing};
+use proseframe::engine::{Command, Selection};
+use proseframe::model::{Document, testing};
 use proseframe::view::test_host::TestHost;
 
-use crate::view::drawn_common::{Answer, DRAWN, EmptySlots, LEN, P, document};
-
-fn host_over(doc: Document, column: f32, slots: &EmptySlots) -> TestHost {
-    let mut host = TestHost::new(doc);
-    host.size = (column + 2.0 * TestHost::typography().padding, 600.0);
-    host.editor.set_drawn_text("slots", slots.rc());
-    host.prepare();
-    host
-}
+use crate::view::drawn_common::{
+    Answer, DRAWN, EmptySlots, LEN, P, copy, document, host_over, slot_text,
+};
 
 fn select(host: &mut TestHost, anchor: TextEnd, head: TextEnd) {
     host.editor
@@ -21,30 +15,15 @@ fn select(host: &mut TestHost, anchor: TextEnd, head: TextEnd) {
     host.prepare();
 }
 
-fn copy(host: &mut TestHost) -> Option<ClipboardPayload> {
-    let outcome = host.editor.execute(Command::Copy).unwrap();
-    outcome.clipboard().cloned()
-}
-
-fn slot_text(host: &TestHost) -> String {
-    let doc = host.editor.document();
-    let slot = doc
-        .inline_nodes()
-        .into_iter()
-        .find(|node| node.family() == crate::view::drawn_common::SLOT)
-        .unwrap();
-    doc.text_range(Range::new(slot.open + 1, slot.close))
-}
-
 #[test]
 fn a_copy_of_part_of_a_run_holds_that_part() {
     let mut host = host_over(document(), 400.0, &EmptySlots::text());
     select(&mut host, TextEnd::new(P, 3), TextEnd::new(P, 9));
-    let payload = copy(&mut host).expect("a copy");
+    let payload = copy(&mut host);
     assert_eq!(payload.text, "mond 2");
     assert!(payload.fragment.is_none());
     select(&mut host, TextEnd::at(4), TextEnd::new(P, 7));
-    let payload = copy(&mut host).expect("a copy");
+    let payload = copy(&mut host);
     assert_eq!(payload.text, "shown Desmond");
     let html = payload.html.clone().unwrap();
     assert!(
@@ -60,14 +39,14 @@ fn a_copy_of_part_of_a_run_holds_that_part() {
         "a paste here draws its own"
     );
     select(&mut host, TextEnd::new(P, 8), TextEnd::at(17));
-    assert_eq!(copy(&mut host).unwrap().text, "2016.");
+    assert_eq!(copy(&mut host).text, "2016.");
     select(&mut host, TextEnd::at(17), TextEnd::new(P, 8));
-    assert_eq!(copy(&mut host).unwrap().text, "2016.");
+    assert_eq!(copy(&mut host).text, "2016.");
     let slots = EmptySlots::text();
     *slots.text.borrow_mut() = "Zoe\u{308} 2016".to_owned();
     let mut host = host_over(document(), 400.0, &slots);
     select(&mut host, TextEnd::new(P, 2), TextEnd::new(P, 4));
-    assert_eq!(copy(&mut host).unwrap().text, "e\u{308}");
+    assert_eq!(copy(&mut host).text, "e\u{308}");
 }
 
 #[test]
@@ -77,23 +56,23 @@ fn undo_puts_an_end_back_among_drawn_characters() {
     let mut host = host_over(testing::without_history(&mut document()), 400.0, &slots);
     select(&mut host, TextEnd::new(P, 5), TextEnd::new(P, 5));
     host.type_text("x");
-    assert_eq!(slot_text(&host), "Desmoxnd 2016");
+    assert_eq!(slot_text(host.editor.document(), P), "Desmoxnd 2016");
     assert_eq!(host.editor.selection_ends().1, TextEnd::at(P + 6));
     host.editor.execute(Command::Undo).unwrap();
-    assert_eq!(slot_text(&host), "");
+    assert_eq!(slot_text(host.editor.document(), P), "");
     assert_eq!(host.editor.drawn().runs()[0].text, DRAWN);
     assert_eq!(
         host.editor.selection_ends(),
         (TextEnd::new(P, 5), TextEnd::new(P, 5))
     );
     host.editor.execute(Command::Redo).unwrap();
-    assert_eq!(slot_text(&host), "Desmoxnd 2016");
+    assert_eq!(slot_text(host.editor.document(), P), "Desmoxnd 2016");
     assert_eq!(host.editor.selection_ends().1, TextEnd::at(P + 6));
 
     host.editor.execute(Command::Undo).unwrap();
     select(&mut host, TextEnd::new(P, 2), TextEnd::new(P, 6));
     host.type_text("_");
-    assert_eq!(slot_text(&host), "De_d 2016");
+    assert_eq!(slot_text(host.editor.document(), P), "De_d 2016");
     host.editor.execute(Command::Undo).unwrap();
     assert_eq!(
         host.editor.selection_ends(),
@@ -134,7 +113,7 @@ fn an_end_among_a_run_a_peer_stored_keeps_its_character() {
         let mut peer = host.editor.document_mut().fork().unwrap();
         peer.insert(P, DRAWN).unwrap();
         take_in(&mut host, &mut peer);
-        assert_eq!(slot_text(&host), DRAWN);
+        assert_eq!(slot_text(host.editor.document(), P), DRAWN);
         assert!(host.editor.drawn().runs().is_empty(), "stored now");
         assert_eq!(
             host.editor.selection_ends(),

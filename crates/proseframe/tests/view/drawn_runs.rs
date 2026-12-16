@@ -8,27 +8,16 @@ use proseframe::model::{Range, testing};
 use proseframe::view::MonoShaper;
 use proseframe::view::test_host::TestHost;
 
-use crate::view::drawn_common::{DRAWN, EmptySlots, GROUP, LEN, P, document, head, schema};
+use crate::view::drawn_common::{
+    DRAWN, EmptySlots, GROUP, LEN, P, document, head, host_drawing, host_over, painted_caret_x,
+    schema,
+};
 
 const MONO: MonoShaper = MonoShaper { advance: 10.0 };
 
-fn host_over(
-    doc: proseframe::model::Document,
-    column: f32,
-    slots: Option<&EmptySlots>,
-) -> TestHost {
-    let mut host = TestHost::new(doc);
-    host.size = (column + 2.0 * TestHost::typography().padding, 600.0);
-    if let Some(slots) = slots {
-        host.editor.set_drawn_text("slots", slots.rc());
-    }
-    host.prepare();
-    host
-}
-
 fn host(column: f32) -> (TestHost, EmptySlots) {
     let slots = EmptySlots::new();
-    (host_over(document(), column, Some(&slots)), slots)
+    (host_over(document(), column, &slots), slots)
 }
 
 fn caret_x(host: &mut TestHost, end: TextEnd) -> f32 {
@@ -39,11 +28,6 @@ fn caret_x(host: &mut TestHost, end: TextEnd) -> f32 {
 
 fn text_x(host: &mut TestHost) -> f32 {
     caret_x(host, TextEnd::at(1))
-}
-
-fn painted_caret_x(host: &mut TestHost) -> Option<f32> {
-    let caret = host.prepare().decorations.caret?;
-    Some(caret.x + caret.width / 2.0)
 }
 
 fn painted_selection(host: &mut TestHost) -> Vec<(f32, f32)> {
@@ -107,7 +91,7 @@ fn a_drawn_run_is_laid_out_as_characters_of_its_block() {
 
 #[test]
 fn nothing_drawn_lays_out_as_before() {
-    let mut plain = host_over(document(), 400.0, None);
+    let mut plain = host_drawing(document(), 400.0, None);
     let layout = plain.layout.block_layout(0).unwrap().clone();
     assert!(layout.drawn.is_empty());
     assert_eq!(layout.char_count, 16);
@@ -324,7 +308,7 @@ fn a_slot_with_a_drawn_run_and_no_stored_text_survives_a_round_trip() {
     let reloaded = testing::reload_with_schema(&mut doc, schema());
     assert_eq!(reloaded.text(), doc.text());
     let slots = EmptySlots::new();
-    let mut host = host_over(reloaded, 400.0, Some(&slots));
+    let mut host = host_over(reloaded, 400.0, &slots);
     assert_eq!(host.editor.drawn().runs().len(), 1);
     assert_eq!(host.editor.drawn().runs()[0].pos, P);
     host.select(P, P);
@@ -425,7 +409,7 @@ fn an_edit_above_keeps_the_layout_of_a_block_with_a_drawn_run() {
     doc.insert(1, "Above").unwrap();
     doc.take_changes();
     let slots = EmptySlots::new();
-    let mut host = host_over(doc, 400.0, Some(&slots));
+    let mut host = host_over(doc, 400.0, &slots);
     let before = host.layout.block_layout(1).expect("laid out").clone();
     let run_at = |host: &TestHost| host.layout.drawn().runs()[0].pos;
     let pos = run_at(&host);
