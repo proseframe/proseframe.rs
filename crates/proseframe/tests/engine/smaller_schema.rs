@@ -1,5 +1,4 @@
-use crate::engine::common::editors::{type_str, valid};
-use proseframe::engine::clipboard::ClipboardPayload;
+use crate::engine::common::editors::{paste_html, type_str, valid};
 use proseframe::engine::{Command, Editor, Outcome, Rejection, SurfaceConfig};
 use proseframe::model::testing;
 use proseframe::model::{Block, BlockType, Mark, Schema, builtin};
@@ -22,15 +21,6 @@ fn note() -> Editor {
         .blocks(SurfaceConfig::every_block_of(&schema))
         .tables(false);
     Editor::with_document(testing::fresh_with_schema(schema), config)
-}
-
-fn paste_html(ed: &mut Editor, html: &str) {
-    ed.execute(Command::Paste(ClipboardPayload {
-        text: String::new(),
-        html: Some(html.into()),
-        fragment: None,
-    }))
-    .unwrap();
 }
 
 fn blocks(ed: &Editor) -> Vec<(String, String)> {

@@ -1,10 +1,9 @@
-use crate::engine::common::editors::{document_of, every_block, valid};
+use crate::engine::common::editors::{editor_of, every_block, texts as common_texts, valid};
 use proseframe::engine::{Boundary, Command, Editor, NodeRef, Outcome, Rejection, Selection};
 use proseframe::model::{Block, Schema, builtin};
 
 fn editor(blocks: &[(Block, &str)]) -> Editor {
-    let schema = Schema::builtin();
-    Editor::with_document(document_of(schema.clone(), blocks), every_block(&schema))
+    editor_of(Schema::builtin(), blocks)
 }
 
 fn p() -> Block {
@@ -24,9 +23,7 @@ fn nested() -> Block {
 }
 
 fn texts(ed: &Editor) -> Vec<String> {
-    (0..ed.document().block_count())
-        .map(|i| ed.document().block_text(i).unwrap())
-        .collect()
+    common_texts(ed.document())
 }
 
 fn kinds(ed: &Editor) -> Vec<(String, Vec<String>)> {

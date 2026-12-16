@@ -1,6 +1,6 @@
-use proseframe::engine::{Command, Editor, Platform, SurfaceConfig};
+use proseframe::engine::{ClipboardPayload, Command, Editor, Platform, SurfaceConfig};
 use proseframe::model::testing;
-use proseframe::model::{Block, Document, Schema};
+use proseframe::model::{Block, Document, Schema, builtin};
 
 pub fn editor() -> Editor {
     Editor::with_document(
@@ -35,6 +35,11 @@ pub fn document_of(schema: Schema, blocks: &[(Block, &str)]) -> Document {
     testing::without_history(&mut doc)
 }
 
+pub fn editor_of(schema: Schema, blocks: &[(Block, &str)]) -> Editor {
+    let config = every_block(&schema);
+    Editor::with_document(document_of(schema, blocks), config)
+}
+
 pub fn type_str(ed: &mut Editor, text: &str) {
     for c in text.chars() {
         ed.execute(Command::InsertText(c.to_string())).unwrap();
@@ -48,4 +53,27 @@ pub fn caret(ed: &mut Editor, pos: usize) {
 pub fn valid(ed: &Editor) {
     let problems = ed.document().validate();
     assert!(problems.is_empty(), "{problems:?}");
+}
+
+pub fn para(parents: &[&str]) -> Block {
+    Block::new(builtin::PARAGRAPH).with_parents(parents.iter().copied())
+}
+
+pub fn texts(doc: &Document) -> Vec<String> {
+    (0..doc.block_count())
+        .map(|i| doc.block_text(i).unwrap_or_default())
+        .collect()
+}
+
+pub fn html_payload(html: &str) -> ClipboardPayload {
+    ClipboardPayload {
+        text: String::new(),
+        fragment: None,
+        html: Some(html.to_owned()),
+    }
+}
+
+pub fn paste_html(ed: &mut Editor, html: &str) {
+    ed.execute(Command::Paste(html_payload(html)))
+        .unwrap_or_else(|e| panic!("{html}: {e}"));
 }

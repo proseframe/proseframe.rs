@@ -1,17 +1,15 @@
-use crate::engine::common::editors::caret;
+use crate::engine::common::editors::{caret, every_block, paste_html};
 use crate::harness;
 use harness::*;
 
-use proseframe::engine::{ClipboardPayload, Command, Editor, Platform, SurfaceConfig};
+use proseframe::engine::{Command, Editor, SurfaceConfig};
 use proseframe::model::{
     Alignment, AttrValue, Block, Document, HangingIndent, ListMarker, ListNumbering, TabKind,
     TabStop, TabStops, TextDirection, builtin, testing,
 };
 
 fn config() -> SurfaceConfig {
-    let mut config = SurfaceConfig::rich_text_for(Platform::Mac);
-    config.allowed_blocks = SurfaceConfig::every_block_of(&proseframe::model::Schema::builtin());
-    config
+    every_block(&proseframe::model::Schema::builtin())
 }
 
 const BUSY: usize = 200;
@@ -62,15 +60,6 @@ fn merge_both_ways(here: &mut Editor, peer: &mut Editor) {
         doc.verify_cache().unwrap();
     }
     assert_eq!(here.document().spans(), peer.document().spans());
-}
-
-fn paste_html(ed: &mut Editor, html: &str) {
-    ed.execute(Command::Paste(ClipboardPayload {
-        text: String::new(),
-        fragment: None,
-        html: Some(html.into()),
-    }))
-    .unwrap();
 }
 
 fn quote() -> Command {
