@@ -409,7 +409,7 @@ impl Hooks for SeamHooks<'_> {
     }
 }
 
-#[cfg(any(test, feature = "internals", feature = "gpui-crates"))]
+#[allow(dead_code, reason = "the GPUI and egui image paths call it")]
 pub(crate) fn paint_image(
     image: &crate::view::layout::NodeImage,
     (frame, origin, opacity): (Frame, (f32, f32), f32),
