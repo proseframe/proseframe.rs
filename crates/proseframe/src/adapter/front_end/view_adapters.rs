@@ -26,7 +26,7 @@ impl View {
     }
 
     pub(crate) fn with_bound<R>(&mut self, f: impl FnOnce(&mut Bound<'_>) -> R) -> R {
-        self.source
+        self.mount
             .bind(&mut self.core, &mut self.layout, f)
             .expect("a view is reached outside a call on its document")
     }

@@ -8,7 +8,6 @@ use crate::view::front_end::{Bound, FrontEnd};
 use crate::view::layout::DocumentLayout;
 use crate::view::seam::Seam;
 use crate::view::typography::Typography;
-use crate::view_source::Source;
 
 pub use crate::view::seam::{
     A11yAction, Accessible, Area, BlockText, ClipContent, ClipKinds, Clipboard, Event, Framed,
@@ -54,7 +53,7 @@ pub use crate::view::seam::{
 /// away its origin. Time is the document's session clock
 /// ([`crate::document::Session::clock`]).
 pub struct View {
-    pub(crate) source: Source,
+    pub(crate) mount: Mount,
     pub(crate) layout: DocumentLayout,
     pub(crate) core: FrontEnd,
     pub(crate) seam: Seam,
@@ -65,7 +64,7 @@ pub struct View {
 impl std::fmt::Debug for View {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("View")
-            .field("source", &self.source)
+            .field("mount", &self.mount)
             .field("origin", &self.seam.origin)
             .finish_non_exhaustive()
     }
@@ -97,7 +96,7 @@ impl View {
             }
         });
         View {
-            source: Source::Shared(mount),
+            mount,
             layout,
             core,
             seam: Seam::default(),
@@ -110,7 +109,7 @@ impl View {
         self.in_door.set(true);
         let seam = &mut self.seam;
         let out = self
-            .source
+            .mount
             .bind(&mut self.core, &mut self.layout, |b| f(seam, b))
             .expect("a door is called outside a call on its document");
         self.in_door.set(false);

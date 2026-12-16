@@ -112,8 +112,8 @@ What was copied, and where:
                       its documentation says why the *nesting* is not
                       copied and what a GPUI change would have to offer.
                       Setting those properties on an `accesskit::Node`
-                      is src/accesskit_runs.rs's work, for both front
-                      ends.
+                      is src/adapter/front_end/tree.rs's work, for both
+                      front ends.
 
 Neither project is a dependency: gpui-kit pins its own `gpui` revision,
 and prosemirror-tables is TypeScript. The pieces were read and rewritten,

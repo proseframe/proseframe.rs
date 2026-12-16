@@ -388,10 +388,7 @@ impl EditorView {
     }
 
     fn generation(&self) -> u64 {
-        self.view
-            .source
-            .mount()
-            .map_or(0, |mount| mount.generation())
+        self.view.mount.generation()
     }
 
     fn wake(&mut self, cx: &mut Context<Self>) {
@@ -401,12 +398,12 @@ impl EditorView {
     }
 
     fn unshown(&self) -> bool {
-        self.view.source.mount().is_some() && self.shown < self.generation()
+        self.shown < self.generation()
     }
 
     fn redraw(&mut self, cx: &mut Context<Self>) {
         let generation = self.generation();
-        if self.view.source.mount().is_some() && self.shown < generation {
+        if self.shown < generation {
             self.shown = generation;
             self.wakes += 1;
         }
@@ -547,7 +544,7 @@ impl EditorView {
     }
 
     pub(crate) fn read_engine<R>(&self, f: impl FnOnce(&Editor) -> R) -> R {
-        free(self.view.source.read(f))
+        free(self.view.mount.read_editor(f))
     }
 
     #[cfg(feature = "internals")]
@@ -596,7 +593,7 @@ impl EditorView {
         text: &str,
     ) -> bool {
         self.view
-            .source
+            .mount
             .bind(&mut self.view.core, &mut self.view.layout, |bound| {
                 bound.insert_from_input(range_utf16, text)
             })
@@ -1569,8 +1566,8 @@ impl EntityInputHandler for EditorView {
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<StdRange<usize>> {
         self.view
-            .source
-            .read(|editor| ime::marked_range_utf16(editor, &self.view.layout))
+            .mount
+            .read_editor(|editor| ime::marked_range_utf16(editor, &self.view.layout))
             .ok()?
     }
 
@@ -2109,8 +2106,8 @@ impl Element for EditorElement {
                 let handle = view.focus_handle(cx);
                 let marked_start = view
                     .view
-                    .source
-                    .read(|editor| editor.composition_range())
+                    .mount
+                    .read_editor(|editor| editor.composition_range())
                     .ok()
                     .flatten()
                     .map(|r| r.start);

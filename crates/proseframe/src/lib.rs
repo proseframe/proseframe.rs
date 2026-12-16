@@ -1,8 +1,6 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-#[cfg(any(feature = "egui", feature = "gpui-crates"))]
-mod accesskit_runs;
 pub mod adapter;
 pub mod document;
 #[cfg(feature = "egui")]
@@ -16,8 +14,6 @@ pub mod gpui;
 pub mod model;
 pub mod store;
 pub mod view;
-#[cfg_attr(not(feature = "gpui-crates"), allow(dead_code, unused_imports))]
-mod view_source;
 
 #[cfg(any(feature = "egui", feature = "gpui-crates"))]
 #[path = "adapter/front_end/view_adapters.rs"]
