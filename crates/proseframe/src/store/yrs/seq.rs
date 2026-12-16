@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::store::ElementId;
 use crate::store::chunked::{Chunked, Item};
-use crate::store::{Element, ElementId};
 use yrs::ID;
 
 use crate::store::yrs::convert::{MarkVal, Marks, id_str};
@@ -18,13 +18,6 @@ pub(crate) struct Elem {
 }
 
 impl Elem {
-    pub(crate) fn element(&self) -> Element {
-        match &self.kind {
-            ElemKind::Char(c) => Element::Char(*c),
-            ElemKind::Block(id) => Element::Block(id.clone()),
-        }
-    }
-
     pub(crate) fn element_id(&self) -> ElementId {
         ElementId::from(id_str(&self.id))
     }

@@ -139,7 +139,7 @@ use yrs::{
     Update,
 };
 
-use crate::store::common::{self, ElemKind, StoredMark};
+use crate::store::common::{self, ElemKind, Parent, PatchLog, StoredMark, Tree};
 use convert::{MarkVal, Marks, any_to_mark, any_to_scalar, id_str, mark_to_any, parse_id};
 use seq::{Elem, Seq};
 use versions::Versions;
@@ -190,6 +190,10 @@ impl StoredMark for MarkVal {
     fn expand(&self) -> Expand {
         self.expand
     }
+
+    fn shown(&self) -> Option<&Scalar> {
+        self.value.as_ref()
+    }
 }
 
 fn attrs_exact(seq: &Seq, pos: usize, marks: &Marks) -> Attrs {
@@ -217,13 +221,6 @@ struct Begun {
     state: Vec<u8>,
     deleted: IdSet,
     dirty: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Parent {
-    Map(ObjectId, String),
-    List(ObjectId),
-    Content,
 }
 
 struct MarkerPrelim;
@@ -333,9 +330,7 @@ pub struct YrsStore {
     versions: Versions,
     dirty: bool,
     begun: Option<Begun>,
-    logging: bool,
-    reset: bool,
-    patches: Vec<Patch>,
+    log: PatchLog,
 }
 
 impl YrsStore {
@@ -445,9 +440,7 @@ impl YrsStore {
             versions,
             dirty: false,
             begun: None,
-            logging: false,
-            reset: false,
-            patches: Vec::new(),
+            log: PatchLog::default(),
         };
         store.refresh_seq();
         store.rebuild_parents();
@@ -708,9 +701,9 @@ impl YrsStore {
     }
 
     fn emit(&mut self, obj: &ObjectId, action: PatchAction) {
-        if self.logging && !self.reset {
+        if self.log.wants() {
             let patch = common::patch_at(self, obj, action);
-            self.patches.push(patch);
+            self.log.push(patch);
         }
     }
 
@@ -1057,6 +1050,31 @@ impl YrsStore {
     }
 }
 
+impl Tree for YrsStore {
+    fn parent(&self, obj: &ObjectId) -> Option<&Parent> {
+        if self.branch_of(obj)?.is_deleted() {
+            return None;
+        }
+        self.parents.get(obj)
+    }
+
+    fn list_index(&self, list: &ObjectId, obj: &ObjectId) -> Option<usize> {
+        let id = parse_id(obj.as_str())?;
+        let arr = self.array_ref(list).ok()?;
+        self.read_list_ids(&arr).iter().position(|e| *e == id)
+    }
+
+    fn marker_index(&self, marker: &ObjectId) -> Option<(ObjectId, usize)> {
+        let id = parse_id(marker.as_str())?;
+        let index = self.seq_cache().position_of(&id)?;
+        Some((self.seq_id()?, index))
+    }
+
+    fn objects(&self) -> usize {
+        self.parents.len()
+    }
+}
+
 impl Store for YrsStore {
     fn len(&self) -> usize {
         self.seq_cache().len()
@@ -1064,7 +1082,7 @@ impl Store for YrsStore {
 
     fn element_at(&self, pos: usize) -> Option<(Element, ElementId)> {
         let seq = self.seq_cache();
-        seq.get(pos).map(|e| (e.element(), e.element_id()))
+        seq.get(pos).map(|e| (e.kind.element(), e.element_id()))
     }
 
     fn element_ids(&self, range: Range<usize>) -> Vec<ElementId> {
@@ -1077,9 +1095,7 @@ impl Store for YrsStore {
     fn insert_text(&mut self, pos: usize, text: &str) -> Result<Vec<ElementId>> {
         let marks = {
             let seq = self.seq_cache();
-            if pos > seq.len() {
-                return Err(StoreError::InvalidPosition(pos));
-            }
+            common::check_position(pos, seq.len())?;
             if text.is_empty() {
                 return Ok(Vec::new());
             }
@@ -1096,7 +1112,7 @@ impl Store for YrsStore {
                 PatchAction::SpliceText {
                     index: pos,
                     text: text.to_owned(),
-                    marks: convert::visible(&marks),
+                    marks: common::visible(&marks),
                 },
             );
         }
@@ -1104,9 +1120,7 @@ impl Store for YrsStore {
     }
 
     fn delete(&mut self, pos: usize, len: usize) -> Result<()> {
-        if pos.checked_add(len).is_none_or(|end| end > self.len()) {
-            return Err(StoreError::InvalidRange(pos..pos.saturating_add(len)));
-        }
+        common::check_span(pos, len, self.len())?;
         if len == 0 {
             return Ok(());
         }
@@ -1125,9 +1139,7 @@ impl Store for YrsStore {
     ) -> Result<(ObjectId, Vec<(String, ObjectId)>)> {
         let marks = {
             let seq = self.seq_cache();
-            if pos > seq.len() {
-                return Err(StoreError::InvalidPosition(pos));
-            }
+            common::check_position(pos, seq.len())?;
             inherited_at(&seq, pos)
         };
         crate::store::read::check_marker_depth(map)?;
@@ -1151,7 +1163,7 @@ impl Store for YrsStore {
 
     fn spans(&self) -> Vec<Segment> {
         let seq = self.seq_cache();
-        let elems = seq.iter().map(|e| (&e.kind, convert::visible(&e.marks)));
+        let elems = seq.iter().map(|e| (&e.kind, common::visible(&e.marks)));
         common::spans(self, elems)
     }
 
@@ -1162,9 +1174,7 @@ impl Store for YrsStore {
         value: Option<Scalar>,
         expand: Expand,
     ) -> Result<()> {
-        if range.start > range.end || range.end > self.len() {
-            return Err(StoreError::InvalidRange(range));
-        }
+        common::check_range(&range, self.len())?;
         if range.is_empty() {
             return Ok(());
         }
@@ -1188,7 +1198,7 @@ impl Store for YrsStore {
     fn marks_at(&self, pos: usize) -> MarkSet {
         self.seq_cache()
             .get(pos)
-            .map(|e| convert::visible(&e.marks))
+            .map(|e| common::visible(&e.marks))
             .unwrap_or_default()
     }
 
@@ -1198,46 +1208,7 @@ impl Store for YrsStore {
     }
 
     fn path_of(&self, obj: &ObjectId) -> Option<Vec<(ObjectId, PathKey)>> {
-        if obj.is_root() {
-            return Some(Vec::new());
-        }
-        let mut chain = Vec::new();
-        let mut cur = obj.clone();
-        loop {
-            if chain.len() > self.parents.len() {
-                return None;
-            }
-            let b = self.branch_of(&cur)?;
-            if b.is_deleted() {
-                return None;
-            }
-            let step = match self.parents.get(&cur)? {
-                Parent::Map(p, key) => match self.get(p, At::Key(key)) {
-                    Some(Entry::Object(id, _)) if id == cur => {
-                        (p.clone(), PathKey::Key(key.clone()))
-                    }
-                    _ => return None,
-                },
-                Parent::List(p) => {
-                    let id = parse_id(cur.as_str())?;
-                    let arr = self.array_ref(p).ok()?;
-                    let index = self.read_list_ids(&arr).iter().position(|e| *e == id)?;
-                    (p.clone(), PathKey::Index(index))
-                }
-                Parent::Content => {
-                    let id = parse_id(cur.as_str())?;
-                    let index = self.seq_cache().position_of(&id)?;
-                    (self.seq_id()?, PathKey::Index(index))
-                }
-            };
-            cur = step.0.clone();
-            chain.push(step);
-            if cur.is_root() {
-                break;
-            }
-        }
-        chain.reverse();
-        Some(chain)
+        common::path_of(self, obj)
     }
 
     fn get(&self, obj: &ObjectId, key: At<'_>) -> Option<Entry> {
@@ -1272,19 +1243,7 @@ impl Store for YrsStore {
 
     fn put_object(&mut self, obj: &ObjectId, key: &str, kind: Kind) -> Result<ObjectId> {
         let map = self.map_ref(obj)?;
-        if kind != Kind::Text {
-            crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        }
-        if kind == Kind::Text && !obj.is_root() {
-            return Err(StoreError::Unsupported(
-                "a text sequence under a map other than the root",
-            ));
-        }
-        if kind == Kind::Text && self.seq.is_some() {
-            return Err(StoreError::Unsupported(
-                "a second text sequence; a document has one",
-            ));
-        }
+        common::check_put_object(self, obj, kind, self.seq.is_some())?;
         let prev = {
             let txn = self.doc.transact();
             map.get(&txn, key)
@@ -1401,9 +1360,7 @@ impl Store for YrsStore {
             arr.len(&txn) as usize
         };
         let index = list_write_index(&arr, len, index)?;
-        if kind != Kind::Text {
-            crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        }
+        common::check_list_object(self, obj, kind)?;
         let new = match kind {
             Kind::Map => self.write(|txn| {
                 obj_id_of(arr.insert(txn, index as u32, MapPrelim::default()).as_ref())
@@ -1414,7 +1371,7 @@ impl Store for YrsStore {
                         .as_ref(),
                 )
             }),
-            Kind::Text => return Err(StoreError::Unsupported("a text in a list")),
+            Kind::Text => unreachable!("refused by check_list_object"),
         };
         self.parents.insert(new.clone(), Parent::List(obj.clone()));
         self.dirty = true;
@@ -1440,31 +1397,21 @@ impl Store for YrsStore {
 
     fn list_position(&self, obj: &ObjectId, cursor: &Cursor) -> Result<usize> {
         let arr = self.array_ref(obj)?;
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(arr.len(&self.doc.transact()) as usize),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        if let Some(at) = self.read_list_ids(&arr).iter().position(|i| *i == id) {
-            return Ok(at);
-        }
-        let place = self.offset_of(id, arr.as_ref()).ok_or_else(invalid)? as usize;
-        Ok(match side {
-            Side::After => place,
-            Side::Before => place.saturating_sub(1),
+        let len = || arr.len(&self.doc.transact()) as usize;
+        common::resolve(cursor, len, |id, side| {
+            let invalid = || StoreError::InvalidCursor(cursor.to_string());
+            let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+            if let Some(at) = self.read_list_ids(&arr).iter().position(|i| *i == id) {
+                return Ok(at);
+            }
+            let place = self.offset_of(id, arr.as_ref()).ok_or_else(invalid)? as usize;
+            Ok(common::beside(place, side))
         })
     }
 
     fn text_object_create(&mut self, obj: &ObjectId, key: &str) -> Result<ObjectId> {
         let map = self.map_ref(obj)?;
-        if obj.is_root() {
-            return Err(StoreError::Unsupported(
-                "a field text at a key of the root, where the sequence goes",
-            ));
-        }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
+        common::check_field_text(self, obj)?;
         let new = self.write(|txn| obj_id_of(map.insert(txn, key, TextPrelim::new("")).as_ref()));
         self.parents
             .insert(new.clone(), Parent::Map(obj.clone(), key.to_owned()));
@@ -1493,9 +1440,7 @@ impl Store for YrsStore {
     ) -> Result<Vec<ElementId>> {
         let t = self.field_ref(text)?;
         let len = t.get_string(&self.doc.transact()).chars().count();
-        if at.checked_add(delete).is_none_or(|end| end > len) {
-            return Err(StoreError::InvalidRange(at..at.saturating_add(delete)));
-        }
+        common::check_span(at, delete, len)?;
         if delete == 0 && insert.is_empty() {
             return Ok(Vec::new());
         }
@@ -1538,32 +1483,25 @@ impl Store for YrsStore {
     fn text_object_position(&self, text: &ObjectId, cursor: &Cursor) -> Result<usize> {
         let t = self.field_ref(text)?;
         let string = t.get_string(&self.doc.transact());
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(string.chars().count()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        let offset = self.offset_of(id, t.as_ref()).ok_or_else(invalid)?;
-        let live = t
-            .sticky_index(&self.doc.transact(), offset, Assoc::After)
-            .and_then(|s| s.id().copied())
-            == Some(id);
-        let place = code_points_at(&string, offset);
-        Ok(match side {
-            Side::Before if !live => place.saturating_sub(1),
-            _ => place,
-        })
-    }
-
-    fn cursor_at(&self, pos: usize, side: Side) -> Result<Cursor> {
-        let seq = self.seq_cache();
-        match seq.get(pos) {
-            Some(e) => Ok(Cursor::At(e.element_id(), side)),
-            None if pos == seq.len() => Ok(Cursor::End),
-            None => Err(StoreError::InvalidPosition(pos)),
-        }
+        common::resolve(
+            cursor,
+            || string.chars().count(),
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+                let offset = self.offset_of(id, t.as_ref()).ok_or_else(invalid)?;
+                let live = t
+                    .sticky_index(&self.doc.transact(), offset, Assoc::After)
+                    .and_then(|s| s.id().copied())
+                    == Some(id);
+                let place = code_points_at(&string, offset);
+                Ok(if live {
+                    place
+                } else {
+                    common::beside(place, side)
+                })
+            },
+        )
     }
 
     fn cursor_at_version(&self, pos: usize, side: Side, version: &Version) -> Result<Cursor> {
@@ -1581,48 +1519,40 @@ impl Store for YrsStore {
     }
 
     fn position(&self, cursor: &Cursor) -> Result<usize> {
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(self.len()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        let seq = self.seq_cache();
-        if let Some(index) = seq.position_of(&id) {
-            return Ok(index);
-        }
-        let text = self.seq.as_ref().ok_or_else(invalid)?;
-        let place = seq.pos_of_u16(self.offset_of(id, text.as_ref()).ok_or_else(invalid)?);
-        Ok(match side {
-            Side::After => place,
-            Side::Before => place.saturating_sub(1),
-        })
+        common::resolve(
+            cursor,
+            || self.len(),
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+                let seq = self.seq_cache();
+                if let Some(index) = seq.position_of(&id) {
+                    return Ok(index);
+                }
+                let text = self.seq.as_ref().ok_or_else(invalid)?;
+                let offset = self.offset_of(id, text.as_ref()).ok_or_else(invalid)?;
+                Ok(common::beside(seq.pos_of_u16(offset), side))
+            },
+        )
     }
 
     fn position_at_version(&self, cursor: &Cursor, version: &Version) -> Result<usize> {
         let view = self.view_of(version)?;
         let all = self.all_ids();
-        let then_len = all.iter().filter(|id| view.visible(id)).count();
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(then_len),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        let k = all.iter().position(|x| *x == id).ok_or_else(invalid)?;
-        if !view.existed(&id) {
-            return Err(invalid());
-        }
-        let place = all[..k].iter().filter(|x| view.visible(x)).count();
-        Ok(if view.visible(&id) {
-            place
-        } else {
-            match side {
-                Side::After => place,
-                Side::Before => place.saturating_sub(1),
+        let then_len = || all.iter().filter(|id| view.visible(id)).count();
+        common::resolve(cursor, then_len, |id, side| {
+            let invalid = || StoreError::InvalidCursor(cursor.to_string());
+            let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+            let k = all.iter().position(|x| *x == id).ok_or_else(invalid)?;
+            if !view.existed(&id) {
+                return Err(invalid());
             }
+            let place = all[..k].iter().filter(|x| view.visible(x)).count();
+            Ok(if view.visible(&id) {
+                place
+            } else {
+                common::beside(place, side)
+            })
         })
     }
 
@@ -1648,20 +1578,16 @@ impl Store for YrsStore {
         if let Some(begun) = self.begun.take() {
             self.reload_at(begun);
         }
-        self.patches.clear();
-        self.logging = false;
-        self.reset = false;
+        self.log.take();
         Vec::new()
     }
 
     fn begin_log(&mut self) {
-        self.logging = true;
+        self.log.begin();
     }
 
     fn take_patches(&mut self) -> Vec<Patch> {
-        self.logging = false;
-        self.reset = false;
-        std::mem::take(&mut self.patches)
+        self.log.take()
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -1678,8 +1604,7 @@ impl Store for YrsStore {
         let versions = self.versions.for_copy(fresh_nonce());
         let mut copy = YrsStore::from_update(&bytes, fresh_client(), Some(versions))
             .expect("a copy of this store's state");
-        copy.logging = self.logging;
-        copy.reset = self.reset;
+        copy.log = self.log.emptied();
         copy.dirty = self.dirty;
         Box::new(copy)
     }
@@ -1750,7 +1675,7 @@ impl YrsStore {
     fn seq_for_capture(&self) -> Vec<(String, Element, MarkSet)> {
         self.seq_cache()
             .iter()
-            .map(|e| (id_str(&e.id), e.element(), convert::visible(&e.marks)))
+            .map(|e| (id_str(&e.id), e.kind.element(), common::visible(&e.marks)))
             .collect()
     }
 }

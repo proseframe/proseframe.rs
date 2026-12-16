@@ -143,16 +143,6 @@ pub(super) fn any_to_mark(a: &Any) -> MarkVal {
     }
 }
 
-pub(super) fn visible(marks: &Marks) -> crate::store::MarkSet {
-    marks
-        .iter()
-        .filter_map(|(k, m)| match &m.value {
-            Some(v) if !v.is_null() => Some((k.clone(), v.clone())),
-            _ => None,
-        })
-        .collect()
-}
-
 pub(super) fn everything(sv: StateVector) -> Snapshot {
     Snapshot::new(sv, IdSet::new())
 }

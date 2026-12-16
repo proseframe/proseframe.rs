@@ -758,10 +758,19 @@ pub trait Store: Send + Any {
     /// otherwise the element there with `side`. Past the end is
     /// `InvalidPosition`.
     ///
+    /// The provided method reads the element with
+    /// [`Store::element_at`].
+    ///
     /// # Errors
     ///
     /// `InvalidPosition` for a position past the end.
-    fn cursor_at(&self, pos: usize, side: Side) -> Result<Cursor>;
+    fn cursor_at(&self, pos: usize, side: Side) -> Result<Cursor> {
+        match self.element_at(pos) {
+            Some((_, id)) => Ok(Cursor::At(id, side)),
+            None if pos == self.len() => Ok(Cursor::End),
+            None => Err(StoreError::InvalidPosition(pos)),
+        }
+    }
 
     /// [`Store::cursor_at`] as the document stood at `version`; the
     /// length then decides what is past the end. `Unsupported` without

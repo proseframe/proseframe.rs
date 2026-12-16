@@ -45,6 +45,7 @@ use automerge::{
     OnPartialLoad, ROOT, ReadDoc, ScalarValue, TextEncoding,
 };
 
+use crate::store::common;
 use crate::store::read::MAX_NESTING;
 use convert::{element_id, entry, exid, object_id};
 
@@ -258,11 +259,17 @@ impl AutomergeStore {
     /// (`TextEncoding::UnicodeCodePoint`), or positions will not be the
     /// socket's.
     pub fn from_autocommit(doc: AutoCommit) -> AutomergeStore {
-        let mut store = AutomergeStore {
+        let mut store = AutomergeStore::around(doc, None, seek::Made::default());
+        store.refresh_seq();
+        store
+    }
+
+    fn around(doc: AutoCommit, seq: Option<ExId>, made: seek::Made) -> AutomergeStore {
+        AutomergeStore {
             doc,
-            seq: None,
+            seq,
             logging: false,
-            made: seek::Made::default(),
+            made,
             places: seek::Places::default(),
             undo_point: None,
             actor_wrote: None,
@@ -270,9 +277,7 @@ impl AutomergeStore {
             waiting: Vec::new(),
             received: 0,
             took_in: false,
-        };
-        store.refresh_seq();
-        store
+        }
     }
 
     /// The Automerge document inside, for what the store socket does not
@@ -363,25 +368,35 @@ impl AutomergeStore {
         cursor: &Cursor,
         live: impl FnOnce() -> Vec<ElementId>,
     ) -> Result<usize> {
-        let (element, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(len),
-            Cursor::At(element, side) => (element, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let wanted = element;
-        let (element, c) = convert::am_cursor(element, side)?;
-        let mut seek = seek::Seek::new(&self.doc, &self.made, &self.places);
-        if !seek::through_probe() && self.doc.hash_for_opid(&element).is_none() {
-            if let Some(at) = live().iter().position(|id| id == wanted) {
-                return Ok(at);
-            }
-            return seek
-                .position_of_unsaved(id, &element, &c, side == Side::Before, len)
-                .ok_or_else(invalid);
-        }
-        seek.position(id, &element, &c, side == Side::Before, len)
-            .ok_or_else(invalid)
+        common::resolve(
+            cursor,
+            || len,
+            |wanted, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let (element, c) = convert::am_cursor(wanted, side)?;
+                let mut seek = seek::Seek::new(&self.doc, &self.made, &self.places);
+                if !seek::through_probe() && self.doc.hash_for_opid(&element).is_none() {
+                    if let Some(at) = live().iter().position(|id| id == wanted) {
+                        return Ok(at);
+                    }
+                    return seek
+                        .position_of_unsaved(id, &element, &c, side == Side::Before, len)
+                        .ok_or_else(invalid);
+                }
+                seek.position(id, &element, &c, side == Side::Before, len)
+                    .ok_or_else(invalid)
+            },
+        )
+    }
+
+    fn ids_in(&self, obj: &ExId, range: Range<usize>) -> Vec<ElementId> {
+        let end = range.end.min(self.doc.length(obj));
+        (range.start.min(end)..end)
+            .map_while(|i| match self.doc.get(obj, i) {
+                Ok(Some((_, id))) => Some(element_id(&id)),
+                _ => None,
+            })
+            .collect()
     }
 
     fn field_object(&self, obj: &ObjectId) -> Result<ExId> {
@@ -487,16 +502,10 @@ impl Store for AutomergeStore {
         if range.start >= end {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(end - range.start);
         if end - range.start <= SCAN_THRESHOLD {
-            for i in range.start..end {
-                match self.doc.get(seq, i) {
-                    Ok(Some((_, id))) => out.push(element_id(&id)),
-                    _ => break,
-                }
-            }
-            return out;
+            return self.ids_in(seq, range.start..end);
         }
+        let mut out = Vec::with_capacity(end - range.start);
         let mut index = 0;
         for (value, id) in self.doc.values(seq) {
             if is_mark_op(&value) {
@@ -514,9 +523,7 @@ impl Store for AutomergeStore {
     }
 
     fn insert_text(&mut self, pos: usize, text: &str) -> Result<Vec<ElementId>> {
-        if pos > self.len() {
-            return Err(StoreError::InvalidPosition(pos));
-        }
+        common::check_position(pos, self.len())?;
         let n = text.chars().count();
         if n == 0 {
             return Ok(Vec::new());
@@ -528,9 +535,7 @@ impl Store for AutomergeStore {
     }
 
     fn delete(&mut self, pos: usize, len: usize) -> Result<()> {
-        if pos.checked_add(len).is_none_or(|end| end > self.len()) {
-            return Err(StoreError::InvalidRange(pos..pos.saturating_add(len)));
-        }
+        common::check_span(pos, len, self.len())?;
         if len == 0 {
             return Ok(());
         }
@@ -546,9 +551,7 @@ impl Store for AutomergeStore {
         pos: usize,
         map: &Map,
     ) -> Result<(ObjectId, Vec<(String, ObjectId)>)> {
-        if pos > self.len() {
-            return Err(StoreError::InvalidPosition(pos));
-        }
+        common::check_position(pos, self.len())?;
         crate::store::read::check_marker_depth(map)?;
         let seq = self.seq()?.clone();
         self.before_write();
@@ -646,9 +649,7 @@ impl Store for AutomergeStore {
         value: Option<Scalar>,
         expand: Expand,
     ) -> Result<()> {
-        if range.start > range.end || range.end > self.len() {
-            return Err(StoreError::InvalidRange(range));
-        }
+        common::check_range(&range, self.len())?;
         if range.is_empty() {
             return Ok(());
         }
@@ -740,19 +741,7 @@ impl Store for AutomergeStore {
 
     fn put_object(&mut self, obj: &ObjectId, key: &str, kind: Kind) -> Result<ObjectId> {
         let id = self.map_object(obj)?;
-        if kind != Kind::Text {
-            crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        }
-        if kind == Kind::Text && id != ROOT {
-            return Err(StoreError::Unsupported(
-                "a text sequence under a map other than the root",
-            ));
-        }
-        if kind == Kind::Text && self.seq.is_some() {
-            return Err(StoreError::Unsupported(
-                "a second text sequence; a document has one",
-            ));
-        }
+        common::check_put_object(self, obj, kind, self.seq.is_some())?;
         self.before_write();
         let new = self
             .doc
@@ -848,14 +837,11 @@ impl Store for AutomergeStore {
     }
 
     fn list_insert_object(&mut self, obj: &ObjectId, index: usize, kind: Kind) -> Result<ObjectId> {
-        if kind == Kind::Text {
-            return Err(StoreError::Unsupported("a text in a list"));
-        }
         let id = self.list_object(obj)?;
         if index > self.doc.length(&id) {
             return Err(StoreError::InvalidIndex(index));
         }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
+        common::check_list_object(self, obj, kind)?;
         self.before_write();
         let new = self
             .doc
@@ -865,25 +851,15 @@ impl Store for AutomergeStore {
     }
 
     fn list_ids(&self, obj: &ObjectId) -> Vec<ElementId> {
-        let Ok(id) = self.list_object(obj) else {
-            return Vec::new();
-        };
-        (0..self.doc.length(&id))
-            .map_while(|i| match self.doc.get(&id, i) {
-                Ok(Some((_, vid))) => Some(element_id(&vid)),
-                _ => None,
-            })
-            .collect()
+        match self.list_object(obj) {
+            Ok(id) => self.ids_in(&id, 0..usize::MAX),
+            Err(_) => Vec::new(),
+        }
     }
 
     fn text_object_create(&mut self, obj: &ObjectId, key: &str) -> Result<ObjectId> {
         let id = self.map_object(obj)?;
-        if id == ROOT {
-            return Err(StoreError::Unsupported(
-                "a field text at a key of the root, where the sequence goes",
-            ));
-        }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
+        common::check_field_text(self, obj)?;
         self.before_write();
         let new = self
             .doc
@@ -905,10 +881,7 @@ impl Store for AutomergeStore {
         insert: &str,
     ) -> Result<Vec<ElementId>> {
         let id = self.field_object(text)?;
-        let len = self.doc.length(&id);
-        if at.checked_add(delete).is_none_or(|end| end > len) {
-            return Err(StoreError::InvalidRange(at..at.saturating_add(delete)));
-        }
+        common::check_span(at, delete, self.doc.length(&id))?;
         if delete == 0 && insert.is_empty() {
             return Ok(Vec::new());
         }
@@ -921,16 +894,10 @@ impl Store for AutomergeStore {
     }
 
     fn text_object_ids(&self, text: &ObjectId, range: Range<usize>) -> Vec<ElementId> {
-        let Ok(id) = self.field_object(text) else {
-            return Vec::new();
-        };
-        let end = range.end.min(self.doc.length(&id));
-        (range.start.min(end)..end)
-            .map_while(|i| match self.doc.get(&id, i) {
-                Ok(Some((_, vid))) => Some(element_id(&vid)),
-                _ => None,
-            })
-            .collect()
+        match self.field_object(text) {
+            Ok(id) => self.ids_in(&id, range),
+            Err(_) => Vec::new(),
+        }
     }
 
     fn text_object_position(&self, text: &ObjectId, cursor: &Cursor) -> Result<usize> {
@@ -943,22 +910,6 @@ impl Store for AutomergeStore {
         let id = self.list_object(obj)?;
         let len = self.doc.length(&id);
         self.object_position(&id, len, cursor, || self.list_ids(obj))
-    }
-
-    fn cursor_at(&self, pos: usize, side: Side) -> Result<Cursor> {
-        let len = self.len();
-        if pos > len {
-            return Err(StoreError::InvalidPosition(pos));
-        }
-        if let Some(seq) = &self.seq
-            && let Ok(Some((_, id))) = self.doc.get(seq, pos)
-        {
-            return Ok(Cursor::At(element_id(&id), side));
-        }
-        if pos == len {
-            return Ok(Cursor::End);
-        }
-        Err(StoreError::InvalidPosition(pos))
     }
 
     fn cursor_at_version(&self, pos: usize, side: Side, version: &Version) -> Result<Cursor> {
@@ -987,17 +938,18 @@ impl Store for AutomergeStore {
     }
 
     fn position(&self, cursor: &Cursor) -> Result<usize> {
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(self.len()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let (element, c) = convert::am_cursor(id, side)?;
-        let seq = self.seq.as_ref().ok_or_else(invalid)?;
-        seek::Seek::new(&self.doc, &self.made, &self.places)
-            .position(seq, &element, &c, side == Side::Before, self.len())
-            .ok_or_else(invalid)
+        common::resolve(
+            cursor,
+            || self.len(),
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let (element, c) = convert::am_cursor(id, side)?;
+                let seq = self.seq.as_ref().ok_or_else(invalid)?;
+                seek::Seek::new(&self.doc, &self.made, &self.places)
+                    .position(seq, &element, &c, side == Side::Before, self.len())
+                    .ok_or_else(invalid)
+            },
+        )
     }
 
     fn position_at_version(&self, cursor: &Cursor, version: &Version) -> Result<usize> {
@@ -1006,17 +958,18 @@ impl Store for AutomergeStore {
             Some(seq) => self.doc.length_at(seq, &heads),
             None => 0,
         };
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(len_then),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let (element, c) = convert::am_cursor(id, side)?;
-        let seq = self.seq.as_ref().ok_or_else(invalid)?;
-        seek::Seek::new(&self.doc, &self.made, &self.places)
-            .position_at(seq, &element, &c, &heads, len_then)
-            .ok_or_else(invalid)
+        common::resolve(
+            cursor,
+            || len_then,
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let (element, c) = convert::am_cursor(id, side)?;
+                let seq = self.seq.as_ref().ok_or_else(invalid)?;
+                seek::Seek::new(&self.doc, &self.made, &self.places)
+                    .position_at(seq, &element, &c, &heads, len_then)
+                    .ok_or_else(invalid)
+            },
+        )
     }
 
     fn version(&mut self) -> Version {
@@ -1106,17 +1059,9 @@ impl Store for AutomergeStore {
         }
         doc.set_actor(ActorId::random());
         Box::new(AutomergeStore {
-            doc,
-            seq: self.seq.clone(),
             logging: self.logging,
-            made: self.made.clone(),
-            places: seek::Places::default(),
-            undo_point: None,
-            actor_wrote: None,
-            context: None,
-            waiting: Vec::new(),
-            received: 0,
             took_in: self.took_in,
+            ..AutomergeStore::around(doc, self.seq.clone(), self.made.clone())
         })
     }
 
@@ -1192,19 +1137,11 @@ impl ReplicatedStore for AutomergeStore {
         self.close_stamped();
         let doc = self.doc.fork();
         self.undo_point = None;
-        Ok(Box::new(AutomergeStore {
+        Ok(Box::new(AutomergeStore::around(
             doc,
-            seq: self.seq.clone(),
-            logging: false,
-            made: self.made.clone(),
-            places: seek::Places::default(),
-            undo_point: None,
-            actor_wrote: None,
-            context: None,
-            waiting: Vec::new(),
-            received: 0,
-            took_in: false,
-        }))
+            self.seq.clone(),
+            self.made.clone(),
+        )))
     }
 
     /// Automerge's `load_incremental`. Automerge parses every chunk

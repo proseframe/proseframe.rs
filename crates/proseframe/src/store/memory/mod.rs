@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::store::common::{self, ElemKind, StoredMark};
+use crate::store::common::{self, ElemKind, Parent, PatchLog, StoredMark, Tree};
 use crate::store::error::{Result, StoreError};
 use crate::store::ids::{Cursor, ElementId, ObjectId, Replaced, Side, Version};
 use crate::store::patch::{Patch, PatchAction};
 use crate::store::socket::{Capabilities, Store};
 use crate::store::value::{
-    At, Element, Entry, Expand, Kind, Map, MarkSet, PathKey, Scalar, Segment, Value,
+    At, Element, Entry, Expand, Kind, Map, MarkSet, PathKey, Scalar, Segment,
 };
 use seq::Seq;
 
@@ -24,26 +24,10 @@ struct Elem {
     marks: Marks,
 }
 
-impl Elem {
-    fn element(&self) -> Element {
-        match &self.kind {
-            ElemKind::Char(c) => Element::Char(*c),
-            ElemKind::Block(id) => Element::Block(id.clone()),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Slot {
     Scalar(Scalar),
     Object(ObjectId),
-}
-
-#[derive(Clone, Debug)]
-enum Parent {
-    Map(ObjectId, String),
-    List(ObjectId),
-    Content,
 }
 
 #[derive(Clone, Debug)]
@@ -75,34 +59,47 @@ struct FieldText {
 }
 
 impl FieldText {
-    fn position(&self, cursor: &Cursor) -> Option<usize> {
-        let (id, side) = match cursor {
-            Cursor::Start => return Some(0),
-            Cursor::End => return Some(self.ids.len()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        if let Some(index) = self.ids.iter().position(|i| i == id) {
+    fn index_of(&self, id: &ElementId) -> Option<usize> {
+        self.ids.iter().position(|i| i == id)
+    }
+
+    fn position(&self, id: &ElementId, side: Side) -> Option<usize> {
+        if let Some(index) = self.index_of(id) {
             return Some(index);
         }
-        let mut cur = id;
-        for _ in 0..=self.tombs.len() {
-            let place = match self.tombs.get(cur)? {
-                None => self.ids.len(),
-                Some(next) => match self.ids.iter().position(|i| i == next) {
-                    Some(index) => index,
-                    None => {
-                        cur = next;
-                        continue;
-                    }
-                },
-            };
-            return Some(match side {
-                Side::After => place,
-                Side::Before => place.saturating_sub(1),
-            });
-        }
-        None
+        let next = |id: &ElementId| self.tombs.get(id).cloned();
+        let (place, _) = chase(
+            id,
+            self.tombs.len(),
+            next,
+            |id| self.index_of(id),
+            self.ids.len(),
+        )?;
+        Some(common::beside(place, side))
     }
+}
+
+fn chase(
+    from: &ElementId,
+    steps: usize,
+    next: impl Fn(&ElementId) -> Option<Option<ElementId>>,
+    index_of: impl Fn(&ElementId) -> Option<usize>,
+    len: usize,
+) -> Option<(usize, Vec<ElementId>)> {
+    let mut walked = vec![from.clone()];
+    while walked.len() <= steps + 1 {
+        let cur = walked
+            .last()
+            .expect("the walk starts at the cursor's element");
+        match next(cur)? {
+            None => return Some((len, walked)),
+            Some(after) => match index_of(&after) {
+                Some(index) => return Some((index, walked)),
+                None => walked.push(after),
+            },
+        }
+    }
+    None
 }
 
 #[derive(Clone, Debug)]
@@ -189,8 +186,7 @@ pub struct MemoryStore {
     dirty: bool,
     journal: Vec<Undo>,
     seq_history: Option<Vec<(u64, SeqChange)>>,
-    logging: bool,
-    patches: Vec<Patch>,
+    log: PatchLog,
 }
 
 impl MemoryStore {
@@ -233,14 +229,10 @@ impl StoredMark for (Scalar, Expand) {
     fn expand(&self) -> Expand {
         self.1
     }
-}
 
-fn visible(marks: &Marks) -> MarkSet {
-    marks
-        .iter()
-        .filter(|(_, (v, _))| !v.is_null())
-        .map(|(k, (v, _))| (k.clone(), v.clone()))
-        .collect()
+    fn shown(&self) -> Option<&Scalar> {
+        Some(&self.0)
+    }
 }
 
 impl MemoryStore {
@@ -264,8 +256,7 @@ impl MemoryStore {
             dirty: false,
             journal: Vec::new(),
             seq_history: None,
-            logging: false,
-            patches: Vec::new(),
+            log: PatchLog::default(),
         };
         store
             .objects
@@ -310,9 +301,9 @@ impl MemoryStore {
     }
 
     fn emit(&mut self, obj: &ObjectId, action: PatchAction) {
-        if self.logging {
+        if self.log.wants() {
             let patch = common::patch_at(self, obj, action);
-            self.patches.push(patch);
+            self.log.push(patch);
         }
     }
 
@@ -385,13 +376,6 @@ impl MemoryStore {
             .insert(id.clone(), Object::new(kind, Some(parent)));
         self.touch(Undo::ForgetObjects(vec![id.clone()]));
         id
-    }
-
-    fn hydrate_slot(&self, slot: &Slot) -> Result<Value> {
-        match slot {
-            Slot::Scalar(s) => Ok(Value::Scalar(s.clone())),
-            Slot::Object(id) => self.hydrate(id),
-        }
     }
 
     fn nonce_at(&self, version: u64) -> u64 {
@@ -557,13 +541,40 @@ impl MemoryStore {
     }
 }
 
+impl Tree for MemoryStore {
+    fn parent(&self, obj: &ObjectId) -> Option<&Parent> {
+        self.objects.get(obj)?.parent.as_ref()
+    }
+
+    fn list_index(&self, list: &ObjectId, obj: &ObjectId) -> Option<usize> {
+        let held = Slot::Object(obj.clone());
+        self.objects
+            .get(list)?
+            .list
+            .iter()
+            .position(|(_, slot)| *slot == held)
+    }
+
+    fn marker_index(&self, marker: &ObjectId) -> Option<(ObjectId, usize)> {
+        let index = self.elements.position_of(&marker.as_element())?;
+        (self.elements.get(index)?.kind == ElemKind::Block(marker.clone()))
+            .then(|| (self.seq.clone(), index))
+    }
+
+    fn objects(&self) -> usize {
+        self.objects.len()
+    }
+}
+
 impl Store for MemoryStore {
     fn len(&self) -> usize {
         self.elements.len()
     }
 
     fn element_at(&self, pos: usize) -> Option<(Element, ElementId)> {
-        self.elements.get(pos).map(|e| (e.element(), e.id.clone()))
+        self.elements
+            .get(pos)
+            .map(|e| (e.kind.element(), e.id.clone()))
     }
 
     fn element_ids(&self, range: Range<usize>) -> Vec<ElementId> {
@@ -571,9 +582,7 @@ impl Store for MemoryStore {
     }
 
     fn insert_text(&mut self, pos: usize, text: &str) -> Result<Vec<ElementId>> {
-        if pos > self.elements.len() {
-            return Err(StoreError::InvalidPosition(pos));
-        }
+        common::check_position(pos, self.elements.len())?;
         if text.is_empty() {
             return Ok(Vec::new());
         }
@@ -600,19 +609,14 @@ impl Store for MemoryStore {
             PatchAction::SpliceText {
                 index: pos,
                 text: text.to_owned(),
-                marks: visible(&marks),
+                marks: common::visible(&marks),
             },
         );
         Ok(ids)
     }
 
     fn delete(&mut self, pos: usize, len: usize) -> Result<()> {
-        if pos
-            .checked_add(len)
-            .is_none_or(|end| end > self.elements.len())
-        {
-            return Err(StoreError::InvalidRange(pos..pos.saturating_add(len)));
-        }
+        common::check_span(pos, len, self.elements.len())?;
         if len == 0 {
             return Ok(());
         }
@@ -641,9 +645,7 @@ impl Store for MemoryStore {
         pos: usize,
         map: &Map,
     ) -> Result<(ObjectId, Vec<(String, ObjectId)>)> {
-        if pos > self.elements.len() {
-            return Err(StoreError::InvalidPosition(pos));
-        }
+        common::check_position(pos, self.elements.len())?;
         crate::store::read::check_marker_depth(map)?;
         let marker = self.create_object(Kind::Map, Parent::Content);
         let n = self.counter;
@@ -675,7 +677,10 @@ impl Store for MemoryStore {
     }
 
     fn spans(&self) -> Vec<Segment> {
-        let elems = self.elements.iter().map(|e| (&e.kind, visible(&e.marks)));
+        let elems = self
+            .elements
+            .iter()
+            .map(|e| (&e.kind, common::visible(&e.marks)));
         common::spans(self, elems)
     }
 
@@ -686,9 +691,7 @@ impl Store for MemoryStore {
         value: Option<Scalar>,
         expand: Expand,
     ) -> Result<()> {
-        if range.start > range.end || range.end > self.elements.len() {
-            return Err(StoreError::InvalidRange(range));
-        }
+        common::check_range(&range, self.elements.len())?;
         if range.is_empty() {
             return Ok(());
         }
@@ -715,7 +718,7 @@ impl Store for MemoryStore {
     fn marks_at(&self, pos: usize) -> MarkSet {
         self.elements
             .get(pos)
-            .map(|e| visible(&e.marks))
+            .map(|e| common::visible(&e.marks))
             .unwrap_or_default()
     }
 
@@ -724,50 +727,7 @@ impl Store for MemoryStore {
     }
 
     fn path_of(&self, obj: &ObjectId) -> Option<Vec<(ObjectId, PathKey)>> {
-        if obj.is_root() {
-            return Some(Vec::new());
-        }
-        let mut chain = Vec::new();
-        let mut cur = obj.clone();
-        loop {
-            if chain.len() > self.objects.len() {
-                return None;
-            }
-            let o = self.objects.get(&cur)?;
-            let step = match o.parent.as_ref()? {
-                Parent::Map(p, key) => {
-                    let slot = self.objects.get(p)?.map.get(key)?;
-                    if *slot != Slot::Object(cur.clone()) {
-                        return None;
-                    }
-                    (p.clone(), PathKey::Key(key.clone()))
-                }
-                Parent::List(p) => {
-                    let index = self
-                        .objects
-                        .get(p)?
-                        .list
-                        .iter()
-                        .position(|(_, slot)| *slot == Slot::Object(cur.clone()))?;
-                    (p.clone(), PathKey::Index(index))
-                }
-                Parent::Content => {
-                    let index = self.elements.position_of(&cur.as_element())?;
-                    let at = self.elements.get(index)?;
-                    if at.kind != ElemKind::Block(cur.clone()) {
-                        return None;
-                    }
-                    (self.seq.clone(), PathKey::Index(index))
-                }
-            };
-            cur = step.0.clone();
-            chain.push(step);
-            if cur.is_root() {
-                break;
-            }
-        }
-        chain.reverse();
-        Some(chain)
+        common::path_of(self, obj)
     }
 
     fn get(&self, obj: &ObjectId, key: At<'_>) -> Option<Entry> {
@@ -791,23 +751,11 @@ impl Store for MemoryStore {
 
     fn put_object(&mut self, obj: &ObjectId, key: &str, kind: Kind) -> Result<ObjectId> {
         self.map_mut(obj)?;
-        if kind != Kind::Text {
-            crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        }
+        let seq = self.seq.clone();
+        let bound = self.objects.get(&seq).is_some_and(|o| o.parent.is_some());
+        common::check_put_object(self, obj, kind, bound)?;
         let id = match kind {
             Kind::Text => {
-                if !obj.is_root() {
-                    return Err(StoreError::Unsupported(
-                        "a text sequence under a map other than the root",
-                    ));
-                }
-                let seq = self.seq.clone();
-                let bound = self.objects.get(&seq).is_some_and(|o| o.parent.is_some());
-                if bound {
-                    return Err(StoreError::Unsupported(
-                        "a second text sequence; a document has one",
-                    ));
-                }
                 if let Some(o) = self.objects.get_mut(&seq) {
                     o.parent = Some(Parent::Map(obj.clone(), key.to_owned()));
                 }
@@ -851,33 +799,6 @@ impl Store for MemoryStore {
         }
     }
 
-    fn hydrate(&self, obj: &ObjectId) -> Result<Value> {
-        let o = self
-            .objects
-            .get(obj)
-            .ok_or_else(|| StoreError::NoSuchObject(obj.clone()))?;
-        match o.kind {
-            Kind::Map => {
-                let mut map = Map::new();
-                for (key, slot) in &o.map {
-                    map.insert(key.clone(), self.hydrate_slot(slot)?);
-                }
-                Ok(Value::Map(map))
-            }
-            Kind::List => {
-                let mut list = Vec::with_capacity(o.list.len());
-                for (_, slot) in &o.list {
-                    list.push(self.hydrate_slot(slot)?);
-                }
-                Ok(Value::List(list))
-            }
-            Kind::Text if *obj != self.seq => Ok(Value::Text(o.text.chars.iter().collect())),
-            Kind::Text => Err(StoreError::Unsupported(
-                "hydrating the text sequence; read it with spans()",
-            )),
-        }
-    }
-
     fn list_insert(&mut self, obj: &ObjectId, index: usize, value: Scalar) -> Result<ElementId> {
         let len = self.list_mut(obj)?.list.len();
         if index > len {
@@ -907,13 +828,10 @@ impl Store for MemoryStore {
         index: usize,
         kind: Kind,
     ) -> Result<ObjectId> {
-        if kind == Kind::Text {
-            return Err(StoreError::Unsupported("a text in a list"));
-        }
         if index > self.list_mut(list)?.list.len() {
             return Err(StoreError::InvalidIndex(index));
         }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, list), 1)?;
+        common::check_list_object(self, list, kind)?;
         let child = self.create_object(kind, Parent::List(list.clone()));
         let elem = self.fresh_element_id();
         self.list_mut(list)?
@@ -943,12 +861,7 @@ impl Store for MemoryStore {
 
     fn text_object_create(&mut self, obj: &ObjectId, key: &str) -> Result<ObjectId> {
         self.map_mut(obj)?;
-        if obj.is_root() {
-            return Err(StoreError::Unsupported(
-                "a field text at a key of the root, where the sequence goes",
-            ));
-        }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
+        common::check_field_text(self, obj)?;
         let id = self.create_object(Kind::Text, Parent::Map(obj.clone(), key.to_owned()));
         self.put_slot(obj, key, Slot::Object(id.clone()))?;
         Ok(id)
@@ -965,10 +878,7 @@ impl Store for MemoryStore {
         delete: usize,
         insert: &str,
     ) -> Result<Vec<ElementId>> {
-        let len = self.field(text)?.chars.len();
-        if at.checked_add(delete).is_none_or(|end| end > len) {
-            return Err(StoreError::InvalidRange(at..at.saturating_add(delete)));
-        }
+        common::check_span(at, delete, self.field(text)?.chars.len())?;
         let fresh: Vec<ElementId> = insert.chars().map(|_| self.fresh_element_id()).collect();
         let o = self
             .objects
@@ -1031,17 +941,15 @@ impl Store for MemoryStore {
     }
 
     fn text_object_position(&self, text: &ObjectId, cursor: &Cursor) -> Result<usize> {
-        self.field(text)?
-            .position(cursor)
-            .ok_or_else(|| StoreError::InvalidCursor(cursor.to_string()))
-    }
-
-    fn cursor_at(&self, pos: usize, side: Side) -> Result<Cursor> {
-        match self.elements.get(pos) {
-            Some(e) => Ok(Cursor::At(e.id.clone(), side)),
-            None if pos == self.elements.len() => Ok(Cursor::End),
-            None => Err(StoreError::InvalidPosition(pos)),
-        }
+        let t = self.field(text)?;
+        common::resolve(
+            cursor,
+            || t.ids.len(),
+            |id, side| {
+                t.position(id, side)
+                    .ok_or_else(|| StoreError::InvalidCursor(cursor.to_string()))
+            },
+        )
     }
 
     fn cursor_at_version(&self, pos: usize, side: Side, version: &Version) -> Result<Cursor> {
@@ -1054,77 +962,51 @@ impl Store for MemoryStore {
     }
 
     fn position(&self, cursor: &Cursor) -> Result<usize> {
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(self.elements.len()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        if let Some(index) = self.index_of(id) {
-            return Ok(index);
-        }
-        let mut tombs = self.tombs.lock();
-        let mut walked = vec![id.clone()];
-        let (place, survivor) = loop {
-            let cur = walked
-                .last()
-                .expect("the walk starts at the cursor's element");
-            let tomb = tombs
-                .get(cur)
-                .ok_or_else(|| StoreError::InvalidCursor(cursor.to_string()))?;
-            match &tomb.next {
-                None => break (self.elements.len(), None),
-                Some(next) => match self.index_of(next) {
-                    Some(index) => break (index, Some(next.clone())),
-                    None => walked.push(next.clone()),
-                },
-            }
-        };
-        let settled = walked[1..]
-            .iter()
-            .all(|w| tombs.get(w).is_some_and(|t| t.made_in <= self.version));
-        if walked.len() > 1 && settled && self.seq_history.is_none() {
-            for w in &walked {
-                if let Some(tomb) = tombs.get_mut(w) {
-                    tomb.next = survivor.clone();
+        common::resolve(
+            cursor,
+            || self.elements.len(),
+            |id, side| {
+                if let Some(index) = self.index_of(id) {
+                    return Ok(index);
                 }
-            }
-        }
-        drop(tombs);
-        Ok(match side {
-            Side::After => place,
-            Side::Before => place.saturating_sub(1),
-        })
+                let mut tombs = self.tombs.lock();
+                let next = |id: &ElementId| tombs.get(id).map(|t| t.next.clone());
+                let (place, walked) =
+                    chase(id, tombs.len(), next, |id| self.index_of(id), self.len())
+                        .ok_or_else(|| StoreError::InvalidCursor(cursor.to_string()))?;
+                let settled = walked[1..]
+                    .iter()
+                    .all(|w| tombs.get(w).is_some_and(|t| t.made_in <= self.version));
+                if walked.len() > 1 && settled && self.seq_history.is_none() {
+                    let survivor = self.elements.get(place).map(|e| e.id.clone());
+                    for w in &walked {
+                        if let Some(tomb) = tombs.get_mut(w) {
+                            tomb.next = survivor.clone();
+                        }
+                    }
+                }
+                Ok(common::beside(place, side))
+            },
+        )
     }
 
     fn position_at_version(&self, cursor: &Cursor, version: &Version) -> Result<usize> {
         let ids = self.ids_at(version)?;
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(ids.len()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let index_of = |id: &ElementId| ids.iter().position(|e| e == id);
-        if let Some(index) = index_of(id) {
-            return Ok(index);
-        }
-        let tombs = self.tombs.lock();
-        let mut cur = id;
-        let place = loop {
-            let tomb = tombs
-                .get(cur)
-                .ok_or_else(|| StoreError::InvalidCursor(cursor.to_string()))?;
-            match &tomb.next {
-                None => break ids.len(),
-                Some(next) => match index_of(next) {
-                    Some(index) => break index,
-                    None => cur = next,
-                },
-            }
-        };
-        Ok(match side {
-            Side::After => place,
-            Side::Before => place.saturating_sub(1),
-        })
+        common::resolve(
+            cursor,
+            || ids.len(),
+            |id, side| {
+                let index_of = |id: &ElementId| ids.iter().position(|e| e == id);
+                if let Some(index) = index_of(id) {
+                    return Ok(index);
+                }
+                let tombs = self.tombs.lock();
+                let next = |id: &ElementId| tombs.get(id).map(|t| t.next.clone());
+                let (place, _) = chase(id, tombs.len(), next, index_of, ids.len())
+                    .ok_or_else(|| StoreError::InvalidCursor(cursor.to_string()))?;
+                Ok(common::beside(place, side))
+            },
+        )
     }
 
     fn version(&mut self) -> Version {
@@ -1158,18 +1040,16 @@ impl Store for MemoryStore {
             }
         }
         self.dirty = false;
-        self.patches.clear();
-        self.logging = false;
+        self.log.take();
         Vec::new()
     }
 
     fn begin_log(&mut self) {
-        self.logging = true;
+        self.log.begin();
     }
 
     fn take_patches(&mut self) -> Vec<Patch> {
-        self.logging = false;
-        std::mem::take(&mut self.patches)
+        self.log.take()
     }
 
     fn capabilities(&self) -> Capabilities {

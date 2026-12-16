@@ -9,7 +9,7 @@ use yrs::{Assoc, DeepObservable, ID, IdSet, StickyIndex, Transact, Update};
 
 use crate::store::yrs::update::{self, BlockIndex};
 use crate::store::yrs::{YrsStore, diff, obj_id_of, yerr};
-use crate::store::{ObjectId, Patch, PatchAction, Result, Store};
+use crate::store::{Result, Store};
 
 const OBSERVER: &str = "proseframe-merge";
 
@@ -24,7 +24,7 @@ impl YrsStore {
     pub(super) fn merge_update(&mut self, bytes: &[u8]) -> Result<()> {
         let parts = update::read_parts(bytes);
         let updates = self.removals_of_own_keys_apart(bytes, parts.as_ref())?;
-        let logged = self.logging && !self.reset;
+        let logged = self.log.wants();
         let before = logged.then(|| diff::Capture::read(self));
         let seq = self.seq_id();
         let written: Arc<Mutex<diff::Written>> = Arc::default();
@@ -51,31 +51,19 @@ impl YrsStore {
         }
         self.refresh_seq();
         self.rebuild_parents();
-        let changed = applied.inspect_err(|_| self.log_reset())?;
+        let changed = applied.inspect_err(|_| self.log.reset())?;
         self.dirty |= changed;
         if self.seq_id() != seq {
-            self.log_reset();
+            self.log.reset();
         } else if let Some(before) = before {
             let after = diff::Capture::read(self);
             let written = std::mem::take(&mut *written.lock().unwrap_or_else(|e| e.into_inner()));
             let patches = diff::patches(&before, &after, &written, |obj| self.path_of(obj));
-            self.patches.extend(patches);
+            self.log.extend(patches);
         }
         self.check_seq("a merge");
         self.check_indexes("a merge");
         Ok(())
-    }
-
-    fn log_reset(&mut self) {
-        if self.logging {
-            self.patches.clear();
-            self.patches.push(Patch {
-                obj: ObjectId::root(),
-                path: Vec::new(),
-                action: PatchAction::Reset,
-            });
-            self.reset = true;
-        }
     }
 
     fn removals_of_own_keys_apart(

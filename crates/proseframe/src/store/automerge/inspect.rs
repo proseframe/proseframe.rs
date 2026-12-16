@@ -1,11 +1,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use automerge::legacy::{self, ElementId as LegacyElement, Key, OpType};
+use automerge::legacy::{Key, OpType};
 use automerge::{
     AutoCommit, Change, ChangeHash, ObjId as ExId, ObjType, Prop, ROOT, ReadDoc, hydrate,
 };
 
-use super::convert;
+use super::{convert, seek};
 use crate::store::{Map, ObjectId, Result, StoreError, Value};
 
 const CONTENT: &str = "content";
@@ -244,10 +244,7 @@ impl<'a> Inspection<'a> {
             let actor = expanded.actor_id.clone();
             for (k, op) in expanded.operations.iter().enumerate() {
                 let ctr = expanded.start_op.get() + k as u64;
-                let obj = match &op.obj {
-                    legacy::ObjectId::Root => ROOT,
-                    legacy::ObjectId::Id(legacy::OpId(c, a)) => ExId::Id(*c, a.clone(), 0),
-                };
+                let obj = seek::exid_of_object(&op.obj);
                 let place = places
                     .entry(obj.clone())
                     .or_insert_with(|| self.place_of(&obj))
@@ -269,12 +266,7 @@ impl<'a> Inspection<'a> {
                                 out.unknown = true;
                                 continue;
                             };
-                            let at = match at {
-                                LegacyElement::Head => None,
-                                LegacyElement::Id(legacy::OpId(c, a)) => {
-                                    Some(ExId::Id(*c, a.clone(), 0))
-                                }
-                            };
+                            let at = seek::exid_after(at);
                             if op.insert {
                                 let made = ExId::Id(ctr, actor.clone(), 0);
                                 inserted.insert(made.clone(), at.clone());
