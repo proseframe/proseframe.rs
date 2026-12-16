@@ -449,8 +449,9 @@ fn gaps(at: &[(usize, f32)]) -> Presentation {
 
 #[test]
 fn gaps_that_come_with_an_edit_start_where_they_were_and_end_where_they_are() {
-    type Edit = fn(&mut Document);
-    let scenes: [(&[&str], &[(usize, f32)], Edit, &[(usize, f32)]); 3] = [
+    type Gaps = &'static [(usize, f32)];
+    type Scene = (&'static [&'static str], Gaps, fn(&mut Document), Gaps);
+    let scenes: [Scene; 3] = [
         (
             &["one two", "three four", "five six"],
             &[(1, 30.0)],

@@ -380,6 +380,11 @@ impl TestHost {
     /// One frame's accessibility tree, as a toolkit's adapter builds it
     /// ([`crate::adapter::front_end::Accessible::tree`]): the editor's node
     /// labeled `label`, the rest with the ids `id` gives their keys.
+    ///
+    /// # Panics
+    ///
+    /// If the frame took no snapshot, which a frame asked for one always
+    /// does.
     #[cfg(any(feature = "egui", feature = "gpui-crates"))]
     #[cfg_attr(docsrs, doc(cfg(any(feature = "egui", feature = "gpui-crates"))))]
     pub fn accessibility(
