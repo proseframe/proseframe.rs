@@ -22,7 +22,7 @@ struct Seen {
 
 impl Seen {
     fn of(host: &mut TestHost, scale: f32) -> Seen {
-        let Tree { root, nodes } = host.accessibility(LABEL, scale, &NodeId);
+        let Tree { root, nodes } = host.accessible().tree(LABEL, scale, &NodeId);
         Seen {
             root,
             keys: nodes.iter().map(|n| (n.id, n.key)).collect(),

@@ -76,8 +76,8 @@ use crate::view::frame::Prepared;
 use crate::view::front_end::{Bound, FrontEnd};
 use crate::view::layout::{DocumentLayout, Rect};
 use crate::view::seam::{
-    Area, Event, ImeAnswer, ImeEvent, ImeQuery, Platform as Window, Pointer, Recording, Seam,
-    Toolkit, Written, text_inks,
+    Accessible, Area, Event, ImeAnswer, ImeEvent, ImeQuery, Platform as Window, Pointer, Recording,
+    Seam, Toolkit, Written, text_inks,
 };
 use crate::view::shaper::{MonoShaper, Shaper};
 use crate::view::theme::Color;
@@ -302,10 +302,7 @@ impl TestHost {
         self.frame(false).0
     }
 
-    fn frame(
-        &mut self,
-        accessible: bool,
-    ) -> (Vec<Drawn>, Option<crate::adapter::front_end::Accessible>) {
+    fn frame(&mut self, accessible: bool) -> (Vec<Drawn>, Option<Accessible>) {
         let mut area = Area::new((0.0, 0.0), self.size);
         area.still = true;
         area.accessible = accessible;
@@ -377,26 +374,18 @@ impl TestHost {
         self.frame(true).1.map(|a| a.snapshot).unwrap_or_default()
     }
 
-    /// One frame's accessibility tree, as a toolkit's adapter builds it
-    /// ([`crate::adapter::front_end::Accessible::tree`]): the editor's node
-    /// labeled `label`, the rest with the ids `id` gives their keys.
+    /// One frame's accessibility, as a toolkit's adapter is handed it,
+    /// whose `tree` (with `egui` or a GPUI feature) builds its AccessKit
+    /// tree.
     ///
     /// # Panics
     ///
     /// If the frame took no snapshot, which a frame asked for one always
     /// does.
-    #[cfg(any(feature = "egui", feature = "gpui-crates"))]
-    #[cfg_attr(docsrs, doc(cfg(any(feature = "egui", feature = "gpui-crates"))))]
-    pub fn accessibility(
-        &mut self,
-        label: &str,
-        scale: f32,
-        id: &dyn Fn(u64) -> accesskit::NodeId,
-    ) -> crate::adapter::front_end::Tree {
+    pub fn accessible(&mut self) -> Accessible {
         self.frame(true)
             .1
             .expect("a frame asked for its accessibility")
-            .tree(label, scale, id)
     }
 
     /// [`Self::a11y_snapshot`] with no block laid out: every block read
