@@ -383,6 +383,22 @@ pub struct Ellipsis {
 
 const FAR: f32 = 1.0e7;
 
+fn push_block(
+    out: &mut Vec<Step>,
+    decorations: &Decorations,
+    block: &ExposedBlock<'_>,
+    own: Vec<Step>,
+) {
+    let by = block.origin.1;
+    push_clamped(
+        out,
+        faded_in(&decorations.faded, block.index),
+        decorations.clamp.as_ref(),
+        (by, by + block.layout.height),
+        own,
+    );
+}
+
 fn push_clamped(
     out: &mut Vec<Step>,
     opacity: Option<f32>,
@@ -570,13 +586,7 @@ pub(crate) fn steps_with_inline(
             }
             look_steps(&mut own, layout, block.index, decorations, (bx, by), false);
         }
-        push_clamped(
-            &mut out,
-            faded_in(&decorations.faded, block.index),
-            decorations.clamp.as_ref(),
-            (by, by + layout.height),
-            own,
-        );
+        push_block(&mut out, decorations, block, own);
     }
     out.push(Step::EndLayer);
 
@@ -642,13 +652,7 @@ pub(crate) fn steps_with_inline(
                     origin: text_origin,
                 });
             }
-            push_clamped(
-                &mut out,
-                faded_in(&decorations.faded, block.index),
-                decorations.clamp.as_ref(),
-                (by, by + layout.height),
-                own,
-            );
+            push_block(&mut out, decorations, block, own);
             continue;
         }
         if layout.style.quote {
@@ -710,13 +714,7 @@ pub(crate) fn steps_with_inline(
             ));
         }
         look_steps(&mut own, layout, block.index, decorations, (bx, by), true);
-        push_clamped(
-            &mut out,
-            faded_in(&decorations.faded, block.index),
-            decorations.clamp.as_ref(),
-            (by, by + layout.height),
-            own,
-        );
+        push_block(&mut out, decorations, block, own);
     }
 
     for (exposed, block) in (first..).zip(blocks) {
@@ -745,13 +743,7 @@ pub(crate) fn steps_with_inline(
                     .contains(&(block.index, atom.offset)),
             });
         }
-        push_clamped(
-            &mut out,
-            faded_in(&decorations.faded, block.index),
-            decorations.clamp.as_ref(),
-            (by, by + layout.height),
-            own,
-        );
+        push_block(&mut out, decorations, block, own);
     }
 
     inline_steps(&mut out, blocks, decorations, inline, true);
@@ -812,14 +804,7 @@ fn inline_steps(
         if own.is_empty() {
             continue;
         }
-        let by = block.origin.1;
-        push_clamped(
-            out,
-            faded_in(&decorations.faded, block.index),
-            decorations.clamp.as_ref(),
-            (by, by + block.layout.height),
-            own,
-        );
+        push_block(out, decorations, block, own);
     }
     out.push(Step::EndLayer);
 }

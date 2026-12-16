@@ -103,17 +103,9 @@ impl TableShot {
             id: table.id.clone(),
             hidden: table.hidden,
             painting: table.painting(),
-            first_block: first_block(table),
+            first_block: table.first_block(),
         }
     }
-}
-
-fn first_block(table: &TableBox) -> Option<usize> {
-    table
-        .cells
-        .iter()
-        .filter_map(|cell| cell.blocks.first().copied())
-        .min()
 }
 
 /// How a piece moves.
@@ -1311,7 +1303,7 @@ impl Reflow {
                 from: None,
                 to,
                 opacity: 1.0,
-                first_block: first_block(table),
+                first_block: table.first_block(),
             });
         }
         for shot in &before.tables {

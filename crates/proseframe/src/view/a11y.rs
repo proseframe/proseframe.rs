@@ -807,21 +807,11 @@ fn nest(out: &Out, first: usize, block: usize, mut spans: Vec<InlineSpan>, text:
             let node = &mut text.inlines[node];
             node.runs.end = i + 1;
             node.bounds = match (node.bounds, bounds) {
-                (Some(a), Some(b)) => Some(union(a, b)),
+                (Some(a), Some(b)) => Some(a.union(&b)),
                 (a, b) => a.or(b),
             };
         }
     }
-}
-
-fn union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect::new(
-        x,
-        y,
-        a.right().max(b.right()) - x,
-        a.bottom().max(b.bottom()) - y,
-    )
 }
 
 struct Piece {
@@ -837,58 +827,91 @@ struct Piece {
 }
 
 fn row_piece(src: &Source<'_>, frag: &LineFragment) -> Piece {
-    let text = &src.text[frag.byte_range.clone()];
-    let mut value = String::with_capacity(text.len() + 1);
-    let mut lengths = Vec::with_capacity(frag.char_range.len() + 1);
-    let mut positions = Vec::with_capacity(frag.char_range.len() + 1);
-    let mut widths = Vec::with_capacity(frag.char_range.len() + 1);
-    let mut rtl = src.directions(frag);
-    for (i, c) in text.chars().enumerate() {
-        let offset = frag.char_range.start + i;
-        match spoken_atom(src, offset, c).or_else(|| spoken_token(src, offset, c)) {
-            Some(text) => {
-                value.push_str(text);
-                lengths.push(text.len() as u8);
-            }
-            None => {
-                value.push(c);
-                lengths.push(c.len_utf8() as u8);
-            }
+    let span = (frag.char_range.start, frag.char_range.end);
+    RowText::of(src, frag).piece(span, 0.0, &|_| None, true)
+}
+
+struct RowText<'r, 's> {
+    src: &'r Source<'s>,
+    frag: &'r LineFragment,
+    chars: Vec<char>,
+    directions: Vec<bool>,
+}
+
+impl<'r, 's> RowText<'r, 's> {
+    fn of(src: &'r Source<'s>, frag: &'r LineFragment) -> RowText<'r, 's> {
+        let (s, e) = (frag.char_range.start, frag.char_range.end);
+        RowText {
+            src,
+            frag,
+            chars: src.text.chars().skip(s).take(e - s).collect(),
+            directions: src.directions(frag),
         }
-        let (left, width) = src.cell(frag, offset);
-        positions.push(left);
-        widths.push(width);
     }
-    let words: String = text
-        .chars()
-        .enumerate()
-        .map(|(i, c)| word_char(src, frag.char_range.start + i, c))
-        .collect();
-    let mut word_starts: Vec<usize> = Vec::new();
-    let mut chars_before = 0;
-    for word in words.split_word_bounds() {
-        if crate::engine::segmentation::is_word(word) {
-            word_starts.push(chars_before);
+
+    fn piece<'l>(
+        &self,
+        (from, to): (usize, usize),
+        x: f32,
+        label_at: &dyn Fn(usize) -> Option<&'l str>,
+        last: bool,
+    ) -> Piece
+    where
+        's: 'l,
+    {
+        let (src, frag) = (self.src, self.frag);
+        let s = frag.char_range.start;
+        let mut piece = Piece {
+            start: from,
+            chars: to - from,
+            x,
+            value: String::new(),
+            lengths: Vec::new(),
+            positions: Vec::new(),
+            widths: Vec::new(),
+            rtl: Vec::new(),
+            word_starts: Vec::new(),
+        };
+        let mut words = String::new();
+        for offset in from..to {
+            let c = self.chars[offset - s];
+            let spoken = match label_at(offset).or_else(|| spoken_atom(src, offset, c)) {
+                Some(text) => Some((text, SENTINEL)),
+                None => spoken_token(src, offset, c).map(|text| (text, word_char(src, offset, c))),
+            };
+            match spoken {
+                Some((text, word)) => {
+                    piece.value.push_str(text);
+                    piece.lengths.push(text.len() as u8);
+                    words.push(word);
+                }
+                None => {
+                    piece.value.push(c);
+                    piece.lengths.push(c.len_utf8() as u8);
+                    words.push(word_char(src, offset, c));
+                }
+            }
+            let (left, width) = src.cell(frag, offset);
+            piece.positions.push(left);
+            piece.widths.push(width);
+            piece.rtl.push(self.directions[offset - s]);
         }
-        chars_before += word.chars().count();
-    }
-    if frag.hard_break {
-        value.push('\n');
-        lengths.push(1);
-        positions.push(src.row_end(frag));
-        widths.push(0.0);
-        rtl.push(rtl.last().copied().unwrap_or(src.rtl));
-    }
-    Piece {
-        start: frag.char_range.start,
-        chars: frag.char_range.len(),
-        x: 0.0,
-        value,
-        lengths,
-        positions,
-        widths,
-        rtl,
-        word_starts,
+        let mut chars_before = 0;
+        for word in words.split_word_bounds() {
+            if crate::engine::segmentation::is_word(word) {
+                piece.word_starts.push(chars_before);
+            }
+            chars_before += word.chars().count();
+        }
+        if last && frag.hard_break {
+            piece.value.push('\n');
+            piece.lengths.push(1);
+            piece.positions.push(src.row_end(frag));
+            piece.widths.push(0.0);
+            let rtl = piece.rtl.last().copied().unwrap_or(src.rtl);
+            piece.rtl.push(rtl);
+        }
+        piece
     }
 }
 
@@ -950,64 +973,13 @@ fn hidden_row_pieces(src: &Source<'_>, frag: &LineFragment) -> Vec<Piece> {
     if stretches.is_empty() {
         stretches.push((s, s));
     }
-    let chars: Vec<char> = src.text.chars().skip(s).take(e - s).collect();
-    let directions = src.directions(frag);
+    let row = RowText::of(src, frag);
     let last = stretches.len() - 1;
-    let mut pieces: Vec<Piece> = Vec::with_capacity(stretches.len());
-    for (n, &(from, to)) in stretches.iter().enumerate() {
-        let mut piece = Piece {
-            start: from,
-            chars: to - from,
-            x: frag.xs[from - s],
-            value: String::new(),
-            lengths: Vec::new(),
-            positions: Vec::new(),
-            widths: Vec::new(),
-            rtl: Vec::new(),
-            word_starts: Vec::new(),
-        };
-        let mut words = String::new();
-        for offset in from..to {
-            let c = chars[offset - s];
-            let spoken = match label_at(offset).or_else(|| spoken_atom(src, offset, c)) {
-                Some(text) => Some((text, SENTINEL)),
-                None => spoken_token(src, offset, c).map(|text| (text, word_char(src, offset, c))),
-            };
-            match spoken {
-                Some((text, word)) => {
-                    piece.value.push_str(text);
-                    piece.lengths.push(text.len() as u8);
-                    words.push(word);
-                }
-                None => {
-                    piece.value.push(c);
-                    piece.lengths.push(c.len_utf8() as u8);
-                    words.push(word_char(src, offset, c));
-                }
-            }
-            let (left, width) = src.cell(frag, offset);
-            piece.positions.push(left);
-            piece.widths.push(width);
-            piece.rtl.push(directions[offset - s]);
-        }
-        let mut chars_before = 0;
-        for word in words.split_word_bounds() {
-            if crate::engine::segmentation::is_word(word) {
-                piece.word_starts.push(chars_before);
-            }
-            chars_before += word.chars().count();
-        }
-        if n == last && frag.hard_break {
-            piece.value.push('\n');
-            piece.lengths.push(1);
-            piece.positions.push(src.row_end(frag));
-            piece.widths.push(0.0);
-            let rtl = piece.rtl.last().copied().unwrap_or(src.rtl);
-            piece.rtl.push(rtl);
-        }
-        pieces.push(piece);
-    }
-    pieces
+    stretches
+        .iter()
+        .enumerate()
+        .map(|(n, &(from, to))| row.piece((from, to), frag.xs[from - s], &label_at, n == last))
+        .collect()
 }
 
 #[derive(Clone, Copy)]

@@ -865,14 +865,7 @@ impl Bound<'_> {
             let table_firsts: Vec<(crate::model::TableId, Option<usize>)> = layout
                 .tables()
                 .iter()
-                .map(|table| {
-                    let first = table
-                        .cells
-                        .iter()
-                        .filter_map(|cell| cell.blocks.first().copied())
-                        .min();
-                    (table.id.clone(), first)
-                })
+                .map(|table| (table.id.clone(), table.first_block()))
                 .collect();
             let layout: &crate::view::layout::DocumentLayout = layout;
             let mut frame = crate::view::reflow::frame_presented(

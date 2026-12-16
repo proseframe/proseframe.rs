@@ -96,25 +96,7 @@ impl Ease {
             return t;
         }
         let Ease(x1, y1, x2, y2) = self;
-        let bezier = |a: f32, b: f32, s: f32| {
-            let u = 1.0 - s;
-            3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
-        };
-        let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
-        let mut s = t;
-        for _ in 0..32 {
-            let x = bezier(x1, x2, s);
-            if (x - t).abs() < 1e-5 {
-                break;
-            }
-            if x < t {
-                lo = s;
-            } else {
-                hi = s;
-            }
-            s = (lo + hi) / 2.0;
-        }
-        bezier(y1, y2, s)
+        crate::view::bezier::cubic_bezier((x1, y1), (x2, y2), t)
     }
 }
 
@@ -626,10 +608,7 @@ impl BlockDragState {
     pub fn finished(&mut self, finish: &Finish, moved: bool) {
         let what = finish.lifted.what.clone();
         if moved {
-            self.say(match finish.travel {
-                Travel::Dropped => format!("Moved {what}."),
-                Travel::Keyboard => format!("Moved {what}."),
-            });
+            self.say(format!("Moved {what}."));
             self.events.push(BlockDragEvent::Moved {
                 what,
                 travel: finish.travel,
@@ -679,14 +658,20 @@ fn run_blocks(doc: &Document, nodes: &[NodeRef]) -> Option<std::ops::Range<usize
     (start < end).then_some(start..end)
 }
 
+fn run_chain(
+    doc: &Document,
+    nodes: &[NodeRef],
+    blocks: &std::ops::Range<usize>,
+) -> Option<Vec<String>> {
+    let mut parents = doc.block(blocks.start)?.block.parents;
+    let chain_len = nodes.first().and_then(|n| n.level).unwrap_or(parents.len());
+    parents.truncate(chain_len);
+    Some(parents)
+}
+
 pub(crate) fn home(doc: &Document, nodes: &[NodeRef]) -> Option<Boundary> {
     let blocks = run_blocks(doc, nodes)?;
-    let first = doc.block(blocks.start)?;
-    let chain_len = match nodes.first()?.level {
-        Some(level) => level,
-        None => first.block.parents.len(),
-    };
-    let chain = &first.block.parents[..chain_len];
+    let chain = run_chain(doc, nodes, &blocks)?;
     crate::engine::moving::places_in(doc, blocks.start)
         .into_iter()
         .find(|place| place.chain == chain)
@@ -700,14 +685,9 @@ pub(crate) fn stays(doc: &Document, nodes: &[NodeRef], to: Boundary) -> bool {
     if to.index != blocks.start && to.index != blocks.end {
         return false;
     }
-    let Some(first) = doc.block(blocks.start) else {
+    let Some(chain) = run_chain(doc, nodes, &blocks) else {
         return true;
     };
-    let chain_len = match nodes.first().and_then(|n| n.level) {
-        Some(level) => level,
-        None => first.block.parents.len(),
-    };
-    let chain = &first.block.parents[..chain_len];
     crate::engine::moving::find_place(crate::engine::moving::places_in(doc, to.index), to)
         .is_some_and(|place| place.chain == chain)
 }
@@ -951,23 +931,13 @@ impl BlockDrag {
         let nodes = BlockDragState::presented_nodes(host.presentation(), &held.lifted.nodes);
         let moves = to.filter(|to| !stays(host.document(), &nodes, *to));
         if reduced {
-            let moved = moves.is_some_and(|to| {
-                host.execute(Command::MoveNodes {
-                    nodes: nodes.clone(),
-                    to,
-                })
-                .is_ok_and(|outcome| outcome.document_changed())
-            });
-            host.set_presentation(Presentation::new());
-            let mut state = self.state.borrow_mut();
-            state.phase = Phase::Idle;
+            self.state.borrow_mut().phase = Phase::Idle;
             let finish = Finish {
-                command: None,
+                command: moves.map(|to| Command::MoveNodes { nodes, to }),
                 lifted: held.lifted,
                 travel: Travel::Dropped,
             };
-            state.finished(&finish, moved);
-            host.notify();
+            apply_finish(host, &self.state, finish);
             return;
         }
         let mut state = self.state.borrow_mut();
@@ -1026,15 +996,10 @@ impl BlockDrag {
         };
         let reduced = self.state.borrow().reduced;
         if reduced {
-            let moved = host
-                .execute(Command::MoveNodes {
-                    nodes: nodes.clone(),
-                    to,
-                })
-                .is_ok_and(|outcome| outcome.document_changed());
-            if moved {
-                restore_selection(host, kept);
-            }
+            let command = Command::MoveNodes {
+                nodes: nodes.clone(),
+                to,
+            };
             let lifted = Lifted {
                 nodes,
                 offsets: Vec::new(),
@@ -1045,12 +1010,11 @@ impl BlockDrag {
                 selection: kept,
             };
             let finish = Finish {
-                command: None,
+                command: Some(command),
                 lifted,
                 travel: Travel::Keyboard,
             };
-            self.state.borrow_mut().finished(&finish, moved);
-            host.notify();
+            apply_finish(host, &self.state, finish);
             return Handled::Consumed;
         }
         let Some(home) = home(host.document(), &nodes) else {

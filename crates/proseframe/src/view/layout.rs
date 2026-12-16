@@ -369,6 +369,16 @@ impl Rect {
         Rect::new(self.x + dx, self.y + dy, self.width, self.height)
     }
 
+    pub(crate) fn union(&self, other: &Rect) -> Rect {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Rect::new(
+            x,
+            y,
+            self.right().max(other.right()) - x,
+            self.bottom().max(other.bottom()) - y,
+        )
+    }
+
     /// True when `other` lies within this rectangle (edges inclusive, with
     /// a small tolerance).
     pub fn contains_rect(&self, other: &Rect) -> bool {
@@ -6396,21 +6406,14 @@ impl DocumentLayout {
             let thickness = rect.height;
             let span = (rect.x, rect.right());
             let middle = rect.y + thickness / 2.0;
-            let half = pattern.half_band(thickness);
-            let gaps = match (skip, under) {
-                (Some(skip), true) => skip.gaps(
-                    layout,
-                    (0.0, 0.0),
-                    decoration.row,
-                    (middle - half, middle + half),
-                    span,
-                    crate::view::look::skip_gap(thickness),
-                ),
+            let gaps = |band| match (skip, under) {
+                (Some(skip), true) => {
+                    let gap = crate::view::look::skip_gap(thickness);
+                    skip.gaps(layout, (0.0, 0.0), decoration.row, band, span, gap)
+                }
                 _ => Vec::new(),
             };
-            let spans = crate::view::rules::spans_between(span, &gaps, thickness);
-            pieces.clear();
-            pattern.pieces(span, rect.y, thickness, &spans, &mut pieces);
+            pattern.pieces_skipping(span, (rect.y, middle), thickness, gaps, &mut pieces);
             out.extend(pieces.iter().map(|piece| RunDecoration {
                 rect: piece.rect,
                 row: decoration.row,
@@ -6564,11 +6567,8 @@ impl DocumentLayout {
                 };
                 let attrs = Rc::new(doc.inline_attrs(id));
                 let children = doc.inline_children(&node);
-                let parent = node.parent.as_ref().and_then(|parent| doc.inline(parent));
-                let siblings = parent.map_or_else(Vec::new, |parent| doc.inline_children(&parent));
-                let index_in_parent = siblings.iter().position(
-                    |child| matches!(child, crate::model::InlineChild::Inline(r) if r.id == *id),
-                );
+                let (siblings, index_in_parent) =
+                    crate::view::inline::siblings_of(doc, id, node.parent.as_ref());
                 let info = InlineNodeInfo {
                     kind: InlineKind::Container(&node),
                     family: id.family(),

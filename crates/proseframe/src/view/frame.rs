@@ -573,8 +573,13 @@ pub(crate) fn prepare_on(
     if state.blocks_to_ask {
         layout.ask_more(doc, BLOCKS_ASKED_A_FRAME);
     }
-    let viewport = (state.scroll_y - padding)..(state.scroll_y - padding + height);
-    let mut pass = layout.layout_visible(doc, viewport.clone(), state.overscan, shaper);
+    let overscan = state.overscan;
+    let viewport_at = move |y: f32| (y - padding)..(y - padding + height);
+    let lay_out_at = |layout: &mut DocumentLayout, doc: &crate::model::Document, y: f32| {
+        layout.layout_visible(doc, viewport_at(y), overscan, shaper)
+    };
+    let viewport = viewport_at(state.scroll_y);
+    let mut pass = lay_out_at(layout, doc, state.scroll_y);
     if state.pending_layout_all {
         state.pending_layout_all = false;
         layout.invalidate_all();
@@ -644,8 +649,7 @@ pub(crate) fn prepare_on(
         state.last_focused = focused;
     }
     if layout.invalidations() != invalidations {
-        let again =
-            layout.layout_visible(editor.document(), viewport.clone(), state.overscan, shaper);
+        let again = lay_out_at(layout, editor.document(), frame.scroll_y);
         pass.blocks_laid_out += again.blocks_laid_out;
         pass.no_break_violations += again.no_break_violations;
     }
@@ -678,8 +682,7 @@ pub(crate) fn prepare_on(
                 break;
             }
             laid_at = state.scroll_y;
-            let viewport = (laid_at - padding)..(laid_at - padding + height);
-            let again = layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+            let again = lay_out_at(layout, editor.document(), laid_at);
             pass.blocks_laid_out += again.blocks_laid_out;
             pass.no_break_violations += again.no_break_violations;
             if again.blocks_laid_out == 0 {
@@ -706,8 +709,7 @@ pub(crate) fn prepare_on(
         .and(revealed.target)
         .map(|r| r.translated((width - content_width) / 2.0, padding - state.scroll_y));
     if revealed.relayout {
-        let viewport = (state.scroll_y - padding)..(state.scroll_y - padding + height);
-        layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+        lay_out_at(layout, editor.document(), state.scroll_y);
         if fitted.is_none() {
             for _ in 0..REVEAL_ROUNDS {
                 state.max_scroll = (layout.total_height() + 2.0 * padding - height).max(0.0);
@@ -722,8 +724,7 @@ pub(crate) fn prepare_on(
                     break;
                 };
                 state.scroll_y = y;
-                let viewport = (y - padding)..(y - padding + height);
-                layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+                lay_out_at(layout, editor.document(), y);
             }
         }
     }
@@ -736,8 +737,7 @@ pub(crate) fn prepare_on(
     let visible = (state.scroll_y - padding - state.overscan)
         ..(state.scroll_y - padding + height + state.overscan);
     if layout.ask_in_band(editor.document(), visible.clone()) {
-        let viewport = (state.scroll_y - padding)..(state.scroll_y - padding + height);
-        layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+        lay_out_at(layout, editor.document(), state.scroll_y);
     }
     let blocks: Vec<(usize, (f32, f32), Rc<BlockLayout>)> = layout
         .laid_out_places_in(visible.clone())
@@ -902,20 +902,11 @@ pub(crate) fn prepare_on(
         let collapsed: Vec<bool> = (0..layout.tables().len())
             .map(|t| layout.table_is_collapsed(t))
             .collect();
-        let firsts: Vec<Option<usize>> = layout
-            .tables()
-            .iter()
-            .map(|table| {
-                table
-                    .cells
-                    .iter()
-                    .filter_map(|cell| cell.blocks.first().copied())
-                    .min()
+        let opacities: Vec<f32> = (0..layout.tables().len())
+            .map(|t| {
+                let first = layout.tables()[t].first_block();
+                first.map_or(1.0, |first| layout.block_opacity(first))
             })
-            .collect();
-        let opacities: Vec<f32> = firsts
-            .into_iter()
-            .map(|first| first.map_or(1.0, |first| layout.block_opacity(first)))
             .collect();
         for (t, table) in layout.tables().iter().enumerate() {
             if table.hidden || collapsed[t] || table.y + table.height() < top || table.y >= bottom {

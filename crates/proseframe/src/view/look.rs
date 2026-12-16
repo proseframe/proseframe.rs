@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use crate::model::{Document, InstanceId, Mark, Payload};
 use crate::view::layout::{RangeRow, Rect};
-use crate::view::rules::{Pattern, Wave, spans_between};
+use crate::view::rules::{Pattern, Wave};
 use crate::view::shaper::StyledRun;
 use crate::view::theme::{Color, Theme};
 use crate::view::typography::{FontFeatures, TextCase, Typography};
@@ -339,6 +339,7 @@ impl Line {
         let thickness = self.thickness.unwrap_or(rules.thickness);
         let under = part == StrokePart::Underline;
         let half = self.pattern.half_band(thickness);
+        let skips = under && self.skip_ink;
         let mut pieces = Vec::new();
         for row in rows {
             if row.ink.width <= 0.0 {
@@ -363,20 +364,15 @@ impl Line {
             };
             let top = middle - thickness / 2.0;
             let span = (row.ink.x, row.ink.x + row.ink.width);
-            let skips = if under && self.skip_ink {
-                gaps(
-                    row,
-                    (middle - half, middle + half),
-                    span,
-                    skip_gap(thickness),
-                )
-            } else {
-                Vec::new()
+            let skipped = |band| {
+                if skips {
+                    gaps(row, band, span, skip_gap(thickness))
+                } else {
+                    Vec::new()
+                }
             };
-            let spans = spans_between(span, &skips, thickness);
-            pieces.clear();
             self.pattern
-                .pieces(span, top, thickness, &spans, &mut pieces);
+                .pieces_skipping(span, (top, middle), thickness, skipped, &mut pieces);
             out.extend(pieces.iter().map(|piece| Stroke {
                 part,
                 rect: piece.rect,

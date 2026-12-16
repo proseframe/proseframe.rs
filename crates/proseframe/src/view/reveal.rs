@@ -215,22 +215,6 @@ fn range_rect(
 crate::model::pub_for_internals_item! {
     /// The bounding rectangle of a set of rectangles; `None` when empty.
     pub fn union_rect(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
-        let mut out: Option<Rect> = None;
-        for r in rects {
-            out = Some(match out {
-                None => r,
-                Some(acc) => {
-                    let x = acc.x.min(r.x);
-                    let y = acc.y.min(r.y);
-                    Rect::new(
-                        x,
-                        y,
-                        acc.right().max(r.right()) - x,
-                        acc.bottom().max(r.bottom()) - y,
-                    )
-                }
-            });
-        }
-        out
+        rects.into_iter().reduce(|acc, r| acc.union(&r))
     }
 }

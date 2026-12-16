@@ -58,6 +58,13 @@ pub struct TableBox {
 }
 
 impl TableBox {
+    pub(crate) fn first_block(&self) -> Option<usize> {
+        self.cells
+            .iter()
+            .filter_map(|cell| cell.blocks.first().copied())
+            .min()
+    }
+
     /// Total width of the frame.
     pub fn width(&self) -> f32 {
         self.col_x.last().copied().unwrap_or(0.0)

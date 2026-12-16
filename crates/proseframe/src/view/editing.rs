@@ -109,6 +109,17 @@ struct CellDrag {
     head: Option<CellRef>,
 }
 
+impl CellDrag {
+    fn pressed(editor: &Editor, (table, anchor): (TableId, CellRef), pos: usize) -> CellDrag {
+        CellDrag {
+            table,
+            anchor,
+            anchor_pos: Held::new(editor, pos),
+            head: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct LeafPress {
     pos: Held,
@@ -305,11 +316,10 @@ impl EditState {
                     },
                 )?;
                 self.drag = None;
+                let pressed = CellDrag::pressed(editor, (table.clone(), anchor), anchor_pos);
                 self.cell_drag = Some(CellDrag {
-                    table: table.clone(),
-                    anchor,
-                    anchor_pos: Held::new(editor, anchor_pos),
                     head: cell.map(|c| c.1),
+                    ..pressed
                 });
                 return Ok(outcome);
             }
@@ -352,12 +362,7 @@ impl EditState {
                         origin: HeldRange::new(editor, editor.selection().range()),
                     });
                 }
-                self.cell_drag = cell.map(|(table, anchor)| CellDrag {
-                    table,
-                    anchor,
-                    anchor_pos: Held::new(editor, pos),
-                    head: None,
-                });
+                self.cell_drag = cell.map(|cell| CellDrag::pressed(editor, cell, pos));
                 return Ok(outcome);
             }
         }
@@ -372,12 +377,7 @@ impl EditState {
             HeldRange::of_ends(editor, selection.first_end(), selection.last_end())
         };
         self.drag = Some(Drag { mode, origin });
-        self.cell_drag = cell.map(|(table, anchor)| CellDrag {
-            table,
-            anchor,
-            anchor_pos: Held::new(editor, pos),
-            head: None,
-        });
+        self.cell_drag = cell.map(|cell| CellDrag::pressed(editor, cell, pos));
         Ok(outcome)
     }
 
@@ -797,8 +797,18 @@ impl EditState {
                 x
             }
         };
-        let (end, affinity) =
-            layout.move_vertical_end(editor.document(), head, affinity, goal, delta, shaper);
+        let to = layout.move_vertical_end(editor.document(), head, affinity, goal, delta, shaper);
+        self.move_toward_goal(editor, layout, shaper, to, (goal, extend))
+    }
+
+    fn move_toward_goal(
+        &mut self,
+        editor: &mut Editor,
+        layout: &mut DocumentLayout,
+        shaper: &dyn Shaper,
+        (end, affinity): (TextEnd, Affinity),
+        (goal, extend): (f32, bool),
+    ) -> Result<Outcome> {
         let end = nearest_stop(editor, layout, shaper, end, affinity, Some(goal));
         self.set_affinity(affinity);
         let outcome = execute(editor, layout, Command::MoveToEnd { end, extend })?;
@@ -833,12 +843,8 @@ impl EditState {
             -viewport_height
         };
         let y = caret.y + caret.line_height * 0.5 + dy;
-        let (end, affinity) = layout.hit_test_end(editor.document(), goal, y, shaper);
-        let end = nearest_stop(editor, layout, shaper, end, affinity, Some(goal));
-        self.set_affinity(affinity);
-        let outcome = execute(editor, layout, Command::MoveToEnd { end, extend })?;
-        self.goal_x = Some(goal);
-        Ok(outcome)
+        let to = layout.hit_test_end(editor.document(), goal, y, shaper);
+        self.move_toward_goal(editor, layout, shaper, to, (goal, extend))
     }
 
     /// `Mod-Left` / `Mod-Right`: prosemirror-view's backdrop first, the
@@ -1012,17 +1018,27 @@ impl EditState {
         end: bool,
         extend: bool,
     ) -> Result<Outcome> {
-        let head = editor.selection().head_end();
-        let affinity = self.caret_affinity(editor, layout, shaper);
-        let (start, stop) = layout.row_extent_ends(editor.document(), head, affinity, shaper);
+        let (_, to) = self.row_edge(editor, layout, shaper, end);
         self.goal_x = None;
-        let to = if end { stop } else { start };
         self.set_affinity(if end {
             Affinity::Upstream
         } else {
             Affinity::Downstream
         });
         execute(editor, layout, Command::MoveToEnd { end: to, extend })
+    }
+
+    fn row_edge(
+        &self,
+        editor: &Editor,
+        layout: &mut DocumentLayout,
+        shaper: &dyn Shaper,
+        end: bool,
+    ) -> (TextEnd, TextEnd) {
+        let head = editor.selection().head_end();
+        let affinity = self.caret_affinity(editor, layout, shaper);
+        let (start, stop) = layout.row_extent_ends(editor.document(), head, affinity, shaper);
+        (head, if end { stop } else { start })
     }
 
     /// Delete from the caret to the start (`end` false) or the end of its
@@ -1058,11 +1074,8 @@ impl EditState {
                 Command::DeleteBackward(Granularity::Grapheme),
             );
         }
-        let head = selection.head_end();
-        let affinity = self.caret_affinity(editor, layout, shaper);
-        let (start, stop) = layout.row_extent_ends(editor.document(), head, affinity, shaper);
+        let (head, target) = self.row_edge(editor, layout, shaper, end);
         self.set_affinity(Affinity::Downstream);
-        let target = if end { stop } else { start };
         if target == head {
             let command = if end {
                 Command::DeleteForward(Granularity::Grapheme)

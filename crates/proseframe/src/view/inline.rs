@@ -249,15 +249,10 @@ impl InlineGeometry {
 
     /// The rectangle around every row, `None` for a node with none.
     pub fn bounds(&self) -> Option<Rect> {
-        let mut rows = self.rows.iter().map(|row| row.line);
-        let first = rows.next()?;
-        Some(rows.fold(first, |a, b| {
-            let left = a.x.min(b.x);
-            let top = a.y.min(b.y);
-            let right = a.right().max(b.right());
-            let bottom = a.bottom().max(b.bottom());
-            Rect::new(left, top, right - left, bottom - top)
-        }))
+        self.rows
+            .iter()
+            .map(|row| row.line)
+            .reduce(|a, b| a.union(&b))
     }
 }
 
@@ -1037,16 +1032,7 @@ impl NodeFacts {
         node: &InlineRef,
         attrs: BTreeMap<String, AttrValue>,
     ) -> NodeFacts {
-        let (siblings, index_in_parent) = match node.parent.as_ref().and_then(|p| doc.inline(p)) {
-            Some(parent) => {
-                let siblings = doc.inline_children(&parent);
-                let at = siblings
-                    .iter()
-                    .position(|child| matches!(child, InlineChild::Inline(r) if r.id == node.id));
-                (siblings, at)
-            }
-            None => (Vec::new(), None),
-        };
+        let (siblings, index_in_parent) = siblings_of(doc, &node.id, node.parent.as_ref());
         NodeFacts {
             attrs,
             children: doc.inline_children(node),
@@ -1187,16 +1173,12 @@ pub(crate) fn exposed(
                 (x1 - x0).max(0.0),
                 layout.style.line_height,
             );
-            let (siblings, index_in_parent) = match doc.inline_at(pos).into_iter().next() {
-                Some(parent) => {
-                    let siblings = doc.inline_children(&parent);
-                    let at = siblings.iter().position(
-                        |child| matches!(child, InlineChild::Atom { pos: p, .. } if *p == pos),
-                    );
-                    (siblings, at)
-                }
-                None => (Vec::new(), None),
-            };
+            let parent = doc.inline_at(pos).into_iter().next();
+            let (siblings, index_in_parent) = children_around(
+                doc,
+                parent,
+                |child| matches!(child, InlineChild::Atom { pos: p, .. } if *p == pos),
+            );
             nodes.push((
                 pos,
                 Rc::new(ExposedInline {
@@ -1329,6 +1311,29 @@ pub(crate) fn placeholders_for(asked: f32, unit: f32, max: usize) -> usize {
     )]
     let n = (asked / unit - 1e-5).ceil().max(0.0) as usize;
     n.min(max)
+}
+
+pub(crate) fn siblings_of(
+    doc: &Document,
+    id: &InstanceId,
+    parent: Option<&InstanceId>,
+) -> (Vec<InlineChild>, Option<usize>) {
+    let parent = parent.and_then(|parent| doc.inline(parent));
+    children_around(
+        doc,
+        parent,
+        |child| matches!(child, InlineChild::Inline(r) if r.id == *id),
+    )
+}
+
+fn children_around(
+    doc: &Document,
+    parent: Option<InlineRef>,
+    is_it: impl Fn(&InlineChild) -> bool,
+) -> (Vec<InlineChild>, Option<usize>) {
+    let siblings = parent.map_or_else(Vec::new, |parent| doc.inline_children(&parent));
+    let at = siblings.iter().position(is_it);
+    (siblings, at)
 }
 
 #[cfg(test)]
