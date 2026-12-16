@@ -70,6 +70,7 @@
 use std::any::Any;
 use std::fmt;
 
+use crate::document::{Edit, Plugin, Read, model_error};
 use crate::engine::clipboard::ClipboardPayload;
 use crate::engine::command::{Applied, Command, Effect, Outcome, Writes};
 use crate::engine::config::Rejection;
@@ -168,25 +169,6 @@ impl Request<'_> {
     }
 }
 
-pub(crate) trait Hooks {
-    fn allows(&self, request: &Request<'_>, editor: &Editor) -> std::result::Result<(), Rejection>;
-    fn rewrite(&self, command: &Command, editor: &Editor) -> Option<Command>;
-    fn before_edit(&mut self, request: &Request<'_>, editor: &Editor);
-    fn after_edit(
-        &mut self,
-        editor: &mut Editor,
-        followed: Followed<'_>,
-        since: ChangeMark,
-    ) -> Result<()>;
-    fn finished(&mut self, request: &Request<'_>, outcome: &Outcome, editor: &Editor);
-    fn on_copy(&mut self, payload: &mut ClipboardPayload, editor: &Editor);
-    fn on_paste(&mut self, payload: &mut ClipboardPayload, editor: &Editor);
-    fn composition_at(&self, editor: &Editor) -> Option<CompositionAt>;
-    fn as_any(&self) -> &dyn Any;
-    fn as_any_mut(&mut self) -> &mut dyn Any;
-    fn into_any(self: Box<Self>) -> Box<dyn Any>;
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct Followed<'a> {
     pub(crate) request: Request<'a>,
@@ -196,7 +178,7 @@ pub(crate) struct Followed<'a> {
 
 pub(crate) struct Installed {
     name: &'static str,
-    hooks: Box<dyn Hooks>,
+    plugin: Box<dyn Plugin>,
 }
 
 impl Installed {
@@ -206,35 +188,35 @@ impl Installed {
 }
 
 impl Editor {
-    pub(crate) fn install_hooks(
+    pub(crate) fn install_boxed(
         &mut self,
         name: &'static str,
-        hooks: Box<dyn Hooks>,
+        plugin: Box<dyn Plugin>,
     ) -> PluginResult<()> {
         if self.plugins.iter().any(|p| p.name == name) {
             return Err(PluginError::PluginNameTaken(name.to_owned()));
         }
-        self.plugins.push(Installed { name, hooks });
+        self.plugins.push(Installed { name, plugin });
         Ok(())
     }
 
-    pub(crate) fn take_hooks(&mut self, name: &str) -> Option<Box<dyn Any>> {
+    pub(crate) fn take_installed(&mut self, name: &str) -> Option<Box<dyn Any>> {
         let i = self.plugins.iter().position(|p| p.name == name)?;
-        Some(self.plugins.remove(i).hooks.into_any())
+        Some(self.plugins.remove(i).plugin)
     }
 
-    pub(crate) fn hooks(&self, name: &str) -> Option<&dyn Any> {
+    pub(crate) fn installed(&self, name: &str) -> Option<&dyn Any> {
         self.plugins
             .iter()
             .find(|p| p.name == name)
-            .map(|p| p.hooks.as_any())
+            .map(|p| &*p.plugin as &dyn Any)
     }
 
-    pub(crate) fn hooks_mut(&mut self, name: &str) -> Option<&mut dyn Any> {
+    pub(crate) fn installed_mut(&mut self, name: &str) -> Option<&mut dyn Any> {
         self.plugins
             .iter_mut()
             .find(|p| p.name == name)
-            .map(|p| p.hooks.as_any_mut())
+            .map(|p| &mut *p.plugin as &mut dyn Any)
     }
 
     fn with_plugins<T>(&mut self, f: impl FnOnce(&mut [Installed], &mut Editor) -> T) -> T {
@@ -247,7 +229,7 @@ impl Editor {
 
     pub(crate) fn allowed(&self, request: &Request<'_>) -> std::result::Result<(), Rejection> {
         for plugin in &self.plugins {
-            plugin.hooks.allows(request, self)?;
+            plugin.plugin.allows(request, &Read::new(self))?;
         }
         Ok(())
     }
@@ -255,7 +237,7 @@ impl Editor {
     pub(crate) fn rewritten(&self, command: &Command) -> Option<Command> {
         self.plugins
             .iter()
-            .find_map(|plugin| plugin.hooks.rewrite(command, self))
+            .find_map(|plugin| plugin.plugin.rewrite(command, &Read::new(self)))
     }
 
     pub(crate) fn intercept(&mut self, cmd: Command) -> std::result::Result<Command, Rejection> {
@@ -269,7 +251,7 @@ impl Editor {
         }
         self.with_plugins(|plugins, editor| {
             for plugin in plugins.iter_mut() {
-                plugin.hooks.before_edit(request, editor);
+                plugin.plugin.before_edit(request, &Read::new(editor));
             }
         });
     }
@@ -282,7 +264,10 @@ impl Editor {
         let mark = self.doc.change_mark();
         let out = self.with_plugins(|plugins, editor| {
             for plugin in plugins.iter_mut() {
-                plugin.hooks.after_edit(editor, followed, since)?;
+                plugin
+                    .plugin
+                    .after_edit(&mut Edit::following(editor, followed, since))
+                    .map_err(model_error)?;
             }
             Ok(())
         });
@@ -298,7 +283,7 @@ impl Editor {
         }
         self.with_plugins(|plugins, editor| {
             for plugin in plugins.iter_mut() {
-                plugin.hooks.finished(request, outcome, editor);
+                plugin.plugin.finished(request, outcome, &Read::new(editor));
             }
         });
     }
@@ -306,7 +291,7 @@ impl Editor {
     pub(crate) fn plugin_composition_at(&self) -> Option<CompositionAt> {
         self.plugins
             .iter()
-            .find_map(|plugin| plugin.hooks.composition_at(self))
+            .find_map(|plugin| plugin.plugin.composition_at(&Read::new(self)))
     }
 
     pub(crate) fn plugin_composition_commit(&mut self, committed: Range) -> Result<()> {
@@ -338,7 +323,7 @@ impl Editor {
     pub(crate) fn transform_copy(&mut self, payload: &mut ClipboardPayload) {
         self.with_plugins(|plugins, editor| {
             for plugin in plugins.iter_mut() {
-                plugin.hooks.on_copy(payload, editor);
+                plugin.plugin.on_copy(payload, &Read::new(editor));
             }
         });
     }
@@ -346,7 +331,7 @@ impl Editor {
     pub(crate) fn transform_paste(&mut self, payload: &mut ClipboardPayload) {
         self.with_plugins(|plugins, editor| {
             for plugin in plugins.iter_mut() {
-                plugin.hooks.on_paste(payload, editor);
+                plugin.plugin.on_paste(payload, &Read::new(editor));
             }
         });
     }

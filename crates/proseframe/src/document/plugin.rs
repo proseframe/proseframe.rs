@@ -4,11 +4,11 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use crate::document::{Edit, Error, Read};
-use crate::engine::plugin::{CompositionAt, Followed, Hooks, PluginResult, Request};
+use crate::engine::plugin::{CompositionAt, PluginResult, Request};
 use crate::engine::{
     ClipboardPayload, Command, CommandArgs, CommandSpec, Editor, Effect, Outcome, Rejection,
 };
-use crate::model::{ChangeMark, ModelError};
+use crate::model::ModelError;
 
 /// A name a [`Plugin`] is installed under, typed with the plugin, so the
 /// plugin's state comes back as its own type
@@ -139,64 +139,10 @@ pub trait Plugin: Any {
     }
 }
 
-pub(super) struct Keyed<P>(pub(super) P);
-
-pub(super) fn model_error(error: Error) -> ModelError {
+pub(crate) fn model_error(error: Error) -> ModelError {
     match error {
         Error::Model(e) => e,
         other => ModelError::Invariant(other.to_string()),
-    }
-}
-
-impl<P: Plugin> Hooks for Keyed<P> {
-    fn allows(&self, request: &Request<'_>, editor: &Editor) -> Result<(), Rejection> {
-        self.0.allows(request, &Read::new(editor))
-    }
-
-    fn rewrite(&self, command: &Command, editor: &Editor) -> Option<Command> {
-        self.0.rewrite(command, &Read::new(editor))
-    }
-
-    fn before_edit(&mut self, request: &Request<'_>, editor: &Editor) {
-        self.0.before_edit(request, &Read::new(editor));
-    }
-
-    fn after_edit(
-        &mut self,
-        editor: &mut Editor,
-        followed: Followed<'_>,
-        since: ChangeMark,
-    ) -> crate::model::Result<()> {
-        let mut edit = Edit::following(editor, followed, since);
-        self.0.after_edit(&mut edit).map_err(model_error)
-    }
-
-    fn finished(&mut self, request: &Request<'_>, outcome: &Outcome, editor: &Editor) {
-        self.0.finished(request, outcome, &Read::new(editor));
-    }
-
-    fn on_copy(&mut self, payload: &mut ClipboardPayload, editor: &Editor) {
-        self.0.on_copy(payload, &Read::new(editor));
-    }
-
-    fn on_paste(&mut self, payload: &mut ClipboardPayload, editor: &Editor) {
-        self.0.on_paste(payload, &Read::new(editor));
-    }
-
-    fn composition_at(&self, editor: &Editor) -> Option<CompositionAt> {
-        self.0.composition_at(&Read::new(editor))
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
     }
 }
 
@@ -208,28 +154,26 @@ impl Editor {
     /// [`crate::engine::plugin::PluginError::PluginNameTaken`] when a
     /// plugin of that name is installed.
     pub fn install<P: Plugin>(&mut self, key: &PluginKey<P>, plugin: P) -> PluginResult<()> {
-        self.install_hooks(key.name, Box::new(Keyed(plugin)))
+        self.install_boxed(key.name, Box::new(plugin))
     }
 
     /// Take the plugin installed under `key` off, and hand it back.
     pub fn uninstall<P: Plugin>(&mut self, key: &PluginKey<P>) -> Option<P> {
-        self.hooks(key.name)?.downcast_ref::<Keyed<P>>()?;
-        let taken = self.take_hooks(key.name)?;
-        taken.downcast::<Keyed<P>>().ok().map(|keyed| keyed.0)
+        if !self.installed(key.name)?.is::<P>() {
+            return None;
+        }
+        let taken = self.take_installed(key.name)?;
+        taken.downcast::<P>().ok().map(|plugin| *plugin)
     }
 
     /// The plugin installed under `key`.
     pub fn plugin<P: Plugin>(&self, key: &PluginKey<P>) -> Option<&P> {
-        self.hooks(key.name)?
-            .downcast_ref::<Keyed<P>>()
-            .map(|keyed| &keyed.0)
+        self.installed(key.name)?.downcast_ref::<P>()
     }
 
     /// The plugin installed under `key`, mutably.
     pub fn plugin_mut<P: Plugin>(&mut self, key: &PluginKey<P>) -> Option<&mut P> {
-        self.hooks_mut(key.name)?
-            .downcast_mut::<Keyed<P>>()
-            .map(|keyed| &mut keyed.0)
+        self.installed_mut(key.name)?.downcast_mut::<P>()
     }
 }
 
