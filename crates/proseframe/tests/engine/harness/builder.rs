@@ -29,10 +29,14 @@ pub fn container_spec(name: &str) -> Option<proseframe::model::BlockSpec> {
     use proseframe::model::{AttrKind, AttrSpec, BlockSpec};
     match name {
         "aside" => Some(
-            BlockSpec::container("aside").instanced().isolating().attr(
-                AttrSpec::new("tone", AttrKind::Enum(vec!["info".into(), "warn".into()]))
-                    .with_default("info"),
-            ),
+            BlockSpec::container("aside")
+                .instanced()
+                .isolating()
+                .attr(
+                    AttrSpec::new("tone", AttrKind::Enum(vec!["info".into(), "warn".into()]))
+                        .with_default("info"),
+                )
+                .attr(AttrSpec::new("label", AttrKind::Str).with_default("")),
         ),
         "section" => Some(
             BlockSpec::container("section")

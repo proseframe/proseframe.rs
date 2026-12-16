@@ -2,51 +2,8 @@ use crate::harness;
 use harness::notation::malformed;
 use harness::*;
 
-use proseframe::engine::{ClipboardPayload, Command, Editor};
+use proseframe::engine::{ClipboardPayload, Command};
 use proseframe::model::testing;
-
-type Case = (&'static str, &'static str, &'static str);
-
-fn editor_at(start: &str) -> Editor {
-    editor_for(&Built::from_notation(start))
-}
-
-fn press(ed: &mut Editor, keys: &str) -> Vec<String> {
-    let mut refused = Vec::new();
-    for k in keys.split_whitespace() {
-        let act = match k.strip_prefix("type:") {
-            Some(text) => Act::Command(Command::InsertText(text.to_owned())),
-            None => key(k),
-        };
-        if let Some(why) = perform(ed, &act).expect("the key runs") {
-            refused.push(format!("{k}: {why}"));
-        }
-    }
-    refused
-}
-
-fn each_ends_as(cases: &[Case]) {
-    for (start, keys, want) in cases {
-        let mut ed = editor_at(start);
-        let refused = press(&mut ed, keys);
-        assert_eq!(
-            shown(&ed),
-            *want,
-            "{keys} on {start} (refused: {refused:?})"
-        );
-        assert_eq!(
-            malformed(ed.document()),
-            Vec::<String>::new(),
-            "{keys} on {start}"
-        );
-    }
-}
-
-fn copied(start: &str) -> ClipboardPayload {
-    let mut ed = editor_at(start);
-    let outcome = ed.execute(Command::Copy).unwrap();
-    outcome.clipboard().expect("a copy").clone()
-}
 
 fn pasted_html(start: &str, html: &str) -> String {
     let mut ed = editor_at(start);

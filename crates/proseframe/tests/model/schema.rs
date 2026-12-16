@@ -700,3 +700,97 @@ fn a_mark_reads_back_without_an_attribute_that_holds_its_default() {
         editor.document().marks_at(2)
     );
 }
+
+#[test]
+fn an_instanced_container_is_named_with_its_id_and_its_spec_must_hang_together() {
+    let mut schema = Schema::builtin();
+    schema
+        .add_block(
+            BlockSpec::container("aside")
+                .instanced()
+                .attr(AttrSpec::new("source", AttrKind::Str)),
+        )
+        .unwrap();
+    let p = |parents: &[&str]| Block::new(builtin::PARAGRAPH).with_parents(parents.iter().copied());
+    assert_eq!(schema.parent_spec("aside:7f3c").unwrap().name, "aside");
+    assert!(schema.parent_spec("blockquote:7f3c").is_none());
+    for (entry, instance) in [
+        ("aside:7f3c", Some(("aside", "7f3c"))),
+        ("aside", None),
+        ("aside:", None),
+        ("blockquote:7f3c", None),
+    ] {
+        assert_eq!(schema.container_instance(entry), instance, "{entry}");
+    }
+    assert!(schema.validate_block(&p(&["aside:7f3c"])).is_ok());
+    assert!(
+        schema
+            .validate_block(&p(&[builtin::BLOCKQUOTE, "aside:7f3c", "aside:1"]))
+            .is_ok()
+    );
+    assert_eq!(
+        schema.validate_block(&p(&["aside"])),
+        Err(SchemaError::MissingInstanceId {
+            block: builtin::PARAGRAPH.into(),
+            parent: "aside".into()
+        })
+    );
+    assert!(matches!(
+        schema.validate_block(&p(&["blockquote:7f3c"])),
+        Err(SchemaError::NotAParent { .. })
+    ));
+    let no_attrs = std::collections::BTreeMap::new();
+    assert!(matches!(
+        schema.validate_container_attrs("aside", &no_attrs, true),
+        Err(SchemaError::MissingAttr { .. })
+    ));
+    assert!(
+        schema
+            .validate_container_attrs("aside", &no_attrs, false)
+            .is_ok()
+    );
+
+    let id = proseframe::model::ContainerId::parse("aside:7f3c").unwrap();
+    assert_eq!(
+        (id.name(), id.id(), id.entry()),
+        ("aside", "7f3c", "aside:7f3c".into())
+    );
+    assert_ne!(
+        proseframe::model::ContainerId::new("aside"),
+        proseframe::model::ContainerId::new("aside")
+    );
+
+    for spec in [
+        BlockSpec::text("callout").instanced(),
+        BlockSpec::container("panel").attr(AttrSpec::new("tone", AttrKind::Str)),
+        BlockSpec::container("grid").table().instanced(),
+        BlockSpec::container("a:b").instanced(),
+    ] {
+        assert!(matches!(
+            Schema::builtin().add_block(spec),
+            Err(SchemaError::InvalidSpec { .. } | SchemaError::InvalidName(_))
+        ));
+    }
+    let mut schema = Schema::builtin();
+    schema.add_mark(MarkSpec::flag("note").annotated()).unwrap();
+    assert!(matches!(
+        schema.add_block(BlockSpec::container("note").instanced()),
+        Err(SchemaError::InvalidSpec { .. })
+    ));
+    let mut schema = Schema::builtin();
+    schema
+        .add_block(BlockSpec::container("note").instanced())
+        .unwrap();
+    assert!(matches!(
+        schema.add_mark(MarkSpec::flag("note").annotated()),
+        Err(SchemaError::InvalidSpec { .. })
+    ));
+    assert!(BlockSpec::container("x").instanced().selectable);
+    assert!(
+        !BlockSpec::container("x")
+            .instanced()
+            .selectable(false)
+            .selectable
+    );
+    assert!(!BlockSpec::container("x").selectable);
+}
