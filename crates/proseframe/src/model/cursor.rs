@@ -352,7 +352,7 @@ impl Document {
 
     pub(crate) fn anchor_at_place(&self, place: &Place) -> std::result::Result<Anchor, PlaceError> {
         let index = self.place_index(place)?;
-        let pos = self.place_position(place)?;
+        let pos = self.position_of(place)?;
         let cursor = self.cursor_at(pos).map_err(|_| PlaceError::Gone {
             block: place.block().clone(),
         })?;
@@ -409,7 +409,7 @@ impl Document {
         let pos = self
             .position(&kept.origin)
             .map_err(|_| PlaceError::NotHere)?;
-        let place = self.place_at_position(pos);
+        let place = self.place_at(pos);
         kept.found = match &kept.cursor {
             Cursor::At(..) => self.place_index(&place).ok().map(|index| Found {
                 at_start: pos == 0,
@@ -424,9 +424,9 @@ impl Document {
         &self,
         anchors: &AnchorRange,
     ) -> std::result::Result<TextRange, PlaceError> {
-        let start = self.place_position(&self.place_of_anchor(&anchors.start)?)?;
-        let end = self.place_position(&self.place_of_anchor(&anchors.end)?)?;
-        Ok(self.range_at_positions(Range::new(start, end.max(start))))
+        let start = self.position_of(&self.place_of_anchor(&anchors.start)?)?;
+        let end = self.position_of(&self.place_of_anchor(&anchors.end)?)?;
+        Ok(self.range_at(Range::new(start, end.max(start))))
     }
 
     fn found_at(&self, index: usize, offset: usize) -> Found {

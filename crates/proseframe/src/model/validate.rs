@@ -148,10 +148,6 @@ fn is_owned_level(schema: &Schema, name: &str) -> bool {
         .is_some_and(|spec| spec.content != BlockContent::Container)
 }
 
-fn cell_key(block: &Block) -> Option<(&str, &str, &str)> {
-    Some((block.cell_table()?, block.cell_row()?, block.cell_col()?))
-}
-
 pub(crate) fn orphaned_level(
     schema: &Schema,
     before: Option<&Block>,
@@ -171,7 +167,7 @@ pub(crate) fn orphaned_level(
             in_table |= schema.parent_spec(name).is_some_and(|spec| spec.table);
             continue;
         }
-        let same_cell = !in_table || before.and_then(cell_key) == cell_key(block);
+        let same_cell = !in_table || before.and_then(Block::cell_key) == block.cell_key();
         if agreed <= k || !same_cell {
             return Some(k);
         }
@@ -340,11 +336,11 @@ impl Document {
         }
         let mut full = owner.block.parents.clone();
         full.push(owner.block.type_name.clone());
-        let key = cell_key(&owner.block);
+        let key = owner.block.cell_key();
         let mut end = index + 1;
         while let Some(next) = self.block(end) {
             if !next.block.parents.starts_with(&full)
-                || (key.is_some() && cell_key(&next.block) != key)
+                || (key.is_some() && next.block.cell_key() != key)
             {
                 break;
             }

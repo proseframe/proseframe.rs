@@ -54,14 +54,14 @@ impl View {
     pub(crate) fn place_for_point(&mut self, (x, y): (f32, f32), shaper: &dyn Shaper) -> Place {
         self.query(|editor, layout| {
             let doc = editor.document();
-            doc.place_at_position(layout.position_for_point(doc, x, y, shaper))
+            doc.place_at(layout.position_for_point(doc, x, y, shaper))
         })
     }
 
     pub(crate) fn bounds_for_place(&mut self, place: &Place, shaper: &dyn Shaper) -> Option<Rect> {
         self.query(|editor, layout| {
             let doc = editor.document();
-            let pos = doc.place_position(place).ok()?;
+            let pos = doc.position_of(place).ok()?;
             Some(layout.bounds_for_position(doc, pos, shaper))
         })
     }

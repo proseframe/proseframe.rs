@@ -1309,13 +1309,6 @@ impl Document {
         /// table, [`ModelError::UnknownCell`] for a row, column
         /// or cell the table does not hold, [`ModelError::BadTableEdit`] as above, and the store's
         /// error.
-        #[cfg_attr(
-            feature = "internals",
-            expect(
-                clippy::missing_panics_doc,
-                reason = "the expects state invariants of the table map; no argument reaches them"
-            )
-        )]
         fn merge_cells(
             &mut self,
             id: &TableId,

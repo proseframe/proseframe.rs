@@ -152,13 +152,17 @@ pub fn capabilities() -> Capabilities {
 /// The environment variable naming the file every skip is appended to.
 pub const SKIP_LOG_VAR: &str = "PROSEFRAME_SKIP_LOG";
 
-fn skipped(lacking: &str) {
+fn unless_skipped(has: bool, lacking: &str) -> bool {
+    if has {
+        return true;
+    }
     let thread = std::thread::current();
     let test = thread.name().unwrap_or("a test");
     eprintln!("skipped {test} on {}: {lacking}", store_name());
     if let Some(path) = std::env::var_os(SKIP_LOG_VAR) {
         log_skip(&path, test, lacking);
     }
+    false
 }
 
 fn log_skip(path: &std::ffi::OsStr, test: &str, lacking: &str) {
@@ -184,32 +188,20 @@ fn log_skip(path: &std::ffi::OsStr, test: &str, lacking: &str) {
 /// True when this run's store can merge and fork; otherwise notes the
 /// skip on stderr and answers false, and the test returns.
 pub fn skip_unless_merge() -> bool {
-    let has = capabilities().merge;
-    if !has {
-        skipped("no merge");
-    }
-    has
+    unless_skipped(capabilities().merge, "no merge")
 }
 
 /// True when this run's store can read at an earlier version
 /// (`cursor_at_version`, `position_at_version`); otherwise notes the
 /// skip on stderr and answers false, and the test returns.
 pub fn skip_unless_history() -> bool {
-    let has = capabilities().history;
-    if !has {
-        skipped("no history");
-    }
-    has
+    unless_skipped(capabilities().history, "no history")
 }
 
 /// True when this run's store can save and load; otherwise notes the
 /// skip on stderr and answers false, and the test returns.
 pub fn skip_unless_persist() -> bool {
-    let has = capabilities().persist;
-    if !has {
-        skipped("no persist");
-    }
-    has
+    unless_skipped(capabilities().persist, "no persist")
 }
 
 /// True when this run's store takes saved changes: it saves the changes
@@ -222,11 +214,7 @@ pub fn skip_unless_persist() -> bool {
 /// `Unsupported` lacks it, and any other error fails the test.
 pub fn skip_unless_saved_changes() -> bool {
     static HAS: OnceLock<bool> = OnceLock::new();
-    let has = *HAS.get_or_init(takes_saved_changes);
-    if !has {
-        skipped("no saved changes");
-    }
-    has
+    unless_skipped(*HAS.get_or_init(takes_saved_changes), "no saved changes")
 }
 
 fn takes_saved_changes() -> bool {
@@ -258,11 +246,7 @@ fn takes_saved_changes() -> bool {
 /// false. Asked as [`skip_unless_saved_changes`] is.
 pub fn skip_unless_detached_merge() -> bool {
     static HAS: OnceLock<bool> = OnceLock::new();
-    let has = *HAS.get_or_init(merges_detached);
-    if !has {
-        skipped("no detached merge");
-    }
-    has
+    unless_skipped(*HAS.get_or_init(merges_detached), "no detached merge")
 }
 
 fn merges_detached() -> bool {
@@ -287,11 +271,10 @@ fn merges_detached() -> bool {
 /// the skip and answers false. For a test whose fixture is written in
 /// that store's own format.
 pub fn skip_unless_store(name: &str) -> bool {
-    let is = store_name() == name;
-    if !is {
-        skipped(&format!("the fixture is {name}'s own format"));
-    }
-    is
+    unless_skipped(
+        store_name() == name,
+        &format!("the fixture is {name}'s own format"),
+    )
 }
 
 crate::model::pub_for_internals_item! {

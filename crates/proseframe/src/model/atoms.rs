@@ -248,7 +248,6 @@ impl Document {
     ///
     /// The store's error when it cannot be read.
     #[cfg(any(test, feature = "internals"))]
-    #[cfg(any(test, feature = "internals"))]
     pub fn atoms_uncached(&self) -> Result<Vec<Atom>> {
         let ranges = crate::model::spans::SpanCache::rebuild(self.store.as_ref(), &self.schema)?
             .atom_ranges();

@@ -284,22 +284,6 @@ fn id_of(cached: Option<&ObjectId>) -> BlockId {
     BlockId(cached.cloned().unwrap_or_else(ObjectId::root))
 }
 
-#[cfg(feature = "internals")]
-impl Document {
-    /// The place at a flat position: in the paragraph whose text holds
-    /// it, a paragraph's end before the next one's start. For code moving
-    /// from flat positions to places.
-    pub fn place_at(&self, pos: usize) -> Place {
-        self.place_at_position(pos)
-    }
-
-    /// The range between two flat positions, as [`Self::place_at`] reads
-    /// each end.
-    pub fn range_at(&self, range: Range) -> TextRange {
-        self.range_at_positions(range)
-    }
-}
-
 impl Document {
     /// The block at `index` in document order, as a [`BlockRef`]: its id,
     /// and the places in its text. For code that holds a block's index
@@ -320,20 +304,30 @@ impl Document {
     /// The place's [`PlaceError`]: its paragraph gone, or changed since
     /// the place was read.
     pub fn position_of(&self, place: &Place) -> Result<usize, PlaceError> {
-        self.place_position(place)
+        let index = self.place_index(place)?;
+        Ok(self.cache.block_start(index) + 1 + place.offset)
     }
 
-    pub(crate) fn place_at_position(&self, pos: usize) -> Place {
-        let index = self.cache.block_index_at(pos.saturating_sub(1));
-        let (_, len) = self.cache.block_parts(index);
-        let text = self.cache.block_start(index) + 1;
-        self.place_in(index, pos.saturating_sub(text).min(len))
+    pub_for_internals_item! {
+        /// The place at a flat position: in the paragraph whose text holds
+        /// it, a paragraph's end before the next one's start. For code moving
+        /// from flat positions to places.
+        fn place_at(&self, pos: usize) -> Place {
+            let index = self.cache.block_index_at(pos.saturating_sub(1));
+            let (_, len) = self.cache.block_parts(index);
+            let text = self.cache.block_start(index) + 1;
+            self.place_in(index, pos.saturating_sub(text).min(len))
+        }
     }
 
-    pub(crate) fn range_at_positions(&self, range: Range) -> TextRange {
-        TextRange {
-            start: self.place_at_position(range.start),
-            end: self.place_at_position(range.end),
+    pub_for_internals_item! {
+        /// The range between two flat positions, as [`Self::place_at`] reads
+        /// each end.
+        fn range_at(&self, range: Range) -> TextRange {
+            TextRange {
+                start: self.place_at(range.start),
+                end: self.place_at(range.end),
+            }
         }
     }
 
@@ -404,14 +398,9 @@ impl Document {
         Ok(index)
     }
 
-    pub(crate) fn place_position(&self, place: &Place) -> Result<usize, PlaceError> {
-        let index = self.place_index(place)?;
-        Ok(self.cache.block_start(index) + 1 + place.offset)
-    }
-
     pub(crate) fn range_positions(&self, range: &TextRange) -> Result<Range, PlaceError> {
-        let start = self.place_position(&range.start)?;
-        let end = self.place_position(&range.end)?;
+        let start = self.position_of(&range.start)?;
+        let end = self.position_of(&range.end)?;
         if start > end {
             return Err(PlaceError::Reversed {
                 start: range.start.block.clone(),
@@ -456,7 +445,7 @@ impl Document {
     }
 
     pub(crate) fn range_between(&self, a: &Place, b: &Place) -> Result<TextRange, PlaceError> {
-        let (start, end) = if self.place_position(a)? <= self.place_position(b)? {
+        let (start, end) = if self.position_of(a)? <= self.position_of(b)? {
             (a, b)
         } else {
             (b, a)
@@ -509,14 +498,14 @@ impl Document {
     }
 
     pub(crate) fn marks_at_place(&self, place: &Place) -> Result<BTreeSet<Mark>, PlaceError> {
-        Ok(self.marks_at(self.place_position(place)?))
+        Ok(self.marks_at(self.position_of(place)?))
     }
 
     pub(crate) fn annotations_at_place(
         &self,
         place: &Place,
     ) -> Result<Vec<InstanceId>, PlaceError> {
-        Ok(self.annotations_at(self.place_position(place)?))
+        Ok(self.annotations_at(self.position_of(place)?))
     }
 }
 

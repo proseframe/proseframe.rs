@@ -404,7 +404,7 @@ mod carried {
     impl Sealed for Place {
         fn carry(&self, edit: &super::Edit<'_>) -> Result<Place, PlaceError> {
             let pos = edit.position(self)?;
-            Ok(edit.doc().place_at_position(pos))
+            Ok(edit.doc().place_at(pos))
         }
     }
 
@@ -634,7 +634,7 @@ macro_rules! place_reads {
             /// text is now.
             pub fn saved_range(&self, name: &str) -> Option<TextRange> {
                 let doc = self.places();
-                doc.saved_range(name).map(|r| doc.range_at_positions(r))
+                doc.saved_range(name).map(|r| doc.range_at(r))
             }
 
             /// Every saved range, by name.
@@ -642,7 +642,7 @@ macro_rules! place_reads {
                 let doc = self.places();
                 doc.saved_ranges()
                     .into_iter()
-                    .map(|(name, r)| (name, doc.range_at_positions(r)))
+                    .map(|(name, r)| (name, doc.range_at(r)))
                     .collect()
             }
 
@@ -705,8 +705,7 @@ macro_rules! place_reads {
             /// container.
             pub fn inline_range(&self, id: &InstanceId) -> Option<TextRange> {
                 let doc = self.places();
-                doc.inline(id)
-                    .map(|node| doc.range_at_positions(node.range()))
+                doc.inline(id).map(|node| doc.range_at(node.range()))
             }
 
             /// The place a selection end stands at
@@ -715,7 +714,7 @@ macro_rules! place_reads {
             /// selection. An end's offset into a drawn run is no part of a
             /// place: the place is where the run is drawn.
             pub fn place_of_end(&self, end: &TextEnd) -> Place {
-                self.places().place_at_position(end.pos)
+                self.places().place_at(end.pos)
             }
         }
     };
@@ -747,7 +746,7 @@ impl<'a> Edit<'a> {
     }
 
     fn position(&self, place: &Place) -> Result<usize, PlaceError> {
-        let refused = match self.doc().place_position(place) {
+        let refused = match self.doc().position_of(place) {
             Ok(pos) => return Ok(pos),
             Err(e @ (PlaceError::Changed { .. } | PlaceError::Gone { .. })) => e,
             Err(e) => return Err(e),
@@ -834,7 +833,7 @@ impl<'a> Edit<'a> {
     }
 
     fn range_at(&self, start: usize, end: usize) -> TextRange {
-        self.doc().range_at_positions(Range::new(start, end))
+        self.doc().range_at(Range::new(start, end))
     }
 
     /// A place or a range as this edit's writes so far moved it: where it
@@ -872,7 +871,7 @@ impl<'a> Edit<'a> {
     pub fn delete(&mut self, range: &TextRange) -> Result<Place, Error> {
         let r = self.positions(range)?;
         self.written(r.start, r.len(), false, None, |ed| ed.doc.delete(r))?;
-        Ok(self.doc().place_at_position(r.start))
+        Ok(self.doc().place_at(r.start))
     }
 
     /// Replace `range` with `text`, and answer where the new text went.
@@ -976,7 +975,7 @@ impl<'a> Edit<'a> {
         let index = self.block_index(block)?;
         let marker = self.doc().cache.block_start(index);
         self.written(marker, 1, false, None, |ed| ed.doc.join_block(marker))?;
-        Ok(self.doc().place_at_position(marker))
+        Ok(self.doc().place_at(marker))
     }
 
     /// Give `block` a new type, parents and attributes. Its text and every
@@ -1734,7 +1733,7 @@ mod tests {
         BLOCKS_VISITED_BY_ID.with(|n| n.set(0));
         doc.read(|r| {
             for place in places {
-                r.place_position(place).unwrap();
+                r.position_of(place).unwrap();
             }
         })
         .unwrap();

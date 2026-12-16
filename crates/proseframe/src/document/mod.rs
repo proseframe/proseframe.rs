@@ -680,7 +680,7 @@ impl<B: Backend> Document<B> {
     pub fn watch(&self) -> Result<Watch, Error> {
         let editor = self.shared.editor.try_borrow().map_err(|_| Error::Busy)?;
         Ok(Watch {
-            mark: editor.document().record_mark(),
+            mark: editor.document().change_mark(),
         })
     }
 
@@ -700,7 +700,7 @@ impl<B: Backend> Document<B> {
         let editor = self.shared.editor.try_borrow().map_err(|_| Error::Busy)?;
         let doc = editor.document();
         let changed = observe::changed_since(doc, watch.mark);
-        watch.mark = doc.record_mark();
+        watch.mark = doc.change_mark();
         Ok(changed)
     }
 

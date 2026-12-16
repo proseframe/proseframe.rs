@@ -1508,13 +1508,6 @@ impl Document {
         /// # Errors
         ///
         /// The store's error when the rollback fails; the group is closed either way.
-        #[cfg_attr(
-            feature = "internals",
-            expect(
-                clippy::missing_panics_doc,
-                reason = "the expects state invariants of the undo stack; no argument reaches them"
-            )
-        )]
         fn cancel_undo_group(&mut self) -> Result<bool> {
             let Some(g) = self.undo.group.as_mut() else {
                 return Ok(false);

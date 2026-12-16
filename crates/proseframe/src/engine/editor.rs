@@ -1014,7 +1014,7 @@ impl Editor {
                 annotation: annotation.clone(),
             },
             Placed::MoveTo { place, extend } => Command::MoveTo {
-                pos: doc.place_position(place)?,
+                pos: doc.position_of(place)?,
                 extend: *extend,
             },
             Placed::SelectNode { place, level } => {
@@ -1031,7 +1031,7 @@ impl Editor {
                 }
             }
             Placed::SelectUnit { place, unit } => Command::SelectUnit {
-                pos: doc.place_position(place)?,
+                pos: doc.position_of(place)?,
                 unit: *unit,
             },
         })

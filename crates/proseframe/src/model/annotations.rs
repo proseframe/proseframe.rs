@@ -428,7 +428,6 @@ impl Document {
     ///
     /// The store's error when it cannot be read.
     #[cfg(any(test, feature = "internals"))]
-    #[cfg(any(test, feature = "internals"))]
     pub fn annotations_uncached(&self) -> Result<Vec<Annotated>> {
         let ranges = Self::range_instances_of(&crate::model::spans::SpanCache::rebuild(
             self.store.as_ref(),

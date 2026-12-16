@@ -545,58 +545,29 @@ struct IdIndex {
     map: Option<HashMap<ObjectId, usize>>,
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static BLOCKS_VISITED_BY_ID: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+macro_rules! counters {
+    ($($counter:ident counted by $note:ident),*) => {$(
+        #[cfg(test)]
+        thread_local! {
+            pub(crate) static $counter: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+
+        #[cfg(test)]
+        fn $note(n: usize) {
+            $counter.with(|count| count.set(count.get() + n));
+        }
+
+        #[cfg(not(test))]
+        fn $note(_: usize) {}
+    )*};
 }
 
-#[cfg(test)]
-fn visited_by_id(n: usize) {
-    BLOCKS_VISITED_BY_ID.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn visited_by_id(_: usize) {}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static RUNS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn runs_read(n: usize) {
-    RUNS_READ.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn runs_read(_: usize) {}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static RUNS_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn runs_walked(n: usize) {
-    RUNS_WALKED.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn runs_walked(_: usize) {}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static INSTANCES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn instances_read(n: usize) {
-    INSTANCES_READ.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn instances_read(_: usize) {}
+counters!(
+    BLOCKS_VISITED_BY_ID counted by visited_by_id,
+    RUNS_READ counted by runs_read,
+    RUNS_WALKED counted by runs_walked,
+    INSTANCES_READ counted by instances_read
+);
 
 #[derive(Debug)]
 pub(crate) struct SpanCache {
@@ -1623,7 +1594,6 @@ impl Document {
     ///
     /// The store's error when it cannot be read.
     #[cfg(any(test, feature = "internals"))]
-    #[cfg(any(test, feature = "internals"))]
     pub fn spans_uncached(&self) -> Result<Vec<Span>> {
         Ok(SpanCache::rebuild(self.store.as_ref(), &self.schema)?.spans())
     }
@@ -1635,7 +1605,6 @@ impl Document {
     /// # Errors
     ///
     /// [`ModelError::Invariant`] naming the first difference.
-    #[cfg(any(test, feature = "internals"))]
     #[cfg(any(test, feature = "internals"))]
     pub fn verify_cache(&self) -> Result<()> {
         let fresh = SpanCache::rebuild(self.store.as_ref(), &self.schema)?;

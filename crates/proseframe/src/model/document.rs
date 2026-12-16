@@ -304,13 +304,6 @@ impl Document {
 
     pub_for_internals_item! {
         /// [`Self::in_memory`] under `schema`.
-        #[cfg_attr(
-            feature = "internals",
-            expect(
-                clippy::missing_panics_doc,
-                reason = "the expects state invariants of a fresh store; no argument reaches them"
-            )
-        )]
         fn in_memory_with_schema(schema: Schema) -> Document {
             Document::with_store(Box::new(MemoryStore::new()), schema)
                 .expect("a fresh in-memory store takes the document's layout")
@@ -1186,65 +1179,53 @@ impl Document {
         }
     }
 
-    /// The changes recorded since the last call, oldest first.
-    ///
-    /// Taking them does not hide them from a reader that keeps its own
-    /// place ([`Self::changes_since`]): the engine takes every command's
-    /// for its outcome, and the view still sees them. Proseframe 0.3 reads
-    /// changes through [`crate::Document::watch`] and
-    /// [`crate::Document::changed`], by block id.
-    #[cfg(feature = "internals")]
-    pub fn take_changes(&mut self) -> Vec<Change> {
-        self.take_records()
-    }
-
-    #[cfg(not(feature = "internals"))]
-    pub(crate) fn take_changes(&mut self) -> Vec<Change> {
-        self.take_records()
+    pub_for_internals_item! {
+        /// The changes recorded since the last call, oldest first.
+        ///
+        /// Taking them does not hide them from a reader that keeps its own
+        /// place ([`Self::changes_since`]): the engine takes every command's
+        /// for its outcome, and the view still sees them. Proseframe 0.3 reads
+        /// changes through [`crate::Document::watch`] and
+        /// [`crate::Document::changed`], by block id.
+        fn take_changes(&mut self) -> Vec<Change> {
+            let from = (self.changes_taken - self.changes_first) as usize;
+            let taken = self.changes[from..].to_vec();
+            self.changes_taken = self.change_mark().count;
+            self.trim_changes();
+            taken
+        }
     }
 
     /// True when changes are waiting to be taken.
     #[cfg(feature = "internals")]
     pub fn has_changes(&self) -> bool {
-        self.changes_taken < self.record_mark().count
+        self.changes_taken < self.change_mark().count
     }
 
-    /// The place after every change recorded so far: what
-    /// [`Self::changes_since`] reads on from.
-    #[cfg(feature = "internals")]
-    pub fn change_mark(&self) -> ChangeMark {
-        self.record_mark()
+    pub_for_internals_item! {
+        /// The place after every change recorded so far: what
+        /// [`Self::changes_since`] reads on from.
+        fn change_mark(&self) -> ChangeMark {
+            ChangeMark {
+                log: self.change_log,
+                count: self.changes_first + self.changes.len() as u64,
+            }
+        }
     }
 
-    #[cfg(not(feature = "internals"))]
-    pub(crate) fn change_mark(&self) -> ChangeMark {
-        self.record_mark()
-    }
-
-    /// Every change recorded after `mark`, oldest first, whoever took them
-    /// ([`Self::take_changes`]): an edit through the engine, a direct one, a
-    /// merge, an undo.
-    ///
-    /// `None` when they can no longer be told: `mark` was taken on another
-    /// document, or so long ago that the records after it are gone (the
-    /// last 1024 taken are kept). A reader then starts over from what the
-    /// document holds.
-    #[cfg(feature = "internals")]
-    pub fn changes_since(&self, mark: ChangeMark) -> Option<&[Change]> {
-        self.records_since(mark)
-    }
-
-    #[cfg(not(feature = "internals"))]
-    pub(crate) fn changes_since(&self, mark: ChangeMark) -> Option<&[Change]> {
-        self.records_since(mark)
-    }
-
-    fn take_records(&mut self) -> Vec<Change> {
-        let from = (self.changes_taken - self.changes_first) as usize;
-        let taken = self.changes[from..].to_vec();
-        self.changes_taken = self.record_mark().count;
-        self.trim_changes();
-        taken
+    pub_for_internals_item! {
+        /// Every change recorded after `mark`, oldest first, whoever took them
+        /// ([`Self::take_changes`]): an edit through the engine, a direct one, a
+        /// merge, an undo.
+        ///
+        /// `None` when they can no longer be told: `mark` was taken on another
+        /// document, or so long ago that the records after it are gone (the
+        /// last 1024 taken are kept). A reader then starts over from what the
+        /// document holds.
+        fn changes_since(&self, mark: ChangeMark) -> Option<&[Change]> {
+            let from = self.record_index(mark)?;
+            self.changes.get(from..)
+        }
     }
 
     /// Which state the document is in. Two stamps are equal only when
@@ -1259,24 +1240,12 @@ impl Document {
     /// [`BlockCache`](crate::engine::block_cache::BlockCache) instead, or
     /// reads the handle's change feed ([`crate::Document::watch`]).
     pub fn stamp(&self) -> Stamp {
-        let mark = self.record_mark();
+        let mark = self.change_mark();
         Stamp {
             log: mark.log,
             count: mark.count,
             writes: self.undo.writes,
         }
-    }
-
-    pub(crate) fn record_mark(&self) -> ChangeMark {
-        ChangeMark {
-            log: self.change_log,
-            count: self.changes_first + self.changes.len() as u64,
-        }
-    }
-
-    fn records_since(&self, mark: ChangeMark) -> Option<&[Change]> {
-        let from = self.record_index(mark)?;
-        self.changes.get(from..)
     }
 
     pub(crate) fn touches_since(
@@ -1371,7 +1340,7 @@ impl Document {
     }
 
     fn trim_changes(&mut self) {
-        let end = self.record_mark().count;
+        let end = self.change_mark().count;
         let keep_from = self
             .changes_taken
             .min(end.saturating_sub(CHANGES_KEPT as u64));

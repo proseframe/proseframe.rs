@@ -117,13 +117,9 @@ macro_rules! pub_for_internals {
         $(#[$attr:meta])*
         fn $name:ident $(<$($lt:lifetime),+>)? ($($args:tt)*) $(-> $ret:ty)? $body:block
     )*) => {$(
-        #[cfg(feature = "internals")]
-        #[allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
-        $(#[$attr])*
-        pub fn $name $(<$($lt),+>)? ($($args)*) $(-> $ret)? $body
-        #[cfg(not(feature = "internals"))]
-        $(#[$attr])*
-        pub(crate) fn $name $(<$($lt),+>)? ($($args)*) $(-> $ret)? $body
+        $crate::model::pub_for_internals_item! {
+            $(#[$attr])* fn $name $(<$($lt),+>)? ($($args)*) $(-> $ret)? $body
+        }
     )*};
 }
 #[allow(
@@ -133,31 +129,28 @@ macro_rules! pub_for_internals {
 pub(crate) use pub_for_internals;
 
 macro_rules! pub_for_internals_item {
-    ($(#[$attr:meta])* $(pub)? fn $($item:tt)+) => {
+    ([$(#[$public:meta])*] [$(#[$crate_only:meta])*] $(#[$attr:meta])* pub $($item:tt)+) => {
         #[cfg(feature = "internals")]
-        $(#[$attr])*
-        pub fn $($item)+
-        #[cfg(not(feature = "internals"))]
-        #[allow(dead_code, reason = "a write or a constructor that only suites outside the crate call")]
-        $(#[$attr])*
-        pub(crate) fn $($item)+
-    };
-    ($(#[$attr:meta])* pub use $($item:tt)+) => {
-        #[cfg(feature = "internals")]
-        $(#[$attr])*
-        pub use $($item)+
-        #[cfg(not(feature = "internals"))]
-        $(#[$attr])*
-        pub(crate) use $($item)+
-    };
-    ($(#[$attr:meta])* pub $($item:tt)+) => {
-        #[cfg(feature = "internals")]
-        #[allow(missing_docs)]
+        $(#[$public])*
         $(#[$attr])*
         pub $($item)+
         #[cfg(not(feature = "internals"))]
+        $(#[$crate_only])*
         $(#[$attr])*
         pub(crate) $($item)+
+    };
+    ($(#[$attr:meta])* $(pub)? fn $($item:tt)+) => {
+        $crate::model::pub_for_internals_item! {
+            [#[allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]]
+            [#[allow(dead_code, reason = "a write or a constructor that only suites outside the crate call")]]
+            $(#[$attr])* pub fn $($item)+
+        }
+    };
+    ($(#[$attr:meta])* pub use $($item:tt)+) => {
+        $crate::model::pub_for_internals_item! { [] [] $(#[$attr])* pub use $($item)+ }
+    };
+    ($(#[$attr:meta])* pub $($item:tt)+) => {
+        $crate::model::pub_for_internals_item! { [#[allow(missing_docs)]] [] $(#[$attr])* pub $($item)+ }
     };
 }
 #[allow(
@@ -165,51 +158,6 @@ macro_rules! pub_for_internals_item {
     reason = "the layers above the model reach it by path; the model alone does not"
 )]
 pub(crate) use pub_for_internals_item;
-
-#[allow(
-    unused_macros,
-    reason = "only the GPUI front end's headless reads use it"
-)]
-macro_rules! pub_for_testing {
-    ($(
-        $(#[$attr:meta])*
-        fn $name:ident $(<$($lt:lifetime),+>)? ($($args:tt)*) $(-> $ret:ty)? $body:block
-    )*) => {$(
-        #[cfg(feature = "testing")]
-        #[allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
-        $(#[$attr])*
-        pub fn $name $(<$($lt),+>)? ($($args)*) $(-> $ret)? $body
-        #[cfg(not(feature = "testing"))]
-        $(#[$attr])*
-        pub(crate) fn $name $(<$($lt),+>)? ($($args)*) $(-> $ret)? $body
-    )*};
-}
-#[allow(
-    unused_imports,
-    reason = "a headless view read; with no front end built, nothing uses it"
-)]
-pub(crate) use pub_for_testing;
-
-#[allow(
-    unused_macros,
-    reason = "only the GPUI front end's headless reads use it"
-)]
-macro_rules! pub_for_testing_item {
-    ($(#[$attr:meta])* pub $($item:tt)+) => {
-        #[cfg(feature = "testing")]
-        #[allow(missing_docs)]
-        $(#[$attr])*
-        pub $($item)+
-        #[cfg(not(feature = "testing"))]
-        $(#[$attr])*
-        pub(crate) $($item)+
-    };
-}
-#[allow(
-    unused_imports,
-    reason = "a headless view read; with no front end built, nothing uses it"
-)]
-pub(crate) use pub_for_testing_item;
 
 mod align;
 pub mod annotations;
@@ -344,13 +292,6 @@ mod automerge_constructors {
         pub_for_internals_item! {
             /// A fresh document on an Automerge store under `schema`: a
             /// single empty block of the schema's default type and a new id.
-            #[cfg_attr(
-                feature = "internals",
-                expect(
-                    clippy::missing_panics_doc,
-                    reason = "the expects state invariants of a fresh store; no argument reaches them"
-                )
-            )]
             fn with_schema(schema: Schema) -> Document {
                 Document::with_store(Box::new(AutomergeStore::new()), schema)
                     .expect("a fresh document has the expected shape")
