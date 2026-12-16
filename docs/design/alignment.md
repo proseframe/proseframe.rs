@@ -81,7 +81,7 @@ Checked in the code on this branch.
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: the layout asks `Shaper::shape` for each row or word with no wrap limit (`view/layout/aligned.rs`) |
 | GPUI front end | none: `paint_block_text` already adds `line_left` (`gpui/glyphs.rs`) |
 | egui front end | none: the toolkit seam already adds `line_left` (`view/seam/toolkit.rs`) |
-| Cosmic renderer | none: `SkiaHooks::text` already adds `line_left` (`proseframe-cosmic/src/hooks.rs`) |
+| Cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs` (extensions) | core: walks each paint line of a row (`view/glyphs.rs`) |
 | Reflow motion | one term: a glyph's line is the line it came from (`view/reflow/motion.rs`) |
 | A third-party front end | none, if it paints every paint line at `line_left`; it must not assume one paint line per row (`docs/integrations/write-a-front-end.md`) |

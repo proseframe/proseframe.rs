@@ -96,7 +96,7 @@ moving block's shadow is not drawn.
 | `Shaper` implementors | `face` is optional; without it skip-ink draws the line whole; without the `skip-ink` feature the view never asks | `view/shaper.rs` |
 | GPUI | with the `skip-ink` feature, `face` answers from the bytes `register_fonts` was handed, which it then keeps in a process-wide list (without it, nothing is kept); `GpuiSurface` and `ElementHooks` draw a shadow glyph by glyph (`paint_block_shadow`) | `gpui/fonts.rs`, `gpui/shaper.rs`, `gpui/toolkit.rs`, `gpui/glyphs.rs` |
 | egui | no `face`: its glyphs do not name themselves (`GlyphDetail::PositionsOnly`), so skip-ink draws the line whole; draws a shadow by copying each glyph's quad from the galley mesh | `egui/toolkit.rs` |
-| cosmic (`proseframe-cosmic`) | `face` from its registry; `SkiaHooks::text_shadow` blits the run's glyphs | `proseframe-cosmic/src/{shaper,hooks,painter}.rs` |
+| cosmic (`proseframe-cosmic`) | `face` from its registry; `SkiaSurface` blits the run's glyphs for `Glyphs::Shadow` | `proseframe-cosmic/src/{shaper,surface}.rs` |
 | A toolkit outside the crate (`Surface`) | a match on `Glyphs` without a wildcard arm must add `Shadow` | `view/seam/toolkit.rs` |
 | Code that matches `Step` without a wildcard arm | must add `Polyline` and `Shadow` (three tests in the crate did) | `view/paint.rs` |
 | Dependencies | `skrifa` 0.40 (pure Rust, the version `annotate` already builds), optional, behind the `skip-ink` feature; the feature is in `ci/checks.sh`'s feature lists, `crates/check-deps.sh` and `crates/check-layering.sh` beside `hyphenation` | `crates/proseframe/Cargo.toml` |

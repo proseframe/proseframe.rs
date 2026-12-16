@@ -97,7 +97,7 @@ Checked in the code on this branch.
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: they never see the hang |
 | GPUI front end | none: it paints each paint line at `line_left`, which now gives the hang |
 | egui front end | none: it paints through the toolkit seam, which adds `line_left` |
-| Cosmic renderer | none: `SkiaHooks::text` adds `line_left` |
+| Cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs` (reflow motion, extensions) | none: it adds `line_left` |
 | A node view | none unless it hangs. A view that builds `Insets` with a struct literal adds `..Insets::ZERO` (Proseframe's own `QuoteView` already did); `Insets::new` and `Insets::all` are unchanged |
 | A third-party front end | none beyond adding `line_left`, which it already does for the first-line indent |

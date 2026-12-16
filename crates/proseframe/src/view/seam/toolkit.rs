@@ -221,8 +221,10 @@ impl<'a> BlockText<'a> {
         }
     }
 
-    #[allow(dead_code, reason = "the GPUI surface reads it")]
-    pub(crate) fn layout(&self) -> &'a BlockLayout {
+    /// The block's layout: what a toolkit reads beside [`BlockText::lines`]
+    /// to find a [`Glyphs::Shadow`]'s glyphs by their bytes
+    /// ([`BlockLayout::paint`]'s start bytes, [`BlockLayout::atom_bytes`]).
+    pub fn layout(&self) -> &'a BlockLayout {
         self.layout
     }
 

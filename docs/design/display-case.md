@@ -63,7 +63,7 @@ Checked in the code on this branch.
 | GPUI fork | none |
 | GPUI front end | none: it paints paint lines as shaped, and finds a shadow's glyphs and their inks through `row_glyphs` (`gpui/glyphs.rs`), which maps bytes back |
 | egui front end | a shadow's glyphs are found by mapping each glyph's shaped byte through `atom_bytes` (`egui/toolkit.rs`); before, a shadow after an inline atom fell on the wrong glyphs too |
-| Cosmic renderer | the same (`proseframe-cosmic/src/painter.rs`, `hooks.rs`) |
+| Cosmic renderer | the same (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs` (extensions) | core: a character may have several glyphs (`view/glyphs.rs`) |
 | Reflow motion, accessibility, find, copy | none: they key glyphs by byte and cluster, and read the document's text |
 | A third-party front end | none, if it paints paint lines as shaped; one that compares a shaped glyph's byte with the block's text maps it through `BlockLayout::atom_bytes`, as inline atoms already required |

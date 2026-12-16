@@ -75,7 +75,7 @@ Checked in the code on this branch.
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: they never see the indent |
 | GPUI front end | one term: `paint_block_text` adds `line_left` (`gpui/glyphs.rs`) |
 | egui front end | none of its own: it paints through the toolkit seam, which adds `line_left` (`view/seam/toolkit.rs`) |
-| Cosmic renderer | one term in `SkiaHooks::text` (`proseframe-cosmic/src/hooks.rs`) |
+| Cosmic renderer | none: `BlockText::lines` adds `line_left` and `SkiaSurface` paints there (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs` (reflow motion, extensions) | one term (`view/glyphs.rs`) |
 | A third-party front end | add `line_left` where it paints a paint line (`docs/integrations/write-a-front-end.md`) |
 

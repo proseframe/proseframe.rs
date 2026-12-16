@@ -86,7 +86,7 @@ Checked in the code on this branch.
 | GPUI fork | none |
 | GPUI front end | none: `paint_block_text` paints each paint line with its own wrap at `line_left`, `TextAlign::Left` and no width (`gpui/glyphs.rs:302`) |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:228`) |
-| Cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:67`) |
+| Cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs`, reflow motion, accessibility | none: they read the fragments and paint lines |
 | A third-party front end | none, if it paints each paint line with the wrap it was shaped with; it must not wrap a paint line again at the column width |
 

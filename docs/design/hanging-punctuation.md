@@ -91,7 +91,7 @@ Checked in the code on this branch.
 | GPUI fork | none |
 | GPUI front end | none: `paint_block_text` paints at `line_left` (`gpui/glyphs.rs:350`) |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:240`) |
-| Cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:79`) |
+| Cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs`, reflow motion, accessibility | none: `row_glyphs` adds `line_left` (`view/glyphs.rs:127`); the rest read `xs` |
 | A third-party front end | none beyond painting at `line_left`, which the first-line indent already asks |
 

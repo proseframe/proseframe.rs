@@ -336,11 +336,16 @@ impl TestHost {
         };
         let frame = self.prepare().frame;
         let mut surface = Recording::new(*self.layout.theme());
-        crate::view::seam::paint_image(
+        let scene = crate::view::seam::Scene {
+            frame,
+            origin: transform.translate,
+            shaper: self.shaper.as_ref(),
+        };
+        crate::view::seam::draw_image(
             &image,
-            (frame, transform.translate, transform.opacity),
+            transform.opacity,
+            scene,
             self.layout.typography(),
-            self.shaper.as_ref(),
             &mut surface,
         );
         Ok(surface.into_log())

@@ -110,3 +110,4 @@ pub use crate::view::paint::{
 };
 #[cfg(feature = "internals")]
 pub use crate::view::paint::{atom_cell, marker_gap, quote_bar};
+pub use crate::view::seam::{Scene, draw, draw_image, draw_part};

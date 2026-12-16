@@ -153,8 +153,8 @@
 //! - [`Bound::prepare`] lays out one frame, and [`Bound::prepare_settled`]
 //!   repeats it until the scroll stops moving, for one still image;
 //!   [`Bound::place`] says where document `(0, 0)` goes.
-//! - [`paint::run`] draws the prepared frame through an
-//!   [`crate::extension::Painter`] and [`paint::Hooks`].
+//! - [`paint::draw`] draws the prepared frame's steps onto a [`Surface`],
+//!   placed and shaped as its [`paint::Scene`] says.
 //! - The shaping helpers ([`shaper`]), the accessibility runs ([`a11y`]),
 //!   the input method's UTF-16 arithmetic ([`ime`]) and the clipboard's
 //!   payloads ([`clipboard`]), which a toolkit's own protocols convert

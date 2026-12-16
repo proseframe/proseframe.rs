@@ -2,7 +2,8 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::time::Duration;
 
-use proseframe::adapter::front_end::{Bound, FrontEnd, Mount, paint};
+use proseframe::adapter::front_end::paint::{self, Scene};
+use proseframe::adapter::front_end::{Bound, FrontEnd, Mount};
 use proseframe::document::Feature;
 use proseframe::extension::frame;
 use proseframe::extension::layout::DocumentLayout;
@@ -11,9 +12,8 @@ use proseframe::view::theme::Theme;
 use tiny_skia::Pixmap;
 
 use crate::documents::{Kept, adopt};
-use crate::hooks::SkiaHooks;
-use crate::painter::SkiaPainter;
 use crate::shaper::CosmicShaper;
+use crate::surface::SkiaSurface;
 
 pub struct Surface {
     doc: proseframe::Document<Kept>,
@@ -89,23 +89,20 @@ impl Surface {
             let origin = bound.place((0.0, 0.0), size.0, prepared.viewport);
             (prepared, origin)
         });
-        let mut painter = SkiaPainter::new(
-            self.size,
-            self.core.scale(),
-            origin,
-            prepared.frame,
-            prepared.blocks.clone(),
-            shaper,
-        );
         let theme = self.core.theme();
+        let mut canvas = SkiaSurface::new(self.size, self.core.scale(), theme, Rc::clone(&shaper));
         let caret_visible = self.core.is_focused() && self.core.blink().phase(self.elapsed);
         let mut parts = self
             .core
             .paint_parts(&self.layout, &prepared.annotations, true);
         parts.caret_visible = caret_visible;
-        let mut hooks = SkiaHooks { theme, parts };
-        paint::run(&prepared.steps, &mut painter, &mut hooks);
-        painter.finish()
+        let scene = Scene {
+            frame: prepared.frame,
+            origin,
+            shaper: shaper.as_ref(),
+        };
+        paint::draw(&prepared.steps, &prepared.blocks, scene, parts, &mut canvas);
+        canvas.finish()
     }
 
     pub fn write_png(&mut self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {

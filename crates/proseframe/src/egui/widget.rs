@@ -996,13 +996,12 @@ impl EditorWidget {
         ));
         frame.theme = self.view.front_end().theme();
         let mut surface = EguiSurface::new(painter.clone()).transformed(transform);
-        crate::view::seam::paint_image(
-            &image,
-            (frame, (0.0, 0.0), opacity),
-            self.view.typography(),
-            &shaper,
-            &mut surface,
-        );
+        let scene = crate::view::seam::Scene {
+            frame,
+            origin: (0.0, 0.0),
+            shaper: &shaper,
+        };
+        crate::view::seam::draw_image(&image, opacity, scene, self.view.typography(), &mut surface);
         Ok(())
     }
 

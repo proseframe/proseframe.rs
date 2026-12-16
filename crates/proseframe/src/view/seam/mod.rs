@@ -13,10 +13,9 @@ use crate::view::a11y::TextRunNode;
 pub(crate) use doors::Board;
 pub(crate) use doors::Seam;
 pub use doors::{A11yAction, Accessible, Framed, Response};
-#[allow(unused_imports, reason = "the GPUI and egui image paths use it")]
-pub(crate) use paint::paint_image;
 #[allow(unused_imports, reason = "the GPUI adapter uses them")]
 pub(crate) use paint::{Painting, Piece};
+pub use paint::{Scene, draw, draw_image, draw_part};
 #[cfg(any(test, feature = "testing"))]
 pub use recording::Drawn;
 #[cfg(any(test, feature = "testing"))]

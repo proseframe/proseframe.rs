@@ -106,7 +106,7 @@ Checked in the code on this branch.
 | GPUI fork | none |
 | GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/glyphs.rs:303`), the hyphen inside it |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:228`) |
-| Cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:67`) |
+| Cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs` (extensions) | core: a glyph past its row's last character is that character's (`view/glyphs.rs`, `RowGlyphs::byte`) |
 | Reflow motion, accessibility, find, copy | none: they read fragments, glyphs and the document text |
 | A third-party front end | none, if it paints every paint line as it was shaped; a paint line may draw one glyph past its row's text |

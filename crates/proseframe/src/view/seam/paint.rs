@@ -409,15 +409,89 @@ impl Hooks for SeamHooks<'_> {
     }
 }
 
-#[allow(dead_code, reason = "the GPUI and egui image paths call it")]
-pub(crate) fn paint_image(
-    image: &crate::view::layout::NodeImage,
-    (frame, origin, opacity): (Frame, (f32, f32), f32),
-    typography: &Typography,
-    shaper: &dyn Shaper,
+/// Where a frame is drawn onto a [`Surface`], beside its steps and the
+/// blocks they name: the frame's facts, the toolkit's coordinates of
+/// document-space `(0, 0)`, and the shaper that shaped the blocks (labels
+/// are shaped with it as they are drawn).
+#[derive(Clone, Copy)]
+pub struct Scene<'a> {
+    /// The frame being painted ([`crate::extension::frame::Prepared::frame`]).
+    pub frame: Frame,
+    /// The toolkit's coordinates of document-space `(0, 0)`
+    /// ([`crate::adapter::front_end::Bound::place`]).
+    pub origin: (f32, f32),
+    /// The toolkit's shaper.
+    pub shaper: &'a dyn Shaper,
+}
+
+impl std::fmt::Debug for Scene<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scene")
+            .field("frame", &self.frame)
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Draw one frame's `steps` onto `surface`, in order: what the view owns
+/// through the surface's verbs, and every renderer, node view, inline view
+/// and extension through an [`crate::extension::Painter`] over it.
+/// `blocks` are what the steps' `exposed` indices name
+/// ([`crate::extension::frame::Prepared::blocks`]). Answers whether
+/// anything drawn asked for another frame
+/// ([`crate::extension::Painter::request_animation_frame`]).
+pub fn draw(
+    steps: &[Step],
+    blocks: &[Exposed],
+    scene: Scene<'_>,
+    parts: PaintParts<'_>,
     surface: &mut dyn Surface,
-) {
-    let mut painter = SeamPainter::new(surface, frame, origin, image.blocks(), shaper);
+) -> bool {
+    let mut painter = SeamPainter::new(surface, scene.frame, scene.origin, blocks, scene.shaper);
+    let mut hooks = SeamHooks {
+        parts,
+        shaper: scene.shaper,
+        blocks,
+    };
+    paint::run(steps, &mut painter, &mut hooks);
+    painter.animate
+}
+
+/// Draw one of the frame's [`paint::parts`] onto `surface`, as [`draw`]
+/// draws the whole list. Painting the parts in order draws exactly what
+/// [`draw`] draws.
+pub fn draw_part(
+    steps: &[Step],
+    part: &Part,
+    blocks: &[Exposed],
+    scene: Scene<'_>,
+    parts: PaintParts<'_>,
+    surface: &mut dyn Surface,
+) -> bool {
+    let mut painter = SeamPainter::new(surface, scene.frame, scene.origin, blocks, scene.shaper);
+    let mut hooks = SeamHooks {
+        parts,
+        shaper: scene.shaper,
+        blocks,
+    };
+    paint::run_part(steps, part, &mut painter, &mut hooks);
+    painter.animate
+}
+
+/// Draw a node's image ([`crate::extension::layout::NodeImage`]) onto
+/// `surface` at `opacity`, node-local `(0, 0)` at the scene's origin: its
+/// steps faded below 1, nothing at 0, with its own blocks and nodes and no
+/// extension. A scale or a rotation is the toolkit's to apply around this
+/// ([`paint::ImageTransform`]).
+pub fn draw_image(
+    image: &crate::view::layout::NodeImage,
+    opacity: f32,
+    scene: Scene<'_>,
+    typography: &Typography,
+    surface: &mut dyn Surface,
+) -> bool {
+    let blocks = image.blocks();
+    let mut painter = SeamPainter::new(surface, scene.frame, scene.origin, blocks, scene.shaper);
     let mut no_extensions: Vec<Box<dyn Extension>> = Vec::new();
     let mut hooks = SeamHooks {
         parts: PaintParts {
@@ -427,10 +501,11 @@ pub(crate) fn paint_image(
             caret_visible: false,
             nodes: image.nodes(),
         },
-        shaper,
-        blocks: image.blocks(),
+        shaper: scene.shaper,
+        blocks,
     };
     paint::run_image(image, opacity, &mut painter, &mut hooks);
+    painter.animate
 }
 
 #[derive(Clone, Debug)]

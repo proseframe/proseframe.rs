@@ -251,12 +251,11 @@ impl Element for NodeImageElement {
         let shaper = PaintShaper::of(window, typography.clone());
         let mut surface =
             GpuiSurface::new(window, cx, (frame, origin), bounds, typography).scaled(scale);
-        crate::view::seam::paint_image(
-            image,
-            (frame, origin, self.opacity),
-            typography,
-            &shaper,
-            &mut surface,
-        );
+        let scene = crate::view::seam::Scene {
+            frame,
+            origin,
+            shaper: &shaper,
+        };
+        crate::view::seam::draw_image(image, self.opacity, scene, typography, &mut surface);
     }
 }
