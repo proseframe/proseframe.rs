@@ -130,17 +130,6 @@ impl Editor {
                 held.iter().map(|run| run.text.as_str()).collect::<String>(),
             ));
         }
-        let annotations: Vec<FragmentAnnotation> = self
-            .doc
-            .annotations()
-            .into_iter()
-            .filter(|a| a.range.is_some_and(|r| r.intersection(range).is_some()))
-            .map(|a| FragmentAnnotation {
-                kind: a.kind().to_owned(),
-                id: a.id.instance().to_owned(),
-                payload: a.annotation.payload,
-            })
-            .collect();
         let mut blocks = Vec::new();
         let mut copied: Vec<crate::engine::list_numbering::CopiedItem> = Vec::new();
         let mut shown: Vec<FragmentBlock> = Vec::new();
@@ -204,23 +193,17 @@ impl Editor {
                 block.block.parents.drain(..container.level);
             }
         }
-        let containers = self.fragment_containers(&blocks);
-        let fragment = Fragment {
-            source: self.doc.id(),
+        self.settle_cells(&mut blocks);
+        let fragment = self.fragment(
             blocks,
-            annotations,
-            containers,
-            closed: closed.is_some(),
-        };
-        let mut fragment = fragment;
-        self.clamp_cell_spans(&mut fragment.blocks);
-        self.stamp_column_widths(&mut fragment.blocks);
+            |r| r.intersection(range).is_some(),
+            closed.is_some(),
+        );
         let written = if (held.is_empty() && !shows) || shown.len() != fragment.blocks.len() {
             None
         } else {
             let mut written = fragment.clone();
-            self.clamp_cell_spans(&mut shown);
-            self.stamp_column_widths(&mut shown);
+            self.settle_cells(&mut shown);
             written.blocks = shown;
             Some(written)
         };
@@ -238,17 +221,6 @@ impl Editor {
     }
 
     pub(crate) fn fragment_of(&self, range: Range) -> Fragment {
-        let annotations: Vec<FragmentAnnotation> = self
-            .doc
-            .annotations()
-            .into_iter()
-            .filter(|a| a.range.is_some_and(|r| r.intersection(range).is_some()))
-            .map(|a| FragmentAnnotation {
-                kind: a.kind().to_owned(),
-                id: a.id.instance().to_owned(),
-                payload: a.annotation.payload,
-            })
-            .collect();
         let first = self.doc.block_at(range.start).index;
         let last = self.doc.block_at(range.end).index;
         let mut blocks: Vec<FragmentBlock> = (first..=last)
@@ -273,16 +245,8 @@ impl Editor {
                 }
             })
             .collect();
-        self.clamp_cell_spans(&mut blocks);
-        self.stamp_column_widths(&mut blocks);
-        let containers = self.fragment_containers(&blocks);
-        Fragment {
-            source: self.doc.id(),
-            blocks,
-            annotations,
-            containers,
-            closed: false,
-        }
+        self.settle_cells(&mut blocks);
+        self.fragment(blocks, |r| r.intersection(range).is_some(), false)
     }
 
     fn copy_cells(
@@ -351,28 +315,8 @@ impl Editor {
         if blocks.is_empty() {
             return None;
         }
-        let annotations: Vec<FragmentAnnotation> = self
-            .doc
-            .annotations()
-            .into_iter()
-            .filter(|a| {
-                a.range
-                    .is_some_and(|r| ranges.iter().any(|c| r.intersection(*c).is_some()))
-            })
-            .map(|a| FragmentAnnotation {
-                kind: a.kind().to_owned(),
-                id: a.id.instance().to_owned(),
-                payload: a.annotation.payload,
-            })
-            .collect();
-        let containers = self.fragment_containers(&blocks);
-        let fragment = Fragment {
-            source: self.doc.id(),
-            blocks,
-            annotations,
-            containers,
-            closed: false,
-        };
+        let touches = |r: Range| ranges.iter().any(|c| r.intersection(*c).is_some());
+        let fragment = self.fragment(blocks, touches, false);
         let html =
             crate::engine::html::to_html_fragment(&fragment, self.doc.schema(), &self.atom_codecs);
         let text = fragment.plain_text_from(self.doc.schema(), &self.atom_codecs, &self.doc);
@@ -383,44 +327,60 @@ impl Editor {
         })
     }
 
-    fn clamp_cell_spans(&self, blocks: &mut [FragmentBlock]) {
-        let maps = self.doc.table_maps();
-        for block in blocks.iter_mut() {
-            let Some((table, row, col)) = block.block.cell_key() else {
-                continue;
-            };
-            if let Some(cell) = maps
-                .get(&crate::model::TableId::from_string(table))
-                .and_then(|map| map.cell(&crate::model::CellRef::new(row, col)))
-                .filter(|cell| !cell.rect.is_empty())
-            {
-                block.block.restate_spans(cell.rowspan(), cell.colspan());
-            }
-        }
-    }
-
-    fn stamp_column_widths(&self, blocks: &mut [FragmentBlock]) {
+    fn settle_cells(&self, blocks: &mut [FragmentBlock]) {
         let maps = self.doc.table_maps();
         let mut started: std::collections::BTreeSet<(String, String)> =
             std::collections::BTreeSet::new();
         for block in blocks.iter_mut() {
-            let (Some(table), Some(col)) = (
-                block.block.cell_table().map(str::to_owned),
-                block.block.cell_col().map(str::to_owned),
-            ) else {
+            let Some((table, row, col)) = block.block.cell_key() else {
                 continue;
             };
-            if !started.insert((table.clone(), col.clone())) {
+            let Some(map) = maps.get(&crate::model::TableId::from_string(table)) else {
                 continue;
+            };
+            let spans = map
+                .cell(&crate::model::CellRef::new(row, col))
+                .filter(|cell| !cell.rect.is_empty())
+                .map(|cell| (cell.rowspan(), cell.colspan()));
+            let width = started
+                .insert((table.to_owned(), col.to_owned()))
+                .then(|| map.column_width(col))
+                .flatten();
+            if let Some((rowspan, colspan)) = spans {
+                block.block.restate_spans(rowspan, colspan);
             }
-            let id = crate::model::TableId::from_string(table);
-            let Some(width) = maps.get(&id).and_then(|map| map.column_width(&col)) else {
-                continue;
-            };
-            block.block = block
-                .block
-                .clone()
-                .with_attr(crate::model::tables::WIDTH_ATTR, width);
+            if let Some(width) = width {
+                block
+                    .block
+                    .attrs
+                    .insert(crate::model::tables::WIDTH_ATTR.to_owned(), width.into());
+            }
+        }
+    }
+
+    fn fragment(
+        &self,
+        blocks: Vec<FragmentBlock>,
+        touches: impl Fn(Range) -> bool,
+        closed: bool,
+    ) -> Fragment {
+        let annotations = self
+            .doc
+            .annotations()
+            .into_iter()
+            .filter(|a| a.range.is_some_and(&touches))
+            .map(|a| FragmentAnnotation {
+                kind: a.kind().to_owned(),
+                id: a.id.instance().to_owned(),
+                payload: a.annotation.payload,
+            })
+            .collect();
+        Fragment {
+            source: self.doc.id(),
+            containers: self.fragment_containers(&blocks),
+            blocks,
+            annotations,
+            closed,
         }
     }
 
@@ -1715,42 +1675,9 @@ impl Editor {
                 markers.push(pos);
                 pos += 1;
             }
-            let start = pos;
-            let mut spans: Vec<(Range, &FragmentRun)> = Vec::new();
-            if block.has_tokens() {
-                let tree = crate::engine::clipboard::inline_tree(&block.runs);
-                pos = self.paste_inline(pos, &block.runs, &tree, &mut spans)?;
-            } else {
-                for run in &block.runs {
-                    pos = self.paste_run(pos, run, &mut spans)?;
-                }
-            }
-            for (r, run) in &spans {
-                for id in &run.annotations {
-                    let stretches = spans_by_annotation.entry(id.clone()).or_default();
-                    match stretches.last_mut() {
-                        Some(last) if (last.end..r.start).all(|p| markers.contains(&p)) => {
-                            last.end = r.end;
-                        }
-                        _ => stretches.push(*r),
-                    }
-                }
-            }
-            if pos == start {
-                continue;
-            }
-            if self.config.formatting {
-                let inserted = Range::new(start, pos);
-                let inherited = self.doc.marks_at(start);
-                for mark in &inherited {
-                    self.doc.set_mark(inserted, mark, false)?;
-                }
-                for (r, run) in &spans {
-                    for mark in &run.formatting {
-                        self.doc.set_mark(*r, mark, true)?;
-                    }
-                }
-            }
+            let formatting = self.config.formatting;
+            pos =
+                self.paste_block_runs(pos, block, &markers, &mut spans_by_annotation, formatting)?;
         }
         if join_tail {
             self.doc.join_block(pos)?;
@@ -1778,6 +1705,50 @@ impl Editor {
         }
         let last = last.index;
         Ok((Pasted { caret: pos, last }, spans_by_annotation))
+    }
+
+    fn paste_block_runs(
+        &mut self,
+        start: usize,
+        block: &FragmentBlock,
+        markers: &[usize],
+        spans_by_annotation: &mut BTreeMap<String, Vec<Range>>,
+        formatting: bool,
+    ) -> Result<usize> {
+        let mut spans: Vec<(Range, &FragmentRun)> = Vec::new();
+        let pos = if block.has_tokens() {
+            let tree = crate::engine::clipboard::inline_tree(&block.runs);
+            self.paste_inline(start, &block.runs, &tree, &mut spans)?
+        } else {
+            let mut pos = start;
+            for run in &block.runs {
+                pos = self.paste_run(pos, run, &mut spans)?;
+            }
+            pos
+        };
+        for (r, run) in &spans {
+            for id in &run.annotations {
+                let stretches = spans_by_annotation.entry(id.clone()).or_default();
+                match stretches.last_mut() {
+                    Some(last) if (last.end..r.start).all(|p| markers.contains(&p)) => {
+                        last.end = r.end;
+                    }
+                    _ => stretches.push(*r),
+                }
+            }
+        }
+        if pos > start && formatting {
+            let inserted = Range::new(start, pos);
+            for mark in &self.doc.marks_at(start) {
+                self.doc.set_mark(inserted, mark, false)?;
+            }
+            for (r, run) in &spans {
+                for mark in &run.formatting {
+                    self.doc.set_mark(*r, mark, true)?;
+                }
+            }
+        }
+        Ok(pos)
     }
 
     fn close_after_paste(&mut self, pos: usize, original: &Block) -> Result<bool> {
@@ -2143,38 +2114,7 @@ impl Editor {
                 }
             }
             opened.push(pos);
-            let start = pos;
-            let mut spans: Vec<(Range, &FragmentRun)> = Vec::new();
-            if block.has_tokens() {
-                let tree = crate::engine::clipboard::inline_tree(&block.runs);
-                pos = self.paste_inline(pos, &block.runs, &tree, &mut spans)?;
-            } else {
-                for run in &block.runs {
-                    pos = self.paste_run(pos, run, &mut spans)?;
-                }
-            }
-            for (r, run) in &spans {
-                for id in &run.annotations {
-                    let stretches = spans_by_annotation.entry(id.clone()).or_default();
-                    match stretches.last_mut() {
-                        Some(last) if (last.end..r.start).all(|p| markers.contains(&p)) => {
-                            last.end = r.end;
-                        }
-                        _ => stretches.push(*r),
-                    }
-                }
-            }
-            if pos > start {
-                let inserted = Range::new(start, pos);
-                for mark in &self.doc.marks_at(start) {
-                    self.doc.set_mark(inserted, mark, false)?;
-                }
-                for (r, run) in &spans {
-                    for mark in &run.formatting {
-                        self.doc.set_mark(*r, mark, true)?;
-                    }
-                }
-            }
+            pos = self.paste_block_runs(pos, block, &markers, &mut spans_by_annotation, true)?;
         }
         self.paste_annotations(&spans_by_annotation, &fragment.annotations)?;
         self.write_pasted_instances(&instances)?;

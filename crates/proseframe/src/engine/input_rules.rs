@@ -110,6 +110,7 @@ use crate::model::{Block, BlockContent, Mark, Range, Result, atoms, builtin};
 
 use crate::engine::blocks;
 use crate::engine::editor::Editor;
+use crate::engine::paste_rules::starts_with;
 use crate::engine::segmentation;
 use crate::engine::selection::Selection;
 
@@ -743,41 +744,23 @@ impl Editor {
                         mark: mark.clone(),
                     });
                 }
-                RuleKind::Textblock(find) if block_rules => {
-                    if is_item || spans_atom(&chars, 0) {
-                        continue;
-                    }
-                    let Some(target) = find(&before) else {
-                        continue;
-                    };
-                    let target = blocks::applied(schema, &block.block, &target);
-                    if self.doc.validate_block(&target).is_err()
-                        || !self.config.allows_block(&target)
-                    {
-                        continue;
-                    }
-                    return Some(Fired::Retype {
-                        block: block.index,
-                        from: text_start,
-                        to,
-                        target,
-                    });
-                }
-                RuleKind::Wrapping(find) if block_rules => {
-                    if is_item || spans_atom(&chars, 0) {
-                        continue;
-                    }
-                    let Some(wrapper) = find(&before) else {
+                RuleKind::Textblock(find) | RuleKind::Wrapping(find)
+                    if block_rules && !is_item && !spans_atom(&chars, 0) =>
+                {
+                    let Some(found) = find(&before) else {
                         continue;
                     };
-                    let Some(target) = self.wrapped(&block.block, wrapper) else {
+                    let target = match rule.kind {
+                        RuleKind::Textblock(_) => {
+                            Some(blocks::applied(schema, &block.block, &found))
+                        }
+                        _ => self.wrapped(&block.block, found),
+                    };
+                    let Some(target) = target.filter(|target| {
+                        self.doc.validate_block(target).is_ok() && self.config.allows_block(target)
+                    }) else {
                         continue;
                     };
-                    if self.doc.validate_block(&target).is_err()
-                        || !self.config.allows_block(&target)
-                    {
-                        continue;
-                    }
                     return Some(Fired::Retype {
                         block: block.index,
                         from: text_start,
@@ -950,42 +933,26 @@ fn blockquote_rule(before: &str) -> Option<Block> {
 }
 
 fn mark_match(before: &[char], delimiter: &str, opening: Opening) -> Option<usize> {
-    let marker = delimiter.chars().next()?;
-    let d = delimiter.chars().count();
-    if before.len() < 2 * d + 1 {
+    let d: Vec<char> = delimiter.chars().collect();
+    let marker = *d.first()?;
+    let close = before.len().checked_sub(d.len())?;
+    if before.len() < 2 * d.len() + 1 || !starts_with(before, close, &d) {
         return None;
     }
-    let close = before.len() - d;
-    if !before[close..].iter().all(|&c| c == marker) {
+    let start = before[..close]
+        .iter()
+        .rposition(|&c| c == marker)
+        .map_or(0, |i| i + 1);
+    let open = start.checked_sub(d.len()).filter(|_| start != close)?;
+    if !starts_with(before, open, &d) || before[start..close].iter().all(|c| c.is_whitespace()) {
         return None;
     }
-    let mut start = close;
-    while start > 0 && before[start - 1] != marker {
-        start -= 1;
-    }
-    if start == close || start < d {
-        return None;
-    }
-    if !before[start - d..start].iter().all(|&c| c == marker) {
-        return None;
-    }
-    let open = start - d;
-    if before[start..close].iter().all(|c| c.is_whitespace()) {
-        return None;
-    }
-    match opening {
-        Opening::Whitespace => {
-            if open > 0 && !before[open - 1].is_whitespace() {
-                return None;
-            }
-        }
-        Opening::NotTheDelimiter => {
-            if open > 0 && before[open - 1] == marker {
-                return None;
-            }
-        }
-    }
-    Some(open)
+    let refused = open > 0
+        && match opening {
+            Opening::Whitespace => !before[open - 1].is_whitespace(),
+            Opening::NotTheDelimiter => before[open - 1] == marker,
+        };
+    (!refused).then_some(open)
 }
 
 #[cfg(test)]

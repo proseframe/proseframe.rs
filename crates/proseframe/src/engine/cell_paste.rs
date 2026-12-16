@@ -474,11 +474,9 @@ impl Editor {
         {
             crate::engine::blocks::default_block(schema)
         } else {
-            {
-                let mut block = Block::new(first.type_name.clone());
-                block.attrs = first.attrs.clone();
-                block
-            }
+            let mut block = Block::new(first.type_name.clone());
+            block.attrs = first.attrs.clone();
+            block
         };
         let wanted = crate::engine::blocks::keep_cell(schema, &info.block, wanted);
         (wanted != info.block).then_some(wanted)
