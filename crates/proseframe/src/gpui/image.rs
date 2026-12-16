@@ -186,7 +186,7 @@ impl Element for NodeImageElement {
             held.size()
         } else {
             self.view
-                .update(cx, |view, _| view.node_image(node, window_ref))
+                .update(cx, |view, _| view.nodes().node_image(node, window_ref))
                 .map_or((0.0, 0.0), |image| image.size())
         };
         let scale = if self.drawable() { self.scale } else { 0.0 };
@@ -215,12 +215,12 @@ impl Element for NodeImageElement {
         let image = self.view.update(cx, |view, _| {
             let image = match held {
                 Some(held) => held,
-                None => Rc::new(view.node_image(node, window_ref)?),
+                None => Rc::new(view.nodes().node_image(node, window_ref)?),
             };
             Some((
                 image,
-                view.core().theme(),
-                view.layout().typography().clone(),
+                view.view.front_end().theme(),
+                view.view.typography().clone(),
             ))
         });
         ImagePrepaint { image }

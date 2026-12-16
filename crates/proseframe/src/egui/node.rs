@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use crate::view::node::{ExposedNode, HostedFocus, NodeInfo, NodeView};
 use crate::view::typography::Typography;
 use crate::view_adapters::NodeViews;
@@ -76,7 +74,7 @@ enum FocusPlace {
 
 #[derive(Default)]
 pub(super) struct Hosting {
-    views: NodeViews<dyn EguiNodeView>,
+    pub(super) views: NodeViews<dyn EguiNodeView>,
     frames: Vec<egui::Rect>,
     pub(super) nodes: Vec<ExposedNode>,
     place: FocusPlace,
@@ -162,21 +160,6 @@ impl Hosting {
 
 /// Node views.
 impl EditorWidget {
-    pub(crate) fn set_node_view(
-        &mut self,
-        type_name: impl Into<String>,
-        view: Rc<dyn EguiNodeView>,
-    ) -> Option<Rc<dyn EguiNodeView>> {
-        let plain: Rc<dyn NodeView> = view.clone();
-        self.hosting
-            .views
-            .set(&mut self.view, type_name.into(), view, plain)
-    }
-
-    pub(crate) fn remove_node_view(&mut self, type_name: &str) -> Option<Rc<dyn EguiNodeView>> {
-        self.hosting.views.remove(&mut self.view, type_name)
-    }
-
     /// The nodes a view is registered for that the last pass exposed, in
     /// **document space**, outer before inner
     /// ([`crate::extension::frame::Prepared::nodes`]; while text moves, where the
@@ -184,10 +167,6 @@ impl EditorWidget {
     #[cfg(feature = "internals")]
     pub fn exposed_nodes(&self) -> &[ExposedNode] {
         &self.hosting.nodes
-    }
-
-    pub(crate) fn invalidate_node_insets(&mut self, node: &crate::view::node::NodeRef) -> bool {
-        self.view.layout_mut().invalidate_node_insets(node)
     }
 
     /// A handle that asks for nodes' insets again from anywhere
@@ -204,11 +183,6 @@ impl EditorWidget {
     #[cfg(feature = "internals")]
     pub fn insets_invalidator(&self) -> crate::view::node::InsetsInvalidator {
         self.layout().insets_invalidator()
-    }
-
-    pub(crate) fn node_frame(&mut self, node: &crate::view::node::NodeRef) -> Option<egui::Rect> {
-        let frame = self.view.layout_mut().node_frame(node)?;
-        Some(self.on_screen(frame))
     }
 
     /// The moves of the keyboard between this editor and a widget shown in

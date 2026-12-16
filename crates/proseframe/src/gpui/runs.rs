@@ -45,6 +45,10 @@ pub trait RunFields: Sync {
     }
 }
 
+struct Upstream;
+
+impl RunFields for Upstream {}
+
 static RUN_FIELDS: RwLock<Option<&'static dyn RunFields>> = RwLock::new(None);
 
 /// Install the host's [`RunFields`], which every editor's GPUI front end
@@ -62,8 +66,9 @@ pub fn set_run_fields(fields: Option<&'static dyn RunFields>) -> Option<&'static
     std::mem::replace(&mut *slot, fields)
 }
 
-pub(crate) fn run_fields() -> Option<&'static dyn RunFields> {
-    *RUN_FIELDS
+pub(crate) fn run_fields() -> &'static dyn RunFields {
+    RUN_FIELDS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or(&Upstream)
 }

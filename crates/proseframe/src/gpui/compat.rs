@@ -90,31 +90,6 @@ pub(crate) fn text_run(len: usize, font: Font, color: Hsla) -> TextRun {
     run
 }
 
-pub(crate) fn line_breaks(text: &str) -> Option<Vec<usize>> {
-    super::runs::run_fields()?.line_breaks(text)
-}
-
-pub(crate) fn run_size(run: &gpui::ShapedRun) -> Option<Pixels> {
-    super::runs::run_fields()?.shaped_size(run)
-}
-
-pub(crate) fn set_run_size(run: &mut TextRun, font_size: Pixels, baseline_shift: Pixels) {
-    if let Some(fields) = super::runs::run_fields() {
-        fields.set_size(run, font_size, baseline_shift);
-    }
-}
-
-pub(crate) fn spaced(mut run: TextRun, letter_spacing: f32) -> TextRun {
-    if let Some(fields) = super::runs::run_fields() {
-        fields.set_letter_spacing(&mut run, letter_spacing);
-    }
-    run
-}
-
-pub(crate) fn scaled_run(run: &TextRun, line: Pixels, scale: f32) -> Option<TextRun> {
-    super::runs::run_fields()?.scaled(run, line, scale)
-}
-
 #[allow(clippy::needless_update)]
 pub(crate) fn content_mask(bounds: Bounds<Pixels>) -> ContentMask<Pixels> {
     ContentMask {

@@ -36,6 +36,7 @@ use crate::view::block_drag::{
 };
 use crate::view::presentation::Presentation;
 
+use super::doors::ViewGeometry;
 use super::{EditorView, NodeImageElement};
 
 /// What a handle is drawn from.
@@ -354,7 +355,7 @@ pub fn overlay(
 fn reflow_moving(view: &EditorView) -> bool {
     #[cfg(feature = "reflow")]
     {
-        view.core().reflow().is_moving()
+        view.view.front_end().reflow().is_moving()
     }
     #[cfg(not(feature = "reflow"))]
     {
@@ -366,17 +367,17 @@ fn reflow_moving(view: &EditorView) -> bool {
 fn clear_still(view: &mut EditorView, cx: &mut Context<EditorView>) {
     #[cfg(feature = "reflow")]
     {
-        let on = view.core().reflow().is_enabled();
+        let on = view.view.front_end().reflow().is_enabled();
         if on {
-            view.set_reflow(false);
+            view.style_mut().set_reflow(false);
         }
-        view.set_presentation(Presentation::new(), cx);
+        view.style_mut().set_presentation(Presentation::new(), cx);
         if on {
-            view.set_reflow(true);
+            view.style_mut().set_reflow(true);
         }
     }
     #[cfg(not(feature = "reflow"))]
-    view.set_presentation(Presentation::new(), cx);
+    view.style_mut().set_presentation(Presentation::new(), cx);
 }
 
 /// The run has landed (or the host lands it now): the move, a kept text
@@ -391,7 +392,7 @@ pub fn finish(view: &mut EditorView, state: &SharedBlockDrag, cx: &mut Context<E
     };
     let moved = run_finish(view, &finish);
     if moved {
-        view.set_presentation(Presentation::new(), cx);
+        view.style_mut().set_presentation(Presentation::new(), cx);
     } else {
         clear_still(view, cx);
     }

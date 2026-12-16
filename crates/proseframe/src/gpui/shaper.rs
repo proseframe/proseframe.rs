@@ -17,9 +17,10 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::gpui::compat::{scaled_run, set_run_size, spaced, text_run};
+use crate::gpui::compat::text_run;
 use crate::gpui::convert::{font_descriptor, font_id, glyph_id, hsla};
 use crate::gpui::fonts::text_font;
+use crate::gpui::runs::run_fields;
 use crate::view::Rect;
 use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::shaper::{
@@ -108,7 +109,7 @@ impl ShapedLineData for GpuiLine {
             .line
             .runs()
             .get(run)
-            .and_then(crate::gpui::compat::run_size)
+            .and_then(|run| run_fields().shaped_size(run))
             .unwrap_or(line);
         f32::from(size)
     }
@@ -199,7 +200,9 @@ pub(crate) trait TextSource {
             None if mono => hsla(marks.code),
             None => color,
         };
-        spaced(text_run(run.len, f, color), run.letter_spacing)
+        let mut out = text_run(run.len, f, color);
+        run_fields().set_letter_spacing(&mut out, run.letter_spacing);
+        out
     }
 
     fn place(&self, run: &mut TextRun, position: RunPosition, text: &str, font_size: f32) {
@@ -212,7 +215,7 @@ pub(crate) trait TextSource {
         {
             run.font = featured;
         } else {
-            set_run_size(run, px(script.size(font_size)), px(script.rise(font_size)));
+            run_fields().set_size(run, px(script.size(font_size)), px(script.rise(font_size)));
         }
     }
 
@@ -263,7 +266,7 @@ pub(crate) trait TextSource {
     ) {
         let featured = with_feature(&run.font, "smcp");
         let lower = |ch: char| ch.is_lowercase();
-        let sized = scaled_run(&run, px(font_size), scale);
+        let sized = run_fields().scaled(&run, px(font_size), scale);
         if self.face_draws_where(&run.font, &featured, piece, font_size, &lower) {
             run.font = featured;
         } else if let Some(sized) = sized {
@@ -979,7 +982,7 @@ fn fragments_for_line(
             &glyphs,
             f32::from(layout.width),
             f32::from(wrap_width),
-            (no_break, super::compat::line_breaks(text).as_deref()),
+            (no_break, run_fields().line_breaks(text).as_deref()),
         );
         let mut kept: Vec<WrapBoundary> = starts
             .iter()

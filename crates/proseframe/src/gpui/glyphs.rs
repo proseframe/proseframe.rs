@@ -144,7 +144,10 @@ pub(crate) fn paint_line_glyphs(
     let padding_top = (line_height - (line.ascent + line.descent) * scale) / 2.0;
     let baseline = origin.y + padding_top + line.ascent * scale;
     for run in &line.runs {
-        let size = crate::gpui::compat::run_size(run).unwrap_or(line.font_size) * scale;
+        let size = crate::gpui::runs::run_fields()
+            .shaped_size(run)
+            .unwrap_or(line.font_size)
+            * scale;
         for glyph in &run.glyphs {
             let at = point(origin.x + glyph.position.x * scale, baseline);
             let _ = if glyph.is_emoji {

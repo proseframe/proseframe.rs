@@ -11,14 +11,12 @@ use crate::view::a11y::TextRunNode;
 use crate::view::extension::PointerKind;
 #[cfg(feature = "internals")]
 use crate::view::frame::Prepared;
-use crate::view::front_end::Bound;
 #[cfg(feature = "internals")]
 use crate::view::layout::DocumentLayout;
 use crate::view::seam::{
     Area, ClipContent, Event, ImeAnswer, ImeQuery, Pointer, Response, Toolkit,
 };
 use crate::view::shaper::Shaper;
-use crate::view::typography::Typography;
 
 use crate::egui::a11y;
 use crate::egui::fonts;
@@ -191,7 +189,8 @@ impl EditorWidget {
     /// From inside a call on the widget's shared document.
     #[cfg(feature = "internals")]
     pub fn with_layout<R>(&mut self, f: impl FnOnce(&mut DocumentLayout, Read<'_>) -> R) -> R {
-        self.bound(|bound| f(bound.layout, Read::new(bound.editor)))
+        self.view
+            .with_bound(|bound| f(bound.layout, Read::new(bound.editor)))
     }
 
     /// How many repaints the widget asked egui for because its document
@@ -227,26 +226,8 @@ impl EditorWidget {
         }
     }
 
-    fn bound<R>(&mut self, f: impl FnOnce(&mut Bound<'_>) -> R) -> R {
-        self.view.with_bound(f)
-    }
-
-    pub(crate) fn set_typography(&mut self, typography: Typography) {
-        self.view.layout_mut().set_typography(typography);
-    }
-
-    pub(crate) fn set_empty_hint(&mut self, hint: Option<String>) {
-        self.view.layout_mut().set_empty_hint(hint);
-    }
-
-    #[cfg(feature = "reflow")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
-    pub(crate) fn set_reflow(&mut self, on: bool) {
-        self.bound(|bound| bound.set_reflow(on));
-    }
-
     /// Animate the changes to the document the view takes in until its
-    /// next frame ([`Bound::animate_next_edit`]): call it before an edit
+    /// next frame ([`Bound::animate_next_edit`](crate::adapter::front_end::Bound::animate_next_edit)): call it before an edit
     /// of the host's own (a paragraph split or joined, words moved to the
     /// next block) and the page slides and fades from what it was to what
     /// the edit made of it, in one motion with any change of what is
@@ -255,23 +236,17 @@ impl EditorWidget {
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animate_next_edit(&mut self) {
-        self.bound(|bound| bound.animate_next_edit());
-    }
-
-    #[cfg(feature = "reflow")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
-    pub(crate) fn set_animate_undo_redo(&mut self, on: bool) {
-        self.bound(|bound| bound.set_animate_undo_redo(on));
+        self.view.with_bound(|bound| bound.animate_next_edit());
     }
 
     /// Run the last motion of hiding and showing again from its start, if
     /// the page it ended on is still the one on screen
-    /// ([`Bound::replay_reflow`]). Answers whether it did; egui is asked
+    /// ([`Bound::replay_reflow`](crate::adapter::front_end::Bound::replay_reflow)). Answers whether it did; egui is asked
     /// for a pass.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn replay_reflow(&mut self) -> bool {
-        let replayed = self.bound(|bound| bound.replay_reflow());
+        let replayed = self.view.with_bound(|bound| bound.replay_reflow());
         if replayed && let Some(shaper) = &self.shaper {
             shaper.context().request_repaint();
         }
@@ -297,18 +272,6 @@ impl EditorWidget {
     #[cfg(feature = "internals")]
     pub fn front_end_mut(&mut self) -> &mut crate::view::front_end::FrontEnd {
         self.view.front_end_mut()
-    }
-
-    pub(crate) fn set_theme(&mut self, theme: crate::view::theme::Theme) {
-        self.view.front_end_mut().set_theme(theme);
-    }
-
-    pub(crate) fn set_text_input(&mut self, on: bool) {
-        self.view.front_end_mut().set_text_input(on);
-    }
-
-    pub(crate) fn set_input_owner(&mut self, input: crate::view::extension::InputOwner) {
-        self.bound(|bound| bound.set_input_owner(input));
     }
 
     /// Run a command, as a toolbar button does: the change records go to
@@ -885,7 +848,10 @@ impl EditorWidget {
         let Some(id) = self.node_id else {
             return false;
         };
-        if !self.bound(|bound| bound.begin_gesture::<E>(gesture)) {
+        if !self
+            .view
+            .with_bound(|bound| bound.begin_gesture::<E>(gesture))
+        {
             return false;
         }
         ctx.set_dragged_id(id);
@@ -894,15 +860,6 @@ impl EditorWidget {
         self.pointer_down = true;
         ctx.request_repaint();
         true
-    }
-
-    pub(crate) fn node_room(
-        &mut self,
-        ctx: &egui::Context,
-        node: crate::engine::NodeRef,
-    ) -> Option<f32> {
-        let shaper = self.shaper_for(ctx);
-        self.view.node_room(node, &shaper)
     }
 
     /// Paint the image of `node` ([`crate::extension::layout::NodeImage`]) on
@@ -949,13 +906,6 @@ impl EditorWidget {
         };
         crate::view::seam::draw_image(&image, opacity, scene, self.view.typography(), &mut surface);
         Ok(())
-    }
-
-    pub(crate) fn set_presentation(
-        &mut self,
-        presentation: crate::view::presentation::Presentation,
-    ) {
-        self.view.set_presentation(presentation);
     }
 
     /// The gaps the presentation opens, as the last pass placed them, on
@@ -1018,7 +968,7 @@ impl EditorWidget {
     /// geometry a pass would have painted.
     #[cfg(feature = "internals")]
     pub fn prepare(&mut self, shaper: &dyn Shaper, size: (f32, f32)) -> Prepared {
-        self.bound(|bound| bound.prepare(shaper, size))
+        self.view.with_bound(|bound| bound.prepare(shaper, size))
     }
 }
 

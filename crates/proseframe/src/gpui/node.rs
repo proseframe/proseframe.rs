@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, Element, ElementId, Entity, FocusHandle,
     Focusable, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
@@ -132,7 +130,7 @@ pub fn nested_editor(editor: &Entity<EditorView>) -> Div {
 
 #[derive(Default)]
 pub(super) struct Hosting {
-    views: NodeViews<dyn GpuiNodeView>,
+    pub(super) views: NodeViews<dyn GpuiNodeView>,
     pub(super) subscriptions: Vec<Subscription>,
     pub(super) hosted_focus: bool,
 }
@@ -258,7 +256,7 @@ pub(super) fn host(
         if views.is_empty() {
             return Hosted::default();
         }
-        (views, editor.layout().typography().clone(), order)
+        (views, editor.view.typography().clone(), order)
     };
     let mut hosted = Vec::with_capacity(views.len());
     window.with_content_mask(Some(compat::content_mask(mask)), |window| {
@@ -296,45 +294,10 @@ pub(super) fn host(
 
 /// Node views.
 impl EditorView {
-    pub(crate) fn set_node_view(
-        &mut self,
-        type_name: impl Into<String>,
-        view: Rc<dyn GpuiNodeView>,
-    ) -> Option<Rc<dyn GpuiNodeView>> {
-        let plain: Rc<dyn NodeView> = view.clone();
-        self.hosting
-            .views
-            .set(&mut self.view, type_name.into(), view, plain)
-    }
-
-    pub(crate) fn remove_node_view(&mut self, type_name: &str) -> Option<Rc<dyn GpuiNodeView>> {
-        self.hosting.views.remove(&mut self.view, type_name)
-    }
-
-    pub(crate) fn exposed_nodes(&self) -> &[ExposedNode] {
-        &self.last_nodes
-    }
-
     /// How many node elements the last frame hosted.
     #[cfg(feature = "internals")]
     pub fn hosted_count(&self) -> usize {
         self.last_hosted
-    }
-
-    pub(crate) fn invalidate_node_insets(&mut self, node: &crate::view::node::NodeRef) -> bool {
-        self.layout_mut().invalidate_node_insets(node)
-    }
-
-    pub(crate) fn insets_invalidator(&self) -> crate::view::node::InsetsInvalidator {
-        self.layout().insets_invalidator()
-    }
-
-    pub(crate) fn node_frame(
-        &mut self,
-        node: &crate::view::node::NodeRef,
-    ) -> Option<Bounds<Pixels>> {
-        let frame = self.layout_mut().node_frame(node)?;
-        self.to_window(frame)
     }
 
     pub(super) fn hosted_focus_listeners(
