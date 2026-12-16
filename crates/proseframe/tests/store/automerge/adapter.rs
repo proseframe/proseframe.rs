@@ -65,14 +65,6 @@ const CRAFTED_SAVES: [&[&str]; 3] = [
     ],
 ];
 
-fn unhex(parts: &[&str]) -> Vec<u8> {
-    let s: String = parts.concat();
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-        .collect()
-}
-
 #[test]
 fn bytes_that_are_no_document_load_as_invalid_data() {
     let mut store = AutomergeStore::new();
@@ -81,7 +73,7 @@ fn bytes_that_are_no_document_load_as_invalid_data() {
     let saved = store.save().unwrap();
     let mut inputs: Vec<Vec<u8>> = vec![b"not a document".to_vec()];
     inputs.extend((1..saved.len()).map(|cut| saved[..cut].to_vec()));
-    inputs.extend(CRAFTED_SAVES.iter().map(|parts| unhex(parts)));
+    inputs.extend(CRAFTED_SAVES.iter().map(|parts| crate::saves::unhex(parts)));
     for bytes in inputs {
         match AutomergeStore::load(&bytes) {
             Err(StoreError::InvalidData(_)) => {}
@@ -466,15 +458,10 @@ fn a_nested_text_in_a_marker_costs_spans_only_its_own_key() {
 #[test]
 fn a_document_nested_deeper_than_a_store_writes_one_is_refused() {
     use automerge::transaction::Transactable;
-    let mut store = AutomergeStore::new();
-    let l = layout(&mut store);
-    let mut at = l.objects.clone();
-    while let Ok(next) = store.put_object(&at, "in", Kind::Map) {
-        at = next;
-    }
-    let saved = store.save().unwrap();
-    let loaded = AutomergeStore::load(&saved).unwrap();
-    assert!(loaded.hydrate(&l.objects).is_ok());
+    crate::saves::the_deepest_object_a_store_writes_survives_a_save_and_a_load(
+        Box::new(AutomergeStore::new()),
+        |bytes| Box::new(AutomergeStore::load(bytes).unwrap()),
+    );
 
     let mut doc = automerge::AutoCommit::new();
     let mut at = doc

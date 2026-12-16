@@ -122,7 +122,7 @@ fn an_update_that_retypes_the_text_as_an_array_is_refused() {
 #[test]
 #[ignore = "run by an_update_that_retypes_the_text_as_an_array_is_refused, in a child process"]
 fn retyped_text_body() {
-    let bytes = unhex(RETYPED_TEXT);
+    let bytes = crate::saves::unhex(RETYPED_TEXT);
     assert!(matches!(
         YrsStore::load(&bytes),
         Err(StoreError::InvalidData(_))
@@ -209,9 +209,9 @@ fn an_update_whose_items_do_not_fit_their_types_is_refused() {
 #[test]
 fn an_update_naming_a_client_wider_than_53_bits_is_refused() {
     let wide = "808080808080808010";
-    let gc_block = unhex(&["0101", wide, "00", "0001", "00"]);
-    let deleted = unhex(&["00", "01", wide, "01", "00", "01"]);
-    let narrow = unhex(&["0101", "05", "00", "0001", "00"]);
+    let gc_block = crate::saves::unhex(&["0101", wide, "00", "0001", "00"]);
+    let deleted = crate::saves::unhex(&["00", "01", wide, "01", "00", "01"]);
+    let narrow = crate::saves::unhex(&["0101", "05", "00", "0001", "00"]);
     assert!(
         YrsStore::load(&narrow).is_ok(),
         "the same block of client 5"
@@ -222,14 +222,6 @@ fn an_update_naming_a_client_wider_than_53_bits_is_refused() {
             Err(StoreError::InvalidData(_))
         ));
     }
-}
-
-fn unhex(parts: &[&str]) -> Vec<u8> {
-    let s: String = parts.concat();
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-        .collect()
 }
 
 const RETYPED_TEXT: &[&str] = &[
@@ -285,14 +277,10 @@ fn a_nested_text_in_a_marker_costs_spans_only_its_own_key() {
 
 #[test]
 fn a_document_nested_deeper_than_a_store_writes_one_is_refused() {
-    let mut store = YrsStore::new();
-    let l = layout(&mut store);
-    let mut at = l.objects.clone();
-    while let Ok(next) = store.put_object(&at, "in", proseframe::adapter::store::Kind::Map) {
-        at = next;
-    }
-    let loaded = YrsStore::load(&store.save().unwrap()).unwrap();
-    assert!(loaded.hydrate(&l.objects).is_ok());
+    crate::saves::the_deepest_object_a_store_writes_survives_a_save_and_a_load(
+        Box::new(YrsStore::new()),
+        |bytes| Box::new(YrsStore::load(bytes).unwrap()),
+    );
 
     let doc = Doc::new();
     let root = doc.get_or_insert_map("root");
