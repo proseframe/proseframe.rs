@@ -5,7 +5,7 @@ use crate::adapter::front_end::View;
 use crate::document::Backend;
 #[cfg(feature = "internals")]
 use crate::document::Read;
-use crate::engine::{Command, Editor, Outcome};
+use crate::engine::{Command, Outcome};
 use crate::model::{ModelError, Place, TextRange};
 use crate::view::a11y::TextRunNode;
 use crate::view::extension::PointerKind;
@@ -39,25 +39,6 @@ struct ClickTiming {
     max_dist: f32,
     max_delay: f64,
     now: f64,
-}
-
-#[derive(Debug, Default)]
-struct Taken {
-    changed: u64,
-    failures: Vec<ModelError>,
-    forwarded: Vec<Command>,
-    height: Option<f32>,
-}
-
-impl Taken {
-    fn add(&mut self, response: Response) {
-        self.changed += response.changed;
-        self.failures.extend(response.failed);
-        self.forwarded.extend(response.forwarded);
-        if response.height.is_some() {
-            self.height = response.height;
-        }
-    }
 }
 
 struct Pass {
@@ -101,7 +82,7 @@ struct Pass {
 /// space, then draws one frame.
 #[derive(Debug)]
 pub struct EditorWidget {
-    view: View,
+    pub(super) view: View,
     /// Take focus on the first pass, so the window can be typed in
     /// without being clicked first. egui's focus is otherwise entirely in
     /// charge: clicking another widget takes it away.
@@ -121,7 +102,7 @@ pub struct EditorWidget {
     rect: Option<egui::Rect>,
     deferred: Option<(u64, Vec<egui::Event>)>,
     pub(super) hosting: super::node::Hosting,
-    taken: Taken,
+    taken: Response,
     wakes: Rc<Cell<u64>>,
 }
 
@@ -183,7 +164,7 @@ impl EditorWidget {
             rect: None,
             deferred: None,
             hosting: super::node::Hosting::default(),
-            taken: Taken::default(),
+            taken: Response::default(),
             wakes,
         }
     }
@@ -220,10 +201,6 @@ impl EditorWidget {
         self.wakes.get()
     }
 
-    pub(crate) fn read_engine<R>(&mut self, f: impl FnOnce(&Editor) -> R) -> R {
-        self.bound(|bound| f(bound.editor))
-    }
-
     /// Make the widget's egui id from `salt` within the `Ui` it is shown
     /// in, as `TextEdit::id_salt` does.
     ///
@@ -252,10 +229,6 @@ impl EditorWidget {
 
     fn bound<R>(&mut self, f: impl FnOnce(&mut Bound<'_>) -> R) -> R {
         self.view.with_bound(f)
-    }
-
-    pub(crate) fn view_mut(&mut self) -> &mut View {
-        &mut self.view
     }
 
     pub(crate) fn set_typography(&mut self, typography: Typography) {
@@ -355,7 +328,7 @@ impl EditorWidget {
     /// The engine's or the store's error ([`crate::model::ModelError`]); a refused command is
     /// `Ok(Outcome::Rejected(..))`.
     pub fn execute(&mut self, command: Command) -> crate::model::Result<Outcome> {
-        self.bound(|bound| bound.parts().execute(command))
+        self.view.execute(command)
     }
 
     /// The shaper the last frame used, for a geometry query outside one.
@@ -370,7 +343,7 @@ impl EditorWidget {
     /// action asked for that failed. A command the engine refuses is not a
     /// failure.
     pub fn take_failures(&mut self) -> Vec<ModelError> {
-        let mut failures = std::mem::take(&mut self.taken.failures);
+        let mut failures = std::mem::take(&mut self.taken.failed);
         failures.extend(self.view.front_end_mut().take_failures());
         failures
     }
@@ -395,21 +368,14 @@ impl EditorWidget {
     /// paragraph under it, at the nearest caret stop.
     pub fn place_for_point(&mut self, point: egui::Pos2, shaper: &dyn Shaper) -> Place {
         let origin = self.origin();
-        let (x, y) = (point.x - origin.0, point.y - origin.1);
-        self.bound(|bound| {
-            let doc = bound.editor.document();
-            doc.place_at_position(bound.layout.position_for_point(doc, x, y, shaper))
-        })
+        self.view
+            .place_for_point((point.x - origin.0, point.y - origin.1), shaper)
     }
 
     /// The caret rectangle at `place`, in screen coordinates as of the
     /// last pass. `None` for a place whose paragraph changed or went.
     pub fn bounds_for_place(&mut self, place: &Place, shaper: &dyn Shaper) -> Option<egui::Rect> {
-        let rect = self.bound(|bound| {
-            let doc = bound.editor.document();
-            let pos = doc.place_position(place).ok()?;
-            Some(bound.layout.bounds_for_position(doc, pos, shaper))
-        })?;
+        let rect = self.view.bounds_for_place(place, shaper)?;
         Some(self.on_screen(rect))
     }
 
@@ -417,13 +383,7 @@ impl EditorWidget {
     /// the last pass. None for a range whose ends' paragraphs changed or
     /// went.
     pub fn rects_for(&mut self, range: &TextRange, shaper: &dyn Shaper) -> Vec<egui::Rect> {
-        let rects = self.bound(|bound| {
-            let doc = bound.editor.document();
-            match doc.range_positions(range) {
-                Ok(range) => bound.layout.rects_for_range(doc, range, shaper),
-                Err(_) => Vec::new(),
-            }
-        });
+        let rects = self.view.rects_for(range, shaper);
         rects.into_iter().map(|r| self.on_screen(r)).collect()
     }
 
@@ -434,12 +394,10 @@ impl EditorWidget {
     /// The [`crate::model::PlaceError`] of an end whose paragraph changed
     /// or went.
     pub fn reveal(&mut self, range: &TextRange) -> Result<(), crate::model::PlaceError> {
-        let range = self.read_engine(|editor| editor.document().range_positions(range))?;
-        self.view.front_end_mut().reveal.range(range);
-        Ok(())
+        self.view.reveal(range)
     }
 
-    fn on_screen(&self, rect: crate::view::layout::Rect) -> egui::Rect {
+    pub(super) fn on_screen(&self, rect: crate::view::layout::Rect) -> egui::Rect {
         let origin = self.origin();
         egui::Rect::from_min_size(
             egui::pos2(origin.0 + rect.x, origin.1 + rect.y),
@@ -562,7 +520,7 @@ impl EditorWidget {
             shaper,
             platform: EguiPlatform::new(ctx.clone(), id),
         };
-        let mut taken = Taken::default();
+        let mut taken = Response::default();
         let interacted = at.map(|rect| ui.interact(rect, id, egui::Sense::click_and_drag()));
         let seen = at.or(self.rect);
 
@@ -645,13 +603,9 @@ impl EditorWidget {
         if response.contains_pointer() {
             ctx.set_cursor_icon(input::cursor_icon(pass.platform.cursor));
         }
-        taken.add(framed.response);
-        let changed = taken.changed > 0;
-        self.taken.failures.append(&mut taken.failures);
-        self.taken.forwarded.append(&mut taken.forwarded);
-        if taken.height.is_some() {
-            self.taken.height = taken.height;
-        }
+        taken.merge(framed.response);
+        let changed = std::mem::take(&mut taken.changed) > 0;
+        self.taken.merge(taken);
         let mut response = response;
         if changed {
             response.mark_changed();
@@ -680,7 +634,7 @@ impl EditorWidget {
         ui: &mut egui::Ui,
         rect: Option<egui::Rect>,
         pass: &mut Pass,
-        taken: &mut Taken,
+        taken: &mut Response,
     ) {
         let Some(rect) = rect else {
             return;
@@ -695,11 +649,11 @@ impl EditorWidget {
         });
         if delta != 0.0 {
             let mut kit = kit(pass, &mut self.clipboard);
-            taken.add(self.view.event(Event::Wheel { dy: -delta }, &mut kit));
+            taken.merge(self.view.event(Event::Wheel { dy: -delta }, &mut kit));
         }
     }
 
-    fn take_focus_state(&mut self, ui: &mut egui::Ui, pass: &mut Pass, taken: &mut Taken) {
+    fn take_focus_state(&mut self, ui: &mut egui::Ui, pass: &mut Pass, taken: &mut Response) {
         let id = pass.id;
         if self.autofocus && !self.focus_requested {
             self.focus_requested = true;
@@ -721,7 +675,7 @@ impl EditorWidget {
         }
         if focused != self.view.front_end().is_focused() {
             let mut kit = kit(pass, &mut self.clipboard);
-            taken.add(self.view.event(Event::Focus(focused), &mut kit));
+            taken.merge(self.view.event(Event::Focus(focused), &mut kit));
         }
     }
 
@@ -730,7 +684,7 @@ impl EditorWidget {
         ui: &mut egui::Ui,
         rect: Option<egui::Rect>,
         pass: &mut Pass,
-        taken: &mut Taken,
+        taken: &mut Response,
     ) {
         let deferred = match self.deferred.take() {
             Some((at, events)) if at + 1 == ui.ctx().cumulative_pass_nr() => events,
@@ -879,7 +833,7 @@ impl EditorWidget {
                 _ => continue,
             };
             consumed[i] = response.consumed;
-            taken.add(response);
+            taken.merge(response);
         }
 
         if consumed[earlier..].iter().any(|c| *c) {
@@ -948,11 +902,7 @@ impl EditorWidget {
         node: crate::engine::NodeRef,
     ) -> Option<f32> {
         let shaper = self.shaper_for(ctx);
-        self.bound(|bound| {
-            bound
-                .layout
-                .node_room(bound.editor.document(), node, &shaper)
-        })
+        self.view.node_room(node, &shaper)
     }
 
     /// Paint the image of `node` ([`crate::extension::layout::NodeImage`]) on
@@ -983,11 +933,7 @@ impl EditorWidget {
             .with_opacity(opacity)
             .check(true, false)?;
         let shaper = self.shaper_for(painter.ctx());
-        let Some(image) = self.bound(|bound| {
-            bound
-                .layout
-                .node_image(bound.editor.document(), node, &shaper)
-        }) else {
+        let Some(image) = self.view.node_image(node, &shaper) else {
             return Ok(());
         };
         let (width, height) = image.size();
@@ -1009,7 +955,7 @@ impl EditorWidget {
         &mut self,
         presentation: crate::view::presentation::Presentation,
     ) {
-        self.bound(|bound| bound.set_presentation(presentation));
+        self.view.set_presentation(presentation);
     }
 
     /// The gaps the presentation opens, as the last pass placed them, on
@@ -1017,20 +963,10 @@ impl EditorWidget {
     /// each one's index in the presentation's gaps and its frame.
     #[cfg(feature = "internals")]
     pub fn gap_frames(&mut self) -> Vec<(usize, egui::Rect)> {
-        let (x, y) = self.origin();
-        self.view
-            .layout_mut()
-            .gap_frames()
+        let frames = self.view.layout_mut().gap_frames();
+        frames
             .into_iter()
-            .map(|(gap, frame)| {
-                (
-                    gap,
-                    egui::Rect::from_min_size(
-                        egui::pos2(x + frame.x, y + frame.y),
-                        egui::vec2(frame.width, frame.height),
-                    ),
-                )
-            })
+            .map(|(gap, frame)| (gap, self.on_screen(frame)))
             .collect()
     }
 
@@ -1041,16 +977,8 @@ impl EditorWidget {
     /// current layout and the column's place as of the last pass.
     #[cfg(feature = "internals")]
     pub fn gap_cursor_frame(&mut self) -> Option<egui::Rect> {
-        if !self.view.front_end().accepts_input() {
-            return None;
-        }
-        let rect =
-            self.bound(|bound| bound.core.edit.gap_cursor_rect(bound.editor, bound.layout))?;
-        let (x, y) = self.origin();
-        Some(egui::Rect::from_min_size(
-            egui::pos2(x + rect.x, y + rect.y),
-            egui::vec2(rect.width, rect.height),
-        ))
+        let rect = self.view.gap_cursor_rect()?;
+        Some(self.on_screen(rect))
     }
 }
 

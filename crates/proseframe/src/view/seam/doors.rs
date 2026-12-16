@@ -39,6 +39,18 @@ pub struct Response {
     pub forwarded: Vec<Command>,
 }
 
+impl Response {
+    pub(crate) fn merge(&mut self, other: Response) {
+        self.consumed |= other.consumed;
+        self.changed += other.changed;
+        if other.height.is_some() {
+            self.height = other.height;
+        }
+        self.failed.extend(other.failed);
+        self.forwarded.extend(other.forwarded);
+    }
+}
+
 /// One frame's accessibility snapshot: the runs and the selection, and
 /// what the editor's node says about itself. [`View::accessibility`](crate::adapter::front_end::View::accessibility)
 /// turns it into AccessKit nodes; a toolkit that builds its tree after
@@ -356,11 +368,7 @@ impl Seam {
             let gesture =
                 b.core.edit_state().is_drag_selecting() || b.core.edit_state().is_resizing();
             if !answer.consumed && (input.inside || gesture) {
-                let own = b.pointer_on_view(input, shaper, &mut board);
-                answer.consumed |= own.consumed;
-                answer.redraw |= own.redraw;
-                answer.focus |= own.focus;
-                answer.animate |= own.animate;
+                answer.merge(b.pointer_on_view(input, shaper, &mut board));
             }
             answer
         } else {

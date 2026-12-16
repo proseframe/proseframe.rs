@@ -1143,11 +1143,7 @@ impl Bound<'_> {
             pasteboard: &mut dyn Pasteboard,
         ) -> Response {
             let mut response = self.pointer_anywhere(input, shaper, pasteboard);
-            let r = self.pointer_on_view(input, shaper, pasteboard);
-            response.consumed |= r.consumed;
-            response.redraw |= r.redraw;
-            response.focus |= r.focus;
-            response.animate |= r.animate;
+            response.merge(self.pointer_on_view(input, shaper, pasteboard));
             response
         }
 

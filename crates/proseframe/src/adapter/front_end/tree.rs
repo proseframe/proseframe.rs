@@ -1,9 +1,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use accesskit::{Node, NodeId, Role, TextPosition, TextSelection};
+use accesskit::{Action, ActionData, Node, NodeId, Role, TextPosition, TextSelection};
 
-use crate::adapter::front_end::{Accessible, View};
+use crate::adapter::front_end::{A11yAction, Accessible, View};
 use crate::view::a11y::{A11yChild, InlineA11yNode, RunPosition, TextRunNode};
 use crate::view::accessible::{A11yNode, A11ySnapshot};
 use crate::view::inline::InlineRole;
@@ -65,10 +65,8 @@ fn tree(
     if document.read_only {
         root.set_read_only();
     }
-    root.add_action(accesskit::Action::SetTextSelection);
-    if document.accepts_edits {
-        root.add_action(accesskit::Action::ReplaceSelectedText);
-        root.add_action(accesskit::Action::SetValue);
+    for &action in root_actions(document.accepts_edits) {
+        root.add_action(action);
     }
     let text = snapshot.text();
     if document.text_input && !text.is_empty() {
@@ -223,6 +221,44 @@ fn set_inline_properties(
             .map(child_id)
             .collect::<Vec<NodeId>>(),
     );
+}
+
+pub(crate) fn root_actions(accepts_edits: bool) -> &'static [Action] {
+    if accepts_edits {
+        &[
+            Action::SetTextSelection,
+            Action::ReplaceSelectedText,
+            Action::SetValue,
+        ]
+    } else {
+        &[Action::SetTextSelection]
+    }
+}
+
+pub(crate) fn action<'a>(
+    action: Action,
+    data: Option<&'a ActionData>,
+    target: Option<NodeId>,
+    keys: &[(NodeId, u64)],
+) -> Option<A11yAction<'a>> {
+    let key = |node: NodeId| keys.iter().find(|(id, _)| *id == node).map(|(_, key)| *key);
+    match (action, data) {
+        (Action::ScrollIntoView, _) => Some(A11yAction::ScrollIntoView(key(target?)?)),
+        (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
+            Some(A11yAction::SetSelection {
+                anchor: (
+                    key(selection.anchor.node)?,
+                    selection.anchor.character_index,
+                ),
+                focus: (key(selection.focus.node)?, selection.focus.character_index),
+            })
+        }
+        (Action::ReplaceSelectedText, Some(ActionData::Value(text))) => {
+            Some(A11yAction::ReplaceSelection(text))
+        }
+        (Action::SetValue, Some(ActionData::Value(text))) => Some(A11yAction::SetValue(text)),
+        _ => None,
+    }
 }
 
 fn node_rect(rect: Rect, scale: f32) -> accesskit::Rect {

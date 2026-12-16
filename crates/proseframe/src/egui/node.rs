@@ -1,8 +1,8 @@
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::view::node::{ExposedNode, HostedFocus, NodeInfo, NodeView};
 use crate::view::typography::Typography;
+use crate::view_adapters::NodeViews;
 
 use super::EditorWidget;
 
@@ -76,7 +76,7 @@ enum FocusPlace {
 
 #[derive(Default)]
 pub(super) struct Hosting {
-    views: HashMap<String, Rc<dyn EguiNodeView>>,
+    views: NodeViews<dyn EguiNodeView>,
     frames: Vec<egui::Rect>,
     pub(super) nodes: Vec<ExposedNode>,
     place: FocusPlace,
@@ -86,7 +86,7 @@ pub(super) struct Hosting {
 impl std::fmt::Debug for Hosting {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Hosting")
-            .field("views", &self.views.keys().collect::<Vec<_>>())
+            .field("views", &self.views)
             .field("frames", &self.frames)
             .field("place", &self.place)
             .finish_non_exhaustive()
@@ -105,21 +105,6 @@ impl Hosting {
             .any(|widget| widget.id != own && widget.rect.contains(point))
     }
 
-    fn views_for(&self, nodes: &[ExposedNode]) -> Vec<(usize, Rc<dyn EguiNodeView>)> {
-        if self.views.is_empty() {
-            return Vec::new();
-        }
-        nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, node)| {
-                let view = self.views.get(&node.type_name)?;
-                let same = std::ptr::addr_eq(Rc::as_ptr(view), Rc::as_ptr(&node.view));
-                same.then(|| (index, view.clone()))
-            })
-            .collect()
-    }
-
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -131,7 +116,7 @@ impl Hosting {
     ) {
         self.nodes = nodes.to_vec();
         self.frames.clear();
-        for (index, view) in self.views_for(nodes) {
+        for (index, view) in self.views.for_nodes(nodes) {
             let node = &nodes[index];
             let frame = egui::Rect::from_min_size(
                 egui::pos2(origin.0 + node.frame.x, origin.1 + node.frame.y),
@@ -182,17 +167,14 @@ impl EditorWidget {
         type_name: impl Into<String>,
         view: Rc<dyn EguiNodeView>,
     ) -> Option<Rc<dyn EguiNodeView>> {
-        let type_name = type_name.into();
         let plain: Rc<dyn NodeView> = view.clone();
-        self.view_mut()
-            .layout_mut()
-            .set_node_view(type_name.clone(), plain);
-        self.hosting.views.insert(type_name, view)
+        self.hosting
+            .views
+            .set(&mut self.view, type_name.into(), view, plain)
     }
 
     pub(crate) fn remove_node_view(&mut self, type_name: &str) -> Option<Rc<dyn EguiNodeView>> {
-        self.view_mut().layout_mut().remove_node_view(type_name);
-        self.hosting.views.remove(type_name)
+        self.hosting.views.remove(&mut self.view, type_name)
     }
 
     /// The nodes a view is registered for that the last pass exposed, in
@@ -205,7 +187,7 @@ impl EditorWidget {
     }
 
     pub(crate) fn invalidate_node_insets(&mut self, node: &crate::view::node::NodeRef) -> bool {
-        self.view_mut().layout_mut().invalidate_node_insets(node)
+        self.view.layout_mut().invalidate_node_insets(node)
     }
 
     /// A handle that asks for nodes' insets again from anywhere
@@ -225,12 +207,8 @@ impl EditorWidget {
     }
 
     pub(crate) fn node_frame(&mut self, node: &crate::view::node::NodeRef) -> Option<egui::Rect> {
-        let frame = self.view_mut().layout_mut().node_frame(node)?;
-        let (x, y) = self.origin();
-        Some(egui::Rect::from_min_size(
-            egui::pos2(x + frame.x, y + frame.y),
-            egui::vec2(frame.width, frame.height),
-        ))
+        let frame = self.view.layout_mut().node_frame(node)?;
+        Some(self.on_screen(frame))
     }
 
     /// The moves of the keyboard between this editor and a widget shown in

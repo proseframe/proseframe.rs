@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -10,6 +9,7 @@ use gpui::{
 use crate::gpui::compat;
 use crate::view::node::{ExposedNode, NodeInfo, NodeView};
 use crate::view::typography::Typography;
+use crate::view_adapters::NodeViews;
 
 use super::{EditorEvent, EditorView};
 
@@ -132,7 +132,7 @@ pub fn nested_editor(editor: &Entity<EditorView>) -> Div {
 
 #[derive(Default)]
 pub(super) struct Hosting {
-    views: HashMap<String, Rc<dyn GpuiNodeView>>,
+    views: NodeViews<dyn GpuiNodeView>,
     pub(super) subscriptions: Vec<Subscription>,
     pub(super) hosted_focus: bool,
 }
@@ -140,26 +140,9 @@ pub(super) struct Hosting {
 impl std::fmt::Debug for Hosting {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Hosting")
-            .field("views", &self.views.keys().collect::<Vec<_>>())
+            .field("views", &self.views)
             .field("hosted_focus", &self.hosted_focus)
             .finish_non_exhaustive()
-    }
-}
-
-impl Hosting {
-    fn views_for(&self, nodes: &[ExposedNode]) -> Vec<(usize, Rc<dyn GpuiNodeView>)> {
-        if self.views.is_empty() {
-            return Vec::new();
-        }
-        nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, node)| {
-                let view = self.views.get(&node.type_name)?;
-                let same = std::ptr::addr_eq(Rc::as_ptr(view), Rc::as_ptr(&node.view));
-                same.then(|| (index, view.clone()))
-            })
-            .collect()
     }
 }
 
@@ -271,7 +254,7 @@ pub(super) fn host(
         let editor = view.read(cx);
         let order = editor.a11y_hosted.clone();
         order.borrow_mut().clear();
-        let views = editor.hosting.views_for(nodes);
+        let views = editor.hosting.views.for_nodes(nodes);
         if views.is_empty() {
             return Hosted::default();
         }
@@ -318,15 +301,14 @@ impl EditorView {
         type_name: impl Into<String>,
         view: Rc<dyn GpuiNodeView>,
     ) -> Option<Rc<dyn GpuiNodeView>> {
-        let type_name = type_name.into();
         let plain: Rc<dyn NodeView> = view.clone();
-        self.layout_mut().set_node_view(type_name.clone(), plain);
-        self.hosting.views.insert(type_name, view)
+        self.hosting
+            .views
+            .set(&mut self.view, type_name.into(), view, plain)
     }
 
     pub(crate) fn remove_node_view(&mut self, type_name: &str) -> Option<Rc<dyn GpuiNodeView>> {
-        self.layout_mut().remove_node_view(type_name);
-        self.hosting.views.remove(type_name)
+        self.hosting.views.remove(&mut self.view, type_name)
     }
 
     pub(crate) fn exposed_nodes(&self) -> &[ExposedNode] {

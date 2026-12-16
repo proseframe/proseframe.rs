@@ -60,7 +60,7 @@ use std::collections::HashMap;
 use crate::tree::{Tree, TreeNode};
 use crate::view::a11y::TextRunNode;
 use crate::view::seam::A11yAction;
-use egui::accesskit::{self, Action, ActionData};
+use egui::accesskit;
 
 /// A run node as the widget remembers it between passes: the platform
 /// node id of one run, in the order the runs were built.
@@ -109,11 +109,7 @@ fn merge_root(node: &mut accesskit::Node, root: &accesskit::Node, label: Option<
     if root.is_read_only() {
         node.set_read_only();
     }
-    for action in [
-        Action::SetTextSelection,
-        Action::ReplaceSelectedText,
-        Action::SetValue,
-    ] {
+    for &action in crate::tree::root_actions(true) {
         if root.supports_action(action) {
             node.add_action(action);
         }
@@ -183,25 +179,12 @@ pub(crate) fn action<'a>(
     request: &'a accesskit::ActionRequest,
     keys: &[(accesskit::NodeId, u64)],
 ) -> Option<A11yAction<'a>> {
-    let key =
-        |node: accesskit::NodeId| keys.iter().find(|(id, _)| *id == node).map(|(_, key)| *key);
-    match (&request.action, &request.data) {
-        (Action::ScrollIntoView, _) => Some(A11yAction::ScrollIntoView(key(request.target_node)?)),
-        (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
-            Some(A11yAction::SetSelection {
-                anchor: (
-                    key(selection.anchor.node)?,
-                    selection.anchor.character_index,
-                ),
-                focus: (key(selection.focus.node)?, selection.focus.character_index),
-            })
-        }
-        (Action::ReplaceSelectedText, Some(ActionData::Value(text))) => {
-            Some(A11yAction::ReplaceSelection(text))
-        }
-        (Action::SetValue, Some(ActionData::Value(text))) => Some(A11yAction::SetValue(text)),
-        _ => None,
-    }
+    crate::tree::action(
+        request.action,
+        request.data.as_ref(),
+        Some(request.target_node),
+        keys,
+    )
 }
 
 #[cfg(test)]

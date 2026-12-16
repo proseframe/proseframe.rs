@@ -223,6 +223,13 @@ impl Response {
         Response::default()
     }
 
+    pub(crate) fn merge(&mut self, other: Response) {
+        self.consumed |= other.consumed;
+        self.redraw |= other.redraw;
+        self.focus |= other.focus;
+        self.animate |= other.animate;
+    }
+
     fn extensions_saw(&mut self, dispatch: Dispatch, pasteboard: &mut dyn Pasteboard) -> bool {
         let effects = dispatch.effects;
         if let Some(text) = effects.clipboard() {

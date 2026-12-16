@@ -19,7 +19,6 @@ use gpui::{
 };
 
 #[cfg(feature = "gpui")]
-use crate::adapter::front_end::A11yAction;
 use crate::adapter::front_end::{
     Accessible, Area, Event, Framed, ImeAnswer, ImeEvent, ImeQuery, Pointer, Response, Toolkit,
     View,
@@ -242,7 +241,7 @@ impl EventEmitter<EditorEvent> for EditorView {}
 /// ([`crate::Document::observe`]) instead, which is told once.
 #[derive(Debug)]
 pub struct EditorView {
-    view: View,
+    pub(super) view: View,
     themes: (Theme, Theme),
     theme_override: Option<Theme>,
     collect_a11y_stats: bool,
@@ -535,7 +534,7 @@ impl EditorView {
     }
 
     fn query<R>(&mut self, f: impl FnOnce(&Editor, &mut DocumentLayout) -> R) -> R {
-        self.view.with_bound(|bound| f(bound.editor, bound.layout))
+        self.view.query(f)
     }
 
     pub(crate) fn read_engine<R>(&self, f: impl FnOnce(&Editor) -> R) -> R {
@@ -681,7 +680,7 @@ impl EditorView {
     /// The engine's or the store's error ([`crate::model::ModelError`]); a refused command is
     /// `Ok(Outcome::Rejected(..))`.
     pub fn execute(&mut self, command: Command) -> crate::model::Result<Outcome> {
-        self.bound(|bound| bound.parts().execute(command))
+        self.view.execute(command)
     }
 
     pub(crate) fn layout(&self) -> &DocumentLayout {
@@ -986,37 +985,35 @@ impl EditorView {
     }
 
     pub(crate) fn gap_cursor_frame(&mut self) -> Option<Bounds<Pixels>> {
-        if !self.view.front_end().accepts_input() {
-            return None;
-        }
-        let rect =
-            self.bound(|bound| bound.core.edit.gap_cursor_rect(bound.editor, bound.layout))?;
+        let rect = self.view.gap_cursor_rect()?;
         self.to_window(rect)
     }
 
     /// The place a window point hits: in the paragraph under it, at the
     /// nearest caret stop. `None` before the first frame.
     pub fn place_for_point(&mut self, p: Point<Pixels>, window: &Window) -> Option<Place> {
-        let pos = self.flat_position_for_point(p, window)?;
-        Some(self.read_engine(|editor| editor.document().place_at_position(pos)))
+        let point = self.to_document(p)?;
+        let shaper = self.shaper(window);
+        Some(self.view.place_for_point(point, &shaper))
     }
 
     /// The caret rectangle at `place`, in window coordinates. `None` for a
     /// place whose paragraph changed or went, and before the first frame.
     pub fn bounds_for_place(&mut self, place: &Place, window: &Window) -> Option<Bounds<Pixels>> {
-        let pos = self
-            .read_engine(|editor| editor.document().place_position(place))
-            .ok()?;
-        self.flat_bounds(pos, window)
+        let shaper = self.shaper(window);
+        let rect = self.view.bounds_for_place(place, &shaper)?;
+        self.to_window(rect)
     }
 
     /// The selection rectangles of `range`, in window coordinates. None
     /// for a range whose ends' paragraphs changed or went.
     pub fn rects_for(&mut self, range: &TextRange, window: &Window) -> Vec<Bounds<Pixels>> {
-        match self.read_engine(|editor| editor.document().range_positions(range)) {
-            Ok(range) => self.flat_rects(range, window),
-            Err(_) => Vec::new(),
-        }
+        let shaper = self.shaper(window);
+        let rects = self.view.rects_for(range, &shaper);
+        rects
+            .into_iter()
+            .filter_map(|r| self.to_window(r))
+            .collect()
     }
 
     /// Ask the next frame to scroll `range` into view.
@@ -1026,9 +1023,7 @@ impl EditorView {
     /// The [`crate::model::PlaceError`] of an end whose paragraph changed
     /// or went.
     pub fn reveal(&mut self, range: &TextRange) -> Result<(), crate::model::PlaceError> {
-        let range = self.read_engine(|editor| editor.document().range_positions(range))?;
-        self.view.front_end_mut().reveal.range(range);
-        Ok(())
+        self.view.reveal(range)
     }
 
     /// Show the caret where it is: drawn solid for one blink interval, and
@@ -1041,33 +1036,6 @@ impl EditorView {
         let now = core.clock().now_ms();
         core.blink_mut().note_activity(now);
         core.reveal_caret();
-    }
-
-    fn flat_position_for_point(&mut self, p: Point<Pixels>, window: &Window) -> Option<usize> {
-        let (x, y) = self.to_document(p)?;
-        let shaper = self.shaper(window);
-        Some(
-            self.query(|editor, layout| {
-                layout.position_for_point(editor.document(), x, y, &shaper)
-            }),
-        )
-    }
-
-    fn flat_bounds(&mut self, pos: usize, window: &Window) -> Option<Bounds<Pixels>> {
-        let shaper = self.shaper(window);
-        let r = self
-            .query(|editor, layout| layout.bounds_for_position(editor.document(), pos, &shaper));
-        self.to_window(r)
-    }
-
-    fn flat_rects(&mut self, range: Range, window: &Window) -> Vec<Bounds<Pixels>> {
-        let shaper = self.shaper(window);
-        let rects =
-            self.query(|editor, layout| layout.rects_for_range(editor.document(), range, &shaper));
-        rects
-            .into_iter()
-            .filter_map(|r| self.to_window(r))
-            .collect()
     }
 
     pub(crate) fn laid_out_bounds_for_range(
@@ -1174,16 +1142,17 @@ impl EditorView {
     }
 
     #[cfg(feature = "gpui")]
-    fn run_key(&self, node: gpui::accesskit::NodeId) -> Option<u64> {
-        self.a11y_nodes
-            .borrow()
-            .iter()
-            .find(|(id, _)| *id == node)
-            .map(|(_, key)| *key)
-    }
-
-    #[cfg(feature = "gpui")]
-    fn act(&mut self, action: A11yAction<'_>, cx: &mut Context<Self>) {
+    fn act(
+        &mut self,
+        action: gpui::accesskit::Action,
+        data: Option<&gpui::accesskit::ActionData>,
+        target: Option<gpui::accesskit::NodeId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let decoded = crate::tree::action(action, data, target, &self.a11y_nodes.borrow());
+        let Some(action) = decoded else {
+            return false;
+        };
         let shaper = crate::view::MonoShaper { advance: 10.0 };
         let mut platform = GpuiPlatform::default();
         let mut clipboard = GpuiClipboard { app: cx };
@@ -1198,6 +1167,7 @@ impl EditorView {
         if platform.frame || changed || self.unshown() {
             self.redraw(cx);
         }
+        true
     }
 
     /// One AccessKit action aimed at the view's node: what its action
@@ -1216,32 +1186,7 @@ impl EditorView {
         data: Option<&gpui::accesskit::ActionData>,
         cx: &mut Context<Self>,
     ) -> bool {
-        use gpui::accesskit::{Action, ActionData};
-        match (action, data) {
-            (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
-                let (Some(anchor), Some(focus)) = (
-                    self.run_key(selection.anchor.node),
-                    self.run_key(selection.focus.node),
-                ) else {
-                    return false;
-                };
-                self.act(
-                    A11yAction::SetSelection {
-                        anchor: (anchor, selection.anchor.character_index),
-                        focus: (focus, selection.focus.character_index),
-                    },
-                    cx,
-                );
-            }
-            (Action::ReplaceSelectedText, Some(ActionData::Value(text))) => {
-                self.act(A11yAction::ReplaceSelection(text), cx);
-            }
-            (Action::SetValue, Some(ActionData::Value(text))) => {
-                self.act(A11yAction::SetValue(text), cx);
-            }
-            _ => return false,
-        }
-        true
+        self.act(action, data, None, cx)
     }
 
     /// AccessKit's `ScrollIntoView` aimed at one of the view's run nodes,
@@ -1255,11 +1200,12 @@ impl EditorView {
         node: gpui::accesskit::NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(key) = self.run_key(node) else {
-            return false;
-        };
-        self.act(A11yAction::ScrollIntoView(key), cx);
-        true
+        self.act(
+            gpui::accesskit::Action::ScrollIntoView,
+            None,
+            Some(node),
+            cx,
+        )
     }
 
     fn take_window_settings(&mut self, window: &Window) -> Theme {
@@ -1569,7 +1515,7 @@ impl EditorView {
         window: &Window,
     ) -> Option<crate::view::layout::NodeImage> {
         let shaper = self.shaper(window);
-        self.query(|editor, layout| layout.node_image(editor.document(), node, &shaper))
+        self.view.node_image(node, &shaper)
     }
 
     pub(crate) fn node_room(
@@ -1578,7 +1524,7 @@ impl EditorView {
         window: &Window,
     ) -> Option<f32> {
         let shaper = self.shaper(window);
-        self.query(|editor, layout| layout.node_room(editor.document(), node, &shaper))
+        self.view.node_room(node, &shaper)
     }
 
     pub(crate) fn set_presentation(
@@ -1586,7 +1532,7 @@ impl EditorView {
         presentation: crate::view::presentation::Presentation,
         cx: &mut Context<Self>,
     ) {
-        self.bound(|bound| bound.set_presentation(presentation));
+        self.view.set_presentation(presentation);
         cx.notify();
     }
 
@@ -1652,15 +1598,7 @@ impl EditorView {
         } else {
             Role::Document
         };
-        let actions: &[gpui::accesskit::Action] = if node.accepts_edits {
-            &[
-                gpui::accesskit::Action::SetTextSelection,
-                gpui::accesskit::Action::ReplaceSelectedText,
-                gpui::accesskit::Action::SetValue,
-            ]
-        } else {
-            &[gpui::accesskit::Action::SetTextSelection]
-        };
+        let actions = crate::tree::root_actions(node.accepts_edits);
         let mut root = root.role(role).aria_label(label.to_owned());
         if let Some(hint) = self.view.layout_mut().empty_hint() {
             root = root.aria_placeholder(hint.to_owned());
@@ -1861,7 +1799,7 @@ impl Element for EditorElement {
                     let mut platform = std::mem::take(&mut framing.platform);
                     platform.merge(again.platform);
                     let mut response = std::mem::take(&mut framing.framed.response);
-                    merge_response(&mut response, again.framed.response);
+                    response.merge(again.framed.response);
                     framing = Framing {
                         framed: Framed {
                             response,
@@ -2043,14 +1981,4 @@ impl Element for EditorElement {
             }
         });
     }
-}
-
-fn merge_response(into: &mut Response, more: Response) {
-    into.consumed |= more.consumed;
-    into.changed += more.changed;
-    if more.height.is_some() {
-        into.height = more.height;
-    }
-    into.failed.extend(more.failed);
-    into.forwarded.extend(more.forwarded);
 }
