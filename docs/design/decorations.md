@@ -94,7 +94,7 @@ moving block's shadow is not drawn.
 | --- | --- | --- |
 | Store adapters (Automerge, memory, Yrs) | none: nothing is saved | no store file changed |
 | `Shaper` implementors | `face` is optional; without it skip-ink draws the line whole; without the `skip-ink` feature the view never asks | `view/shaper.rs` |
-| GPUI | with the `skip-ink` feature, `face` answers from the bytes `register_fonts` was handed, which it then keeps in a process-wide list (without it, nothing is kept); `GpuiSurface` and `ElementHooks` draw a shadow glyph by glyph (`paint_block_shadow`) | `gpui/fonts.rs`, `gpui/shaper.rs`, `gpui/toolkit.rs`, `gpui/paint_hooks.rs` |
+| GPUI | with the `skip-ink` feature, `face` answers from the bytes `register_fonts` was handed, which it then keeps in a process-wide list (without it, nothing is kept); `GpuiSurface` and `ElementHooks` draw a shadow glyph by glyph (`paint_block_shadow`) | `gpui/fonts.rs`, `gpui/shaper.rs`, `gpui/toolkit.rs`, `gpui/glyphs.rs` |
 | egui | no `face`: its glyphs do not name themselves (`GlyphDetail::PositionsOnly`), so skip-ink draws the line whole; draws a shadow by copying each glyph's quad from the galley mesh | `egui/toolkit.rs` |
 | cosmic (`proseframe-cosmic`) | `face` from its registry; `SkiaHooks::text_shadow` blits the run's glyphs | `proseframe-cosmic/src/{shaper,hooks,painter}.rs` |
 | A toolkit outside the crate (`Surface`) | a match on `Glyphs` without a wildcard arm must add `Shadow` | `view/seam/toolkit.rs` |

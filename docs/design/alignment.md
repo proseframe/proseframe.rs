@@ -79,7 +79,7 @@ Checked in the code on this branch.
 | --- | --- |
 | Store adapters (memory, Automerge, Yrs) | none: a block attribute written key by key (`model/blocks.rs`, `write_block`), so a peer's alignment and another's heading level both survive a merge (tested on Automerge and Yrs) |
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: the layout asks `Shaper::shape` for each row or word with no wrap limit (`view/layout/aligned.rs`) |
-| GPUI front end | none: `paint_block_text` already adds `line_left` (`gpui/paint_hooks.rs`) |
+| GPUI front end | none: `paint_block_text` already adds `line_left` (`gpui/glyphs.rs`) |
 | egui front end | none: the toolkit seam already adds `line_left` (`view/seam/toolkit.rs`) |
 | Cosmic renderer | none: `SkiaHooks::text` already adds `line_left` (`proseframe-cosmic/src/hooks.rs`) |
 | `row_glyphs` (extensions) | core: walks each paint line of a row (`view/glyphs.rs`) |

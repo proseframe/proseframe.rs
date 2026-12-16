@@ -73,7 +73,7 @@ Checked in the code on this branch.
 | --- | --- |
 | Store adapters (memory, Automerge, Yrs) | none: nothing is stored |
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: they never see the indent |
-| GPUI front end | one term: `paint_block_text` adds `line_left` (`gpui/paint_hooks.rs`) |
+| GPUI front end | one term: `paint_block_text` adds `line_left` (`gpui/glyphs.rs`) |
 | egui front end | none of its own: it paints through the toolkit seam, which adds `line_left` (`view/seam/toolkit.rs`) |
 | Cosmic renderer | one term in `SkiaHooks::text` (`proseframe-cosmic/src/hooks.rs`) |
 | `row_glyphs` (reflow motion, extensions) | one term (`view/glyphs.rs`) |

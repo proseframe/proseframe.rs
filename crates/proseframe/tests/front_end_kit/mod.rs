@@ -289,7 +289,7 @@ impl FieldLink {
 
     fn value(&self) -> String {
         self.outer
-            .with_editor(|editor| editor.document().text_attr(&self.attr))
+            .read(|read| read.text_attr(&self.attr))
             .expect("the outer document is not busy")
     }
 }

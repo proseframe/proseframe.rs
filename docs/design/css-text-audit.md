@@ -151,7 +151,7 @@ changed.
 
 What it was: every row was laid out from the left edge. The GPUI painter passes
 `TextAlign::Left` (`crates/proseframe/src/gpui/compat.rs:131`,
-`crates/proseframe/src/gpui/paint_hooks.rs:305`), and the egui shaper sets `halign: Align::LEFT`
+`crates/proseframe/src/gpui/glyphs.rs:305`), and the egui shaper sets `halign: Align::LEFT`
 (`crates/proseframe/src/egui/shaper.rs:320`). No block type had an alignment attribute, and paste
 dropped alignment.
 

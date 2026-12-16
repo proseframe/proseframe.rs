@@ -104,7 +104,7 @@ Checked in the code on this branch.
 | Store adapters (memory, Automerge, Yrs) | none: `lang` is a block attribute written key by key (`model/blocks.rs`), so it merges and reloads like `align` (tested on Automerge and Yrs); soft hyphens are text |
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: they never see a soft hyphen (`view/layout.rs`, `shape_with_atoms`), and a hyphenated row is an ordinary `Shaper::shape` call with no wrap limit (`view/layout/hyphenated.rs`, `with_hyphen`) |
 | GPUI fork | none |
-| GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/paint_hooks.rs:303`), the hyphen inside it |
+| GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/glyphs.rs:303`), the hyphen inside it |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:228`) |
 | Cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:67`) |
 | `row_glyphs` (extensions) | core: a glyph past its row's last character is that character's (`view/glyphs.rs`, `RowGlyphs::byte`) |

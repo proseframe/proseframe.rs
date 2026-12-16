@@ -89,7 +89,7 @@ Checked in the code on this branch.
 | Store adapters (memory, Automerge, Yrs) | none: style, not document data |
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: they shape what they shaped before, and the opening character alone |
 | GPUI fork | none |
-| GPUI front end | none: `paint_block_text` paints at `line_left` (`gpui/paint_hooks.rs:350`) |
+| GPUI front end | none: `paint_block_text` paints at `line_left` (`gpui/glyphs.rs:350`) |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:240`) |
 | Cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:79`) |
 | `row_glyphs`, reflow motion, accessibility | none: `row_glyphs` adds `line_left` (`view/glyphs.rs:127`); the rest read `xs` |

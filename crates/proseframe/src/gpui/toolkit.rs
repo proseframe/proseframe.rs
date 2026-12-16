@@ -8,7 +8,7 @@ use gpui::{
 
 use crate::gpui::compat::{content_mask, paint_layer, paint_line, stroke_options, text_run};
 use crate::gpui::convert::{hsla, rgba};
-use crate::gpui::paint_hooks::{
+use crate::gpui::glyphs::{
     paint_block_glyphs, paint_block_shadow, paint_block_text, paint_line_glyphs,
 };
 use crate::gpui::painter::{GpuiPainter, to_quad};
@@ -303,7 +303,7 @@ impl Surface for GpuiSurface<'_> {
             Glyphs::Moving { glyphs, .. } => {
                 let placed = self.offset_and_scale();
                 let (window, _) = self.painter.window_and_app();
-                crate::gpui::paint_hooks::paint_glyphs(glyphs, placed, window);
+                crate::gpui::glyphs::paint_glyphs(glyphs, placed, window);
             }
         }
     }

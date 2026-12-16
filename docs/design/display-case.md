@@ -61,7 +61,7 @@ Checked in the code on this branch.
 | Store adapters (memory, Automerge, Yrs) | none: style, not document data |
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: they shape the letters in their case as ordinary text (`view/layout.rs`, `shape_with_atoms`) |
 | GPUI fork | none |
-| GPUI front end | none: it paints paint lines as shaped, and finds a shadow's glyphs and their inks through `row_glyphs` (`gpui/paint_hooks.rs`), which maps bytes back |
+| GPUI front end | none: it paints paint lines as shaped, and finds a shadow's glyphs and their inks through `row_glyphs` (`gpui/glyphs.rs`), which maps bytes back |
 | egui front end | a shadow's glyphs are found by mapping each glyph's shaped byte through `atom_bytes` (`egui/toolkit.rs`); before, a shadow after an inline atom fell on the wrong glyphs too |
 | Cosmic renderer | the same (`proseframe-cosmic/src/painter.rs`, `hooks.rs`) |
 | `row_glyphs` (extensions) | core: a character may have several glyphs (`view/glyphs.rs`) |

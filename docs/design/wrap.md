@@ -84,7 +84,7 @@ Checked in the code on this branch.
 | Store adapters (memory, Automerge, Yrs) | none: style, not document data |
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: the layout calls `Shaper::shape` with a narrower `wrap_width`, and shapes a pretty row alone with `wrap_width: f32::MAX`, as alignment already does (`view/layout/wrapped.rs`) |
 | GPUI fork | none |
-| GPUI front end | none: `paint_block_text` paints each paint line with its own wrap at `line_left`, `TextAlign::Left` and no width (`gpui/paint_hooks.rs:302`) |
+| GPUI front end | none: `paint_block_text` paints each paint line with its own wrap at `line_left`, `TextAlign::Left` and no width (`gpui/glyphs.rs:302`) |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:228`) |
 | Cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:67`) |
 | `row_glyphs`, reflow motion, accessibility | none: they read the fragments and paint lines |
