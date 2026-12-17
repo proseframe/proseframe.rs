@@ -2,61 +2,6 @@
 //! stored marks, IME composition, keymap, input rules and clipboard over
 //! [`crate::model`]. Headless: nothing here knows about lines or pixels.
 //!
-//! # State model
-//!
-//! A [`crate::Document`] holds the engine's state: its content, a
-//! [`Selection`] (anchor and head in document positions, always legal:
-//! `1..=len()`, never on the root marker), optional *stored marks* (the
-//! formatting the next typed text carries after a toggle on a collapsed
-//! selection; cleared by any selection movement), an optional input
-//! method's composition (ordinary document text tracked as a range), and
-//! the profile's [`SurfaceConfig`].
-//!
-//! The selection is also recorded on the document as cursors after every
-//! command, so Undo steps capture it and it survives a teammate's change.
-//! Multi-step commands (paste, split-and-retype, compositions) are one Undo
-//! step.
-//!
-//! # Driving it
-//!
-//! Run a command with [`crate::Document::execute`], or from code inside
-//! [`crate::Document::edit`] with [`crate::document::Edit::execute`]. A view
-//! looks each keystroke up in the [`Keymap`] and types unbound printable
-//! keys. Each answers an [`Outcome`]: the model's
-//! [`Change`](crate::model::Change)s, whether the selection moved, a
-//! scroll hint, and for copy and cut the [`ClipboardPayload`]. A surface
-//! that does not allow a command answers [`Outcome::Rejected`] instead of
-//! failing.
-//!
-//! Anything that needs line geometry is the view's: it hit-tests a point
-//! or computes the position one line up and runs [`Command::MoveTo`] with
-//! the result. An input method goes through the view
-//! ([`crate::adapter::front_end::View::ime`]).
-//!
-//! # Extending it
-//!
-//! An application layers its own behavior on the engine through five
-//! seams, none of which the engine special-cases — the built-in input
-//! rules are added the way a feature adds its own, and the default keymap
-//! is the bottom layer of the same stack:
-//!
-//! | seam | entry point |
-//! |---|---|
-//! | custom commands | [`crate::document::Feature::command`], run by [`Command::Custom`] |
-//! | command interception | [`crate::document::Plugin::allows`], [`crate::document::Plugin::rewrite`] |
-//! | input rules | [`crate::document::Feature::input_rule`], [`input_rules::InputRule`] |
-//! | clipboard transformers | [`crate::document::Plugin::on_copy`] / [`crate::document::Plugin::on_paste`] |
-//! | keymap layers | [`crate::document::Feature::key`], [`Keymap::push_layer`] / [`Keymap::pop_layer`] |
-//!
-//! A plugin's hooks read the document and cannot run a command; a
-//! follow-up write belongs in [`crate::document::Plugin::after_edit`],
-//! inside the command's Undo step. A command run from inside another is
-//! not shown to the plugins again, so replacing a command cannot recurse.
-//! See [`plugin`].
-//!
-//! See `README.md` for the command list, the default keymap and the input
-//! rules.
-//!
 //! # Attribution
 //!
 //! The table commands and the cell selection ([`tables`]) are a port of

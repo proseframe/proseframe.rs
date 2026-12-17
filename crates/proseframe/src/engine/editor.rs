@@ -84,10 +84,6 @@ impl std::fmt::Debug for Editor {
 
 impl Editor {
     /// An editor over a fresh, empty document on the Automerge store.
-    /// Only with the `automerge` feature; without it, build the document
-    /// on a store and hand it to
-    /// [`Editor::with_document`] (`Editor::with_document(Document::in_memory(),
-    /// config)`).
     #[cfg(feature = "automerge")]
     pub fn new(config: SurfaceConfig) -> Editor {
         Editor::with_document(Document::new(), config)
@@ -96,13 +92,6 @@ impl Editor {
     /// An editor over an existing document. The caret starts at position 1
     /// (the start of the root block), or at the document's recorded
     /// selection if it has one.
-    ///
-    /// The document's undo history is kept, and **closed**
-    /// ([`Document::close_history`]): the first change made here starts
-    /// an entry of its own rather than joining the last edit that built
-    /// the document, however near it lands. A ProseMirror editor over a
-    /// document starts with a history of its own; this is the part of that
-    /// the kept history needs.
     pub fn with_document(doc: Document, config: SurfaceConfig) -> Editor {
         let mut editor = Editor {
             doc,
@@ -148,10 +137,6 @@ impl Editor {
     /// ([`crate::engine::hidden`]): replaces what was registered under the
     /// name, in its place, or goes after everything already registered.
     /// Answers what it replaced.
-    ///
-    /// A caret or a selection end that is now inside hidden text moves to
-    /// its edge. The layout showing this editor takes the change in at its
-    /// next sync, as one change.
     pub fn set_hidden_text(
         &mut self,
         name: impl Into<String>,
@@ -175,8 +160,7 @@ impl Editor {
     /// own (a layer switched off, a section folded): every provider is
     /// asked again, a selection now inside hidden text moves to its edge,
     /// and the layout takes the new answer in at its next sync, as one
-    /// change. A change to the document needs no call: the providers are
-    /// asked again after every one.
+    /// change.
     pub fn rehide(&mut self) {
         if self.hiding.is_active() {
             self.hiding.changed();
@@ -203,8 +187,7 @@ impl Editor {
     /// Draw what `provider` answers, registered under `name`
     /// ([`crate::engine::drawn`]): replaces what was registered under the
     /// name, in its place, or goes after everything already registered.
-    /// Answers what it replaced. The layout showing this editor takes the
-    /// change in at its next sync.
+    /// Answers what it replaced.
     pub fn set_drawn_text(
         &mut self,
         name: impl Into<String>,
@@ -230,8 +213,7 @@ impl Editor {
     /// The drawn-text providers' answers changed for a reason of the
     /// application's own (a style switched, a library edited): every
     /// provider is asked again, and the layout takes the new answer in at
-    /// its next sync. A change to the document needs no call: the
-    /// providers are asked again after every one.
+    /// its next sync.
     pub fn redraw(&mut self) {
         if self.hiding.draws() {
             self.hiding.redrawn();
@@ -286,16 +268,7 @@ impl Editor {
     }
 
     /// Draw `preview` where it says, replacing the preview there was;
-    /// `None` takes it away ([`crate::engine::drawn`], "A preview"). It
-    /// is not text: the selection, the document, its history and every
-    /// provider's answer stay as they are, and the layout showing this
-    /// editor lays out again only the blocks the preview left and entered,
-    /// at its next sync. So a host replaces it as often as what it
-    /// previews changes, every keystroke.
-    ///
-    /// The preview follows the text from here on: an edit or a merge
-    /// before it moves it. A position that is no caret position of a
-    /// textblock's text, or is inside hidden text, draws nothing.
+    /// `None` takes it away ([`crate::engine::drawn`], "A preview").
     pub fn set_drawn_preview(&mut self, preview: Option<crate::engine::drawn::DrawnPreview>) {
         self.hiding.set_drawn_preview(&self.doc, preview);
     }
@@ -311,9 +284,6 @@ impl Editor {
     /// and its offset into the run drawn there
     /// ([`crate::engine::drawn::TextEnd`]): 0 before a run, its length
     /// after it, anything between among its characters.
-    /// [`Selection::text_ends`] of the selection; for any selection that
-    /// is not a text selection, the positions [`Selection::anchor`] and
-    /// [`Selection::head`] at offset 0.
     pub fn selection_ends(&self) -> (crate::engine::drawn::TextEnd, crate::engine::drawn::TextEnd) {
         self.selection.text_ends()
     }
@@ -349,11 +319,6 @@ impl Editor {
 
     /// The input rules, to add, remove or reorder
     /// ([`crate::engine::input_rules::InputRule`]).
-    ///
-    /// They live on the editor rather than in [`SurfaceConfig`] because a
-    /// rule is behavior, not data: the config stays `Clone + Debug` and
-    /// serializable, and two surfaces can share a config while running
-    /// different rules.
     pub fn input_rules_mut(&mut self) -> &mut InputRules {
         &mut self.input_rules
     }
@@ -362,10 +327,6 @@ impl Editor {
     /// of that family is written as the codec's element instead of the
     /// default `<span data-atom>`, and elements the codec claims are read
     /// back as atoms of it. Answers the codec it replaced.
-    ///
-    /// This is the seam a citation plugin uses to emit `<cite data-key>`
-    /// and to read a reference manager's `<cite>` off the pasteboard; see
-    /// [`crate::engine::html::InstanceCodec`].
     pub fn register_atom_codec(
         &mut self,
         family: impl Into<String>,
@@ -408,20 +369,6 @@ impl Editor {
 
     /// Register a named handler, callable as
     /// `Command::Custom { name, args }` and bindable to a key.
-    ///
-    /// Refused with [`PluginError::CommandNameTaken`] when the name is
-    /// already registered: two plugins fighting over one name is a
-    /// programming error, and silently replacing the other one's handler
-    /// is the worst way to find out. [`Self::replace_command`] takes a
-    /// name over deliberately.
-    ///
-    /// The handler runs inside the engine's own dispatch, so it gets
-    /// exactly what a built-in gets: one undo entry (rolled back whole if
-    /// it returns `Err` or [`CommandStep::Rejected`]), a legal selection
-    /// afterwards, and its changes drained into the caller's [`Outcome`].
-    /// It may call [`Editor::execute`] for built-in commands; those
-    /// nested calls skip the plugin hooks and fold their changes into the
-    /// outer outcome (see the crate README, "Re-entrancy").
     ///
     /// ```
     /// # #[cfg(feature = "automerge")] {
@@ -610,21 +557,6 @@ impl Editor {
 
     /// Every mark [`Editor::is_mark_active`] answers `true` for, with its
     /// attributes: what a toolbar shows as pressed.
-    ///
-    /// At a caret this is the stored marks if any, else the marks at the
-    /// caret (`Editor::marks_at_caret`) -- which is also exactly what
-    /// the next typed character carries, because TipTap's
-    /// `isMarkActive` at an empty selection and `Transaction.insertText`
-    /// read the same `state.storedMarks || $from.marks()`. Over a range
-    /// it is the marks that cover the whole of the selected text, by
-    /// the length-weighted rule of `isMarkActive`
-    /// (`core/src/helpers/isMarkActive.ts`), which is the rule
-    /// [`crate::engine::Command::ToggleFormat`] decides by: a mark in this set
-    /// is one the toggle would **remove**.
-    ///
-    /// Before fix 16 this read the marks at the selection's head alone,
-    /// so over half-bold text with the head in the bold half it said
-    /// bold while the toggle was about to add it.
     pub fn active_marks(&self) -> BTreeSet<Mark> {
         self.active_mark_set()
     }
@@ -633,14 +565,6 @@ impl Editor {
     /// makes to answer whether it would apply: ProseMirror's command
     /// called without `dispatch`, TipTap's `CommandProps.dispatch`
     /// being `undefined` inside `editor.can()`.
-    ///
-    /// Nothing a command does here reaches the real editor, so the
-    /// built-in commands never ask. It is for a [`Command::Custom`]
-    /// handler with effects **outside** the editor it is handed -- a
-    /// network call, a dialog, a counter in the application -- which
-    /// should answer whether it would apply and return before having
-    /// them, exactly as a ProseMirror command returns `true` before
-    /// building its transaction when `dispatch` is missing.
     pub fn is_dry_run(&self) -> bool {
         self.dry_run
     }
@@ -660,12 +584,7 @@ impl Editor {
     }
 
     /// Set the selection: `tr.setSelection`. Clears stored marks, as the
-    /// reference's does. Whatever kind is given goes through
-    /// `Editor::resolve_selection`, so a text end inside a block atom
-    /// or off the document becomes the nearest text position, a node
-    /// selection with no atom at its position becomes the nearest
-    /// selection, and so on; the selection the editor holds is always
-    /// one the reference could hold.
+    /// reference's does.
     ///
     /// # Errors
     ///
@@ -700,18 +619,6 @@ impl Editor {
     /// [`Self::document_mut`]): changes taken in with
     /// [`Document::merge_saved`] or [`Document::attach_merged`], or edits
     /// made on the document directly.
-    ///
-    /// The selection is resolved from the cursors the document recorded
-    /// for it, as [`Self::merge`] resolves it, so it stays on the
-    /// characters it was on wherever the change moved them, and a
-    /// composition in progress is kept or committed as [`Self::merge`]
-    /// says. Only a selection the document holds no cursors for is
-    /// clamped into the document as it stands. A host that sets the
-    /// selection itself after its edit sets it as before.
-    ///
-    /// The outcome's changes include what a commit this call forced ran
-    /// ([`Applied::composition_rolled_back`] says when the commit was
-    /// refused or failed instead).
     ///
     /// # Errors
     ///
@@ -819,23 +726,6 @@ impl Editor {
     ///
     /// [`ModelError::DocumentMismatch`](crate::model::ModelError::DocumentMismatch) for a document
     /// that is not a replica of this one, and the store's error.
-    ///
-    /// An end among a drawn run's characters stays at the same character
-    /// when the peer stored the run where it was drawn
-    /// ([`crate::engine::drawn`], "Materializing"): `k` characters into the
-    /// run becomes `k` characters into the stored text, not its end.
-    ///
-    /// A composition in progress stays open through a change that leaves
-    /// its composed characters as they were, wherever else the change
-    /// falls, even beside them in the same run. A change that removes,
-    /// rewrites or reformats a composed character, or puts text between
-    /// two of them, commits the composition as it stands, as ProseMirror
-    /// ends a composition on any change to its text node. The outcome's
-    /// changes include what the plugins' follow-ups to that commit wrote
-    /// ([`crate::document::Plugin::after_edit`]). When one of them fails,
-    /// the composition is rolled back and
-    /// [`Applied::composition_rolled_back`] says why; the merge itself
-    /// stays taken in.
     pub fn merge(&mut self, other: &mut Document) -> Result<Outcome> {
         self.take_in(|doc| (Some(()), doc.merge(other))).1
     }
@@ -1040,20 +930,6 @@ impl Editor {
     /// Execute a command. A composition in progress is committed first.
     /// The selection is legal afterwards whatever happened; a model error
     /// rolls back any half-done multi-step command.
-    ///
-    /// Plugins ([`crate::engine::plugin`]) see the command after any composition
-    /// has been committed and before anything else happens, in
-    /// registration order, and may replace or refuse it; then they see
-    /// the outcome. Both hooks are skipped for a command a custom
-    /// handler executes from inside another command, so replacement
-    /// cannot recurse.
-    ///
-    /// [`Command::Undo`] and [`Command::Redo`] are **not** available to a
-    /// handler: the model refuses to undo while an undo group is open, so
-    /// a nested one fails the whole custom command with
-    /// `ModelError::Invariant`. A handler that wants to take its own work
-    /// back returns [`CommandStep::Rejected`] or an error and lets the
-    /// engine roll the group back.
     ///
     /// # Errors
     ///
@@ -1724,20 +1600,6 @@ impl Editor {
     }
 
     /// Run `f` as one undo transaction, rolling back on error.
-    ///
-    /// Groups nest: a failure inside `f` takes back only what `f` did,
-    /// leaving any group already open (a custom command's, say) intact.
-    /// A command executed from outside is already inside one of these
-    /// ([`Editor::execute`]), so a [`Command::Custom`] handler only needs
-    /// its own when part of its work has to succeed or fail together.
-    ///
-    /// Nothing about the group decides whether its entry stands alone:
-    /// like any change it joins the entry before when it comes soon
-    /// enough and touches it (`crate::model::undo`).
-    ///
-    /// When the rollback fails too, what `f` did stays and the
-    /// rollback's error is returned in place of `f`'s
-    /// (`Document::grouped`).
     ///
     /// # Errors
     ///

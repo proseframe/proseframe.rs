@@ -1,106 +1,4 @@
 //! Input rules: text patterns that rewrite themselves as they are typed.
-//!
-//! A direct port of TipTap's `core/src/InputRule.ts` and the four helpers
-//! in `core/src/inputRules/`, with StarterKit's rule definitions and their
-//! regexes. Run from [`crate::engine::Command::InsertText`] for a single typed
-//! character when the surface enables them.
-//!
-//! # Where a rule may run at all
-//!
-//! `InputRule.ts`'s `run` refuses before it looks at any rule
-//! (`InputRule.ts:105-118`):
-//!
-//! - never in a **code block** (`$from.parent.type.spec.code`);
-//! - never **beside text carrying the code mark** (the node before or the
-//!   node after the position the text went in). So no rule fires inside
-//!   inline code, and none fires at the start of a paragraph whose first
-//!   run is inline code.
-//!
-//! What each rule is shown is the block's text from its start to the
-//! caret, the typed character included (`getTextContentFromNodes($from) +
-//! text`). A match that would **span an inline atom** is skipped, as the
-//! original skips a match across a leaf node whose text length is not its
-//! document length.
-//!
-//! # The typed character is never inserted
-//!
-//! `run` is asked **before** the text goes in (`handleTextInput`), and a
-//! rule that fires dispatches its own transaction *instead*: the rule's
-//! handler works on the document without the typed character, over
-//! `from - (match.length - text.length) .. to`. So here too: the rules
-//! are matched against the text as it would read with the character in,
-//! and a rule that fires makes its change in its place. That change is
-//! one undo transaction, grouped like any other (`crate::model::undo`):
-//! it joins the typing when its **first** step touches the last typed
-//! character -- a closing delimiter's first half deleted, a block prefix
-//! deleted -- and starts an undo step of its own when it does not (the
-//! opening backtick of inline code, the node a horizontal rule puts in
-//! front of the block). The steps are made in the handlers' order for
-//! that reason.
-//!
-//! Rules are tried in order and the first that changes anything wins.
-//!
-//! # Inline containers
-//!
-//! Inside an inline container ([`crate::model::inline`]) the caret's
-//! parent is the node, as `$from.parent` is in both references: a rule is
-//! shown the node's own text, from after its open token, so `^` is the
-//! node's start and `**y**` typed into an empty node is bold. No block
-//! rule runs there (TipTap's `# ` and `> ` do nothing inside a node), and
-//! no rule at all runs where a node holding the caret is of a type whose
-//! rules stay out ([`crate::model::InlineSpec::rules_inside`]).
-//!
-//! From outside, a node reads as object characters, one per position it
-//! takes, so no match crosses a token: `..` inside a node and `.` typed
-//! just after it make no ellipsis. A departure: the reference's paragraph
-//! text holds the node's content, and its rule rewrites text inside the
-//! node from outside it (slice 0, §9).
-//!
-//! # The four kinds, and where each is valid
-//!
-//! TipTap's rules do not carry a list of places they may fire; each
-//! asks the schema whether its own result is possible where the caret is,
-//! and returns `null` when it is not. The flat model asks the same
-//! question differently, and this is the mapping:
-//!
-//! | TipTap | here |
-//! |---|---|
-//! | `textblockTypeInputRule`: `$start.node(-1).canReplaceWith(..)` | the block is **retyped**; refused when the block **is a list item**, because a list item's own text block is the item (ProseMirror: `listItem`'s first child must be a `paragraph`) |
-//! | `wrappingInputRule`: `findWrapping(blockRange, type)` | a container is **pushed on the parent chain**, or the block **becomes a list item**; refused when the block is a list item (same reason), and a list wrap is refused unless the block is of the schema's default type (`listItem` cannot hold a heading first) |
-//! | `nodeInputRule` (no check at all) | the node block is inserted **in front of** the caret's block, inside the same containers; in a list item the item keeps an empty first block, as ProseMirror's insert fits one in |
-//! | `markInputRule` | both delimiters go, the mark goes on what was between them, and the mark is removed from the stored set so the next character is plain |
-//!
-//! Two adjacent wrappers of one kind are one wrapper here, so
-//! `wrappingInputRule`'s `canJoin` / `joinPredicate` step has nothing to
-//! do.
-//!
-//! # StarterKit's rules, in StarterKit's order
-//!
-//! TipTap gives each extension its own input-rule plugin and runs the
-//! plugins in the reverse of the order `StarterKit` adds the extensions
-//! (`ExtensionManager.plugins`, all priorities default), so the order is:
-//! strike, ordered list, italic, horizontal rule, heading, code block,
-//! code, bullet list, blockquote, bold. The regexes are the extensions'
-//! own, read at the pinned commit.
-//!
-//! # Typography
-//!
-//! `extension-typography` is **not** in StarterKit, so the neutral
-//! configuration has no typography rules: [`InputRules::defaults`] is the
-//! Markdown table alone. A host that wants curly quotes and dashes adds
-//! [`InputRules::typography`] to the registry.
-//!
-//! # Registration
-//!
-//! None of the above is a special case: [`InputRules::defaults`]
-//! *registers* the rules, and an application adds its own to the same list
-//! with [`crate::document::Feature::input_rule`]. Every rule, built-in or not, gets the
-//! same semantics — its change in the typed character's place, taken back
-//! by the Backspace immediately after it (`undoInputRule`: the change
-//! inverted and the typed text put in, as one more change), gated by
-//! `SurfaceConfig::input_rules`, and (for a block rule) by
-//! [`crate::model::BlockSpec::block_rules`] and the containers'
-//! `rules_inside`.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -184,13 +82,6 @@ pub struct InputRule {
 impl InputRule {
     /// TipTap's `textblockTypeInputRule`: when the block's whole text up
     /// to the caret matches, `target` answers the type the block becomes.
-    ///
-    /// The block it returns names its type and attributes; the containers
-    /// the block is already in survive, and any container the answer
-    /// names is added on top (`crate::engine::blocks::applied`). The rule is
-    /// refused where the schema could not hold the result: in a list
-    /// item's own text block, and wherever the surface does not allow the
-    /// block.
     pub fn textblock(
         name: impl Into<String>,
         target: impl Fn(&str) -> Option<Block> + 'static,
@@ -205,10 +96,6 @@ impl InputRule {
     /// **container** type, which is pushed on the block's parent chain
     /// (`> ` in a quotation nests a second one), or a **list item** type,
     /// which the block becomes.
-    ///
-    /// Refused in a list item's own text block, and a list wrap is
-    /// refused for a block that is not of the schema's default type (a
-    /// list item cannot lead with a heading).
     pub fn wrapping(
         name: impl Into<String>,
         target: impl Fn(&str) -> Option<Block> + 'static,
@@ -243,9 +130,6 @@ impl InputRule {
 
     /// A [`InputRule::textblock`] rule shown the text before the caret
     /// with the completing space and any other trailing space trimmed.
-    ///
-    /// Kept for hosts that registered a rule this way; the built-in table
-    /// uses the four TipTap kinds directly.
     pub fn prefix(
         name: impl Into<String>,
         target: impl Fn(&str) -> Option<Block> + 'static,
@@ -258,11 +142,6 @@ impl InputRule {
     /// TipTap's `markInputRule`: `delimiter` on both sides of the text,
     /// applied on the closing one, both delimiters removed, and the mark
     /// deliberately not left stored for the next character.
-    ///
-    /// The opening delimiter must stand at the start of the block or
-    /// after whitespace (`(?:^|\s)`, which every StarterKit mark regex
-    /// but `code`'s begins with), the delimited text must hold no
-    /// delimiter character and must not be all whitespace.
     pub fn mark(name: impl Into<String>, delimiter: impl Into<String>, mark: Mark) -> InputRule {
         InputRule {
             name: name.into(),
@@ -338,10 +217,6 @@ impl fmt::Debug for InputRule {
 }
 
 /// The input rules one document runs, in the order they were registered.
-///
-/// A document starts with [`InputRules::defaults`] — StarterKit's table,
-/// registered like any other rule — and each feature adds its own after
-/// them ([`crate::document::Feature::input_rule`]).
 #[derive(Clone, Default)]
 pub struct InputRules {
     rules: Vec<InputRule>,
@@ -404,10 +279,6 @@ impl InputRules {
     /// curly quotes (opening after whitespace, a bracket or the block
     /// start, closing otherwise); `--` becomes an en dash and a further
     /// `-` an em dash; `...` becomes an ellipsis.
-    ///
-    /// Registered *after* the Markdown table, so `---` is a horizontal
-    /// rule before it is an em dash, exactly as it is in TipTap with
-    /// Typography installed.
     pub fn typography() -> Vec<InputRule> {
         vec![
             InputRule::text("smart-double-quote", |t| {

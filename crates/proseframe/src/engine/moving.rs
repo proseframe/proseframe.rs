@@ -16,44 +16,6 @@
 //! extension and prosemirror-dropcursor decide where a drag lands, and
 //! here a host decides with
 //! [`crate::extension::layout::DocumentLayout::boundary_at`].
-//!
-//! # A place on the flat model
-//!
-//! A block boundary is one position in the flat sequence and several
-//! positions in the tree, one per depth: between an aside's last block
-//! and the paragraph after it a node can go at the aside's end or after
-//! the aside. A [`Boundary`] names one of them as a gap cursor does
-//! ([`crate::engine::Selection::Gap`]): the boundary and the tree depth
-//! of the parent the node lands in. The places a node may go are those
-//! whose parent holds blocks: the document, a container that is not a
-//! table, a list item past its own paragraph, and a list between two of
-//! its items. An item put between two items joins their list; anything
-//! else put there splits the list in two, as the flat model has no list
-//! node to refuse it (a list is the run of its items). A table holds
-//! rows, so it is not one.
-//!
-//! # What moves
-//!
-//! A node is a run of whole blocks: a block, a container, or a list
-//! item, named by its own block ([`NodeRef::block`]), which moves with
-//! everything nested under it. A **run** of sibling nodes moves as one
-//! ([`crate::engine::Command::MoveNodes`]): a multi-block selection, or
-//! the nodes a keyboard move steps. Moved, each
-//! block keeps its type, its
-//! attributes, its text with every mark on it (an inline atom and a range
-//! annotation are the same instances after the move) and the part of its
-//! chain inside the node, so a container keeps its id and with it its
-//! attributes, and what it holds stays nested as it was. Only the part of
-//! each chain above the node changes, to the new parent's. The move is
-//! one undo entry of its own.
-//!
-//! A peer's concurrent edit inside a moved node stays where the node
-//! was: the flat store has no move, so the node is written at its new
-//! place and deleted at its old one, and text a peer typed into the old
-//! blocks meanwhile is kept there. A block a peer added inside a moved
-//! container names the container, so after the merge the container is
-//! in two runs, which is read and never repaired
-//! ([`crate::model::containers`]).
 
 use crate::model::{Block, ContainerRef, Range, Result};
 
@@ -97,10 +59,6 @@ impl NodeRef {
 /// depth `depth`, the depth of the parent a node put there lands in (0
 /// for the document's own children), as a gap cursor is named
 /// ([`crate::engine::Selection::Gap`]); see the module docs.
-///
-/// Where one node ends and another starts at the same depth (a section
-/// and then a quote), the boundary has two places at that depth, the
-/// end of the one and the start of the other: `in_next` is the second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Boundary {
     /// The block boundary.
@@ -404,10 +362,7 @@ impl Editor {
     /// Every place at block boundary `index` a node may be moved to,
     /// outermost first: the document's own level, then each container,
     /// list or list item the boundary is inside of or at the edge of
-    /// ([module docs](self)). Empty past the last boundary and for a
-    /// boundary inside a table or between two of a table's blocks. A move of a particular node may still be
-    /// refused at one of them (into itself); [`Editor::can`] with
-    /// [`crate::engine::Command::MoveNode`] answers that.
+    /// ([module docs](self)).
     pub fn boundaries_at(&self, index: usize) -> Vec<Boundary> {
         if index > self.doc.block_count() {
             return Vec::new();
@@ -420,11 +375,7 @@ impl Editor {
 
     /// The run of sibling nodes that holds blocks `first..=last`, at the
     /// deepest parent that holds both: what a block handle moves for a
-    /// selection over several blocks, and what a keyboard move moves. A
-    /// list's items stand for the list (a list is not a node of its own),
-    /// so a paragraph and the list after it are the paragraph and the
-    /// list's items. Empty when the blocks are inside a table, or `first`
-    /// is after `last` or past the end.
+    /// selection over several blocks, and what a keyboard move moves.
     pub fn nodes_covering(&self, first: usize, last: usize) -> Vec<NodeRef> {
         let count = self.doc.block_count();
         if first > last || last >= count {
@@ -473,9 +424,7 @@ impl Editor {
     /// handle pressed on a selected block: the node the selection holds
     /// (a node selection), the innermost node holding the caret (its
     /// block, or its item for an item's own paragraph), or the run of
-    /// sibling nodes a range covers ([`Editor::nodes_covering`]). Empty
-    /// for a selection of everything, of table cells, a gap cursor, or
-    /// inside a table.
+    /// sibling nodes a range covers ([`Editor::nodes_covering`]).
     pub fn selected_nodes(&self) -> Vec<NodeRef> {
         if let Some(node) = self.selected_node() {
             return vec![node];
@@ -499,10 +448,7 @@ impl Editor {
     /// (`getMovePlacement`, MPL-2.0; reimplemented here from its behavior,
     /// not its code), without entering what it passes: past the sibling
     /// before it (after it, moving down), whole; at the edge of its parent,
-    /// out of the parent to its far side (before it, moving up). A list
-    /// is passed through: at a list's edge an item steps past the
-    /// list's sibling. `None` at the document's edge, for nodes that are
-    /// not a run, or when the move would be refused there.
+    /// out of the parent to its far side (before it, moving up).
     pub fn step_place(&self, nodes: &[NodeRef], up: bool) -> Option<Boundary> {
         let tree = self.tree();
         let run = self.resolve_run(&tree, nodes)?;
@@ -583,8 +529,7 @@ impl Editor {
     /// Whether moving the run `nodes` to `to` would be applied
     /// ([`crate::engine::Command::MoveNodes`]), decided without copying the
     /// document: what a drag asks of every place under the pointer, and
-    /// what [`Editor::can`] answers for a move. A move that leaves the run
-    /// where it stands is applied (it changes nothing).
+    /// what [`Editor::can`] answers for a move.
     ///
     /// # Panics
     ///

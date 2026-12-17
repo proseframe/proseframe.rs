@@ -1,66 +1,5 @@
 //! Hidden text: ranges of a document an application leaves out of the
 //! view without changing the document.
-//!
-//! Two uses drive it. A heading or a toggle **folds** the blocks under it
-//! away, and a reading **omits** layers of words (repeated words, filler
-//! words, false starts that speech recognition marked), one layer at a
-//! time. Nothing is deleted: the document keeps every word, and other
-//! replicas never see what one view hides.
-//!
-//! # Who decides
-//!
-//! What is hidden is the application's state, given to the editor and
-//! never stored in the document: a [`HiddenText`] answers which ranges of
-//! the document as it stands are hidden, and the editor asks it again
-//! after every change to the document, so a range anchored to the text
-//! (an annotation, a heading's section) follows local edits, merges from
-//! other replicas and undo without the application pushing anything.
-//! [`HideAnnotations`] is the provider for the common case, the ranges of
-//! some annotation kinds, and [`HideMarks`] hides the text whose
-//! formatting marks a predicate accepts. When what a provider would answer changes for a
-//! reason of the application's own (a layer switched off, a section
-//! folded), the application says so with
-//! [`crate::document::Edit::redraw`], and the view takes
-//! the new answer in as one change.
-//!
-//! The editor never decides what to hide, and never reads what is hidden
-//! back to decide anything else.
-//!
-//! # What hidden text does
-//!
-//! - **Layout.** Hidden text takes no width, and lines break as if it
-//!   were absent. A block whose text is all hidden, or that a range covers
-//!   whole (its marker and all its text), takes no height and no spacing,
-//!   unless an inline placeholder stands at its first character: then it
-//!   keeps one line, with the placeholder on it.
-//!   A range over part of two blocks hides text in each and keeps both.
-//!   Inside a table only a whole table hides as a block; a cell's text
-//!   hides inline.
-//! - **The caret** never stands inside hidden text. An arrow key steps
-//!   over a hidden range in one move, word movement and a double click's
-//!   word are computed over the visible text, and Shift-movement extends
-//!   over a hidden range whole.
-//! - **Deleting.** A selection that contains hidden text deletes it with
-//!   the rest. An implicit delete never does: Backspace and Delete beside
-//!   a hidden range skip it and remove the visible character beyond, and a
-//!   word or line delete removes the visible text in its reach and leaves
-//!   the hidden text where it is, in as many pieces as that takes.
-//!   Backspace at the start of a block right after a block hidden whole
-//!   (and Delete at the end of one right before such a block) removes
-//!   nothing: joining the two would carry text into, or out of, what
-//!   cannot be seen.
-//! - **Typing** at the edge of a hidden range goes outside it and takes
-//!   its marks from the visible side the caret is on.
-//! - **Copying** follows the range's [`HiddenKind`]: a
-//!   [`HiddenKind::Folded`] range is copied with a selection around it, a
-//!   [`HiddenKind::Omitted`] one is left out, in every format a copy
-//!   writes. A cut is a copy and then a delete of the selection, so
-//!   cutting over an omitted range removes its text and does not put it
-//!   on the clipboard.
-//! - **A placeholder** ([`Placeholder`]), when a range asks for one, holds
-//!   room in its place (on the line, or a band between blocks) for the
-//!   application to draw and click, and the caret steps over it as one
-//!   character.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -93,19 +32,6 @@ pub enum PlaceholderSize {
 
 /// Room a hidden range asks the view to hold in its place: a fold marker,
 /// a toggle, a count of what is hidden.
-///
-/// The view draws nothing there itself. It reserves the room, reports the
-/// rectangle (`crate::extension::frame::Prepared::placeholders`) so an
-/// extension paints it and takes clicks on it, steps the caret over it as
-/// one character, and gives assistive technology the `label`.
-///
-/// An inline placeholder stands at the range's first character, when
-/// that character is in a line of text (a block that is not hidden
-/// whole; a block whose text is all hidden keeps its line for an inline
-/// placeholder at its first character); a block placeholder stands in
-/// place of the first block the range hides whole. Where that place does
-/// not exist the placeholder is not shown. Where hidden ranges overlap or touch they hide as one run,
-/// and only a placeholder of a range starting the run is shown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placeholder {
     /// The room it holds.
@@ -119,10 +45,7 @@ pub struct Placeholder {
     /// A band only: the application draws the band's selected look
     /// itself (an extension painting into its room, as a node view that
     /// [draws its selection](crate::extension::node::NodeView::draws_selection)
-    /// does), so the view draws no selection fill over it. Default
-    /// `false`: a selection that holds the band's run fills the band, as
-    /// it fills a selected block atom's box. An inline placeholder is
-    /// selected with the text of its line either way.
+    /// does), so the view draws no selection fill over it.
     pub draws_own_selection: bool,
 }
 
@@ -220,22 +143,6 @@ impl HiddenRange {
 /// computed from outside the document and not stored in it, as a
 /// [`crate::extension::TextColors`] is.
 ///
-/// The document asks it about itself as it stands, once after every
-/// change (an edit, a merge, an undo), and again after
-/// [`crate::document::Edit::redraw`]; the answer is kept
-/// until then. So a range that follows the text by itself (an
-/// annotation's, a section's, anything the provider derives from the
-/// document) needs nothing more; a provider that keeps positions of its
-/// own has to move them itself. Text typed at the edge of a hidden range
-/// goes outside it in the document; whether the provider's next answer
-/// grows over it is the provider's (an annotation does not:
-/// annotations never expand).
-///
-/// The answer may be in any order, overlap, and run past the end.
-/// An implementation that reads state the application changes shares it
-/// through an `Rc<RefCell<_>>` it only reads, and the application calls
-/// `rehide` after changing it.
-///
 /// ```
 /// use proseframe::engine::hidden::{HiddenRange, HiddenText};
 /// use proseframe::model::{Contents, Range};
@@ -273,9 +180,7 @@ impl std::fmt::Debug for dyn HiddenText + '_ {
 
 /// Hide the text of every annotation of some kinds: anchored data the
 /// document already has, used as the source without copying offsets
-/// around. The annotations follow the text through edits, merges and
-/// undo, and never grow over text typed at their edges, so neither does
-/// what they hide.
+/// around.
 ///
 /// ```
 /// use proseframe::engine::hidden::{HiddenKind, HideAnnotations};
@@ -329,17 +234,6 @@ impl HiddenText for HideAnnotations {
 /// Hide the text whose formatting marks a predicate accepts: a word
 /// marked filler, a stretch a reader switched off, anything the marks on
 /// the text already say.
-///
-/// The predicate is asked about each run's formatting marks, the whole
-/// set at once, so it can weigh one mark against another (hide what a
-/// `cleanup` mark names unless a `keep` mark is there too). It must give
-/// the same answer for the same marks: what it hides follows the text by
-/// itself through edits, merges and undo. To hide by a different rule
-/// (a layer switched on), install a new `HideMarks` under the same name.
-///
-/// After a change, only the blocks the change touched are read again
-/// ([`crate::engine::block_cache`]), so typing a letter costs the runs of
-/// one block, however long the document is.
 ///
 /// ```
 /// use proseframe::engine::hidden::{HiddenKind, HideMarks};
@@ -620,10 +514,6 @@ impl VisibleText {
 
 /// What is hidden in one state of a document: every provider's answer,
 /// resolved against the document it was asked about.
-///
-/// Positions and block indices are that document's; the editor and the
-/// layout each use it with the document state it was resolved for and
-/// resolve again after a change.
 #[derive(Debug, Default)]
 pub struct Hidden {
     spans: Vec<Range>,
@@ -652,10 +542,7 @@ impl ShownSpan {
 
 impl Hidden {
     /// Resolve `ranges` against `doc`: merge them, find the blocks they hide
-    /// whole and the placeholders that can be shown. What
-    /// [`Hiding::resolve`] does with its providers' answers; public so a
-    /// layout used without an editor can be given a set
-    /// (`crate::extension::layout::DocumentLayout::set_hidden`).
+    /// whole and the placeholders that can be shown.
     pub fn resolve(doc: &Contents, ranges: Vec<HiddenRange>) -> Hidden {
         let len = doc.len();
         let mut ranges: Vec<HiddenRange> = ranges
@@ -1144,14 +1031,6 @@ impl<P: ?Sized> Providers<P> {
 /// and what they answered for the document as it last stood. It carries
 /// the application's drawn text too ([`crate::engine::drawn`]), which is
 /// shared the same way.
-///
-/// The document owns one and its layout holds the same one
-/// ([`crate::extension::layout::DocumentLayout::set_hiding`]), so the two
-/// always see the same answer for the same document: it is asked once per
-/// state of the document and kept until the document changes or
-/// [`crate::document::Edit::redraw`] says the answer did. Providers come and go with the
-/// features that add them ([`crate::document::Feature::hide`]), and a
-/// caret is moved out of what became hidden.
 #[derive(Debug)]
 pub struct Hiding {
     providers: Providers<dyn HiddenText>,
@@ -1181,11 +1060,6 @@ impl Hiding {
     /// resolved, asked again only when the document or the providers
     /// changed since the last call. With no provider this is the same
     /// empty set every time.
-    ///
-    /// The hidden-text providers are asked first, then the drawn-text
-    /// providers (their shown letters' spare letters are hidden too). So a
-    /// hidden-text provider that learns of a change can have a drawn-text
-    /// provider forget what it holds before that one is asked.
     pub fn resolve(&self, doc: &Contents) -> Rc<Hidden> {
         self.resolve_for(doc, None)
     }
@@ -1308,8 +1182,7 @@ impl Hiding {
     /// What is drawn in `doc` as it stands ([`crate::engine::drawn::Drawn`]):
     /// the drawn-text providers' answers, resolved against what is hidden,
     /// asked again only when the document, what is hidden or the providers
-    /// changed since the last call. With no provider this is the same empty
-    /// set every time.
+    /// changed since the last call.
     pub fn drawn(&self, doc: &Contents) -> Rc<crate::engine::drawn::Drawn> {
         self.drawn_for(doc, None)
     }

@@ -1,20 +1,4 @@
 //! Keystrokes, platforms and the data-driven keymap.
-//!
-//! A [`Keystroke`] is parsed from strings like `"cmd-b"`, `"shift-enter"`,
-//! `"alt-backspace"`. The pseudo-modifier `mod` stands for `cmd` on Mac and
-//! `ctrl` elsewhere and is resolved by the [`Platform`] when a binding is
-//! added to a [`Keymap`]. [`Keymap::defaults`] holds the standard bindings;
-//! the app can start from it or from [`Keymap::empty`].
-//!
-//! A [`Keymap`] is a **stack of layers**. Every keymap has at least one,
-//! and [`Keymap::bind`] and friends always write to the top of it, so a
-//! caller that never pushes a layer sees exactly the flat table this used
-//! to be. [`Keymap::push_layer`] starts a new one: a lookup runs from the
-//! top down, so a later layer overrides an earlier one for the same
-//! keystroke, and [`Keymap::unbind`] leaves an explicit *shadow* that
-//! hides the layers beneath without disturbing them. Popping the layer
-//! puts everything underneath back exactly as it was, which is what a
-//! plugin, a mode or a modal dialog wants.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -43,14 +27,6 @@ pub enum Platform {
 impl Platform {
     /// The platform this binary was compiled for (Linux for anything that is
     /// neither macOS nor Windows).
-    ///
-    /// With the `internals` feature, the environment variable
-    /// `PROSEFRAME_PLATFORM` (`PLATFORM_VAR`) names another one instead:
-    /// `mac`, `windows` or `linux`. A suite run with it presses its keys
-    /// against that platform's keymap, which is how the keymap of a
-    /// platform the machine is not is tried. Only the keymap and the
-    /// conventions read from this answer change: code compiled for one
-    /// operating system alone stays as it was.
     pub fn current() -> Platform {
         #[cfg(feature = "internals")]
         if let Some(platform) = Platform::asked() {
@@ -399,6 +375,7 @@ impl Keymap {
     /// Bind by string; `mod` resolves for the keymap's platform.
     ///
     /// # Panics
+    ///
     /// On an unparsable keystroke: bindings are written by the app, so a
     /// bad one is a programming error.
     pub fn bind_str(&mut self, keystroke: &str, command: Command) -> &mut Keymap {
@@ -410,8 +387,6 @@ impl Keymap {
     /// Unbind a keystroke: the top layer shadows it, so nothing lower in
     /// the stack answers for it either. Returns whatever was visible
     /// before. Popping the layer brings the lower binding back.
-    ///
-    /// With one layer this is exactly the old "remove the binding".
     pub fn unbind(&mut self, keystroke: &Keystroke) -> Option<Command> {
         let previous = self.lookup(keystroke).cloned();
         self.top()
@@ -423,6 +398,7 @@ impl Keymap {
     /// Unbind by string; `mod` resolves for the keymap's platform.
     ///
     /// # Panics
+    ///
     /// On an unparsable keystroke.
     pub fn unbind_str(&mut self, keystroke: &str) -> Option<Command> {
         let ks = Keystroke::parse_for(keystroke, self.platform)
@@ -432,17 +408,6 @@ impl Keymap {
 
     /// The command bound to a keystroke: the topmost layer that mentions
     /// it decides, and a layer that shadows it answers nothing.
-    ///
-    /// A chord on a character key is looked up the way prosemirror-keymap's
-    /// `keydownHandler` looks it up, because the front ends do not agree
-    /// on how to spell one. macOS (through GPUI) reports `cmd-shift-8` as
-    /// `cmd-*` with the shift dropped, since that is the character the
-    /// chord produces; egui reports the key, `cmd-shift-8`; and a binding
-    /// may be written either way (`mod-shift-8`, `mod->`). So after the
-    /// exact spelling, a shifted symbol is tried as its unshifted key with
-    /// shift, and an unshifted key held with shift as its symbol without —
-    /// the two directions of w3c-keyname's `shift` table, read by character
-    /// because the engine is never given a key code.
     pub fn lookup(&self, keystroke: &Keystroke) -> Option<&Command> {
         if let Some(command) = self.lookup_exact(keystroke) {
             return Some(command);

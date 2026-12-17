@@ -9,33 +9,6 @@
 //! and others). Each handler names the function it came from. The grid
 //! algebra they run on is [`crate::model::tablemap`]; `SCHEMA.md` §10e
 //! records what changed and why.
-//!
-//! # A second kind of selection
-//!
-//! Everything else in the engine selects a *range of positions*. A table
-//! selects a **rectangle of cells**, which is not a range: the cells of
-//! two columns are not contiguous in the text, and no anchor and head can
-//! say "these two columns" in one integer each.
-//!
-//! So [`crate::engine::Selection`] has a kind for it, [`Selection::Cells`],
-//! holding a [`CellSelection`]: a document's selection
-//! ([`crate::document::Read::selection`]) of that kind is how a caller
-//! knows it is looking at one. Its
-//! anchor and head are the head cell's content, which is what
-//! prosemirror-tables' `CellSelection` puts its own anchor and head
-//! around, so nothing that only reads them has to know tables exist.
-//! Anything that *acts* on the selection does, and asks.
-//!
-//! A cell selection is dropped by any command that sets another
-//! selection, and by any edit that takes its table or its cells away.
-//!
-//! # Cell edges
-//!
-//! Backspace at the start of a cell never joins across the cell
-//! boundary, and Delete at the end never pulls the next cell in: a table
-//! and a cell are `isolating`, which stops `findCutBefore` /
-//! `findCutAfter` and `liftTarget` at them (`crate::engine::tree`,
-//! `crate::engine::joining`), exactly as it does in the reference.
 
 use crate::model::tablemap::{Axis, Cell, CellRect, CellRef, TableMap};
 use crate::model::{AttrValue, ModelError, Result, TableId};
@@ -63,9 +36,6 @@ impl Editor {
     }
 
     /// The table the caret is in, if any.
-    ///
-    /// prosemirror-tables' `isInTable`, said in this model's terms: the
-    /// block the caret is in is a cell's.
     pub fn table_at_caret(&self) -> Option<TableId> {
         self.cell_at_caret().map(|(id, _)| id)
     }

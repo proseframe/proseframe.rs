@@ -1,12 +1,6 @@
 //! Structural and inline commands added for ProseMirror / TipTap parity:
 //! hard breaks, block-type toggles, lift, join, select-parent, exit-code,
 //! links and case transforms.
-//!
-//! These sit beside [`crate::engine::editing`] (which holds the original phase 2
-//! commands) rather than inside it, so the parity surface is easy to find.
-//! Everything here goes through the same `CommandStep` protocol: a
-//! [`crate::engine::Rejection`] when the surface or the document state does not
-//! permit the command, never a panic.
 
 use crate::model::{Block, Mark, Range, Result, builtin};
 

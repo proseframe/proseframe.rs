@@ -3,19 +3,6 @@
 //! a [`crate::engine::drawn::DrawnText`]) keeps so a keystroke costs it one
 //! paragraph, however long the document is.
 //!
-//! A provider is handed the document as it stands, from inside the
-//! engine's own call, where the handle's change feed cannot be read. A
-//! [`BlockCache`] reads the document's own record of what changed
-//! instead: [`BlockCache::update`] asks again only about the blocks a
-//! change since the last update named (an edit, a merge from another
-//! replica, an Undo), the blocks the provider says such a change reaches,
-//! and the blocks it was told to [`forget`](BlockCache::forget). The
-//! provider keeps the cache beside its own state and does whatever it does
-//! with the whole document over [`BlockCache::iter`].
-//!
-//! An answer should hold offsets into its block, not document positions:
-//! a block keeps its answer while the text before it moves.
-//!
 //! ```
 //! use std::cell::RefCell;
 //! use proseframe::engine::block_cache::BlockCache;
@@ -48,11 +35,6 @@ const STATES_KEPT: usize = 2;
 
 /// One answer per block of a document, each asked again only when a
 /// change names its block ([module docs](self)).
-///
-/// It keeps the answers for the last two document states it was brought
-/// up to, so a provider asked in turn about a document and a scratch copy
-/// of it (as [`crate::Document::can`] makes) reads neither again
-/// whole. [`Self::keeping`] keeps more.
 pub struct BlockCache<T> {
     states: Vec<State<T>>,
     kept: usize,
@@ -150,8 +132,7 @@ impl<T> BlockCache<T> {
     /// The same cache, keeping the answers for the last `states` document
     /// states it was brought up to (at least one), not two: for a cache
     /// shared by more documents than a document and its scratch copy, as
-    /// one kept per thread and asked about every open document is. Each
-    /// state kept holds an answer per block.
+    /// one kept per thread and asked about every open document is.
     #[must_use]
     pub fn keeping(mut self, states: usize) -> BlockCache<T> {
         self.kept = states.max(1);
@@ -160,20 +141,7 @@ impl<T> BlockCache<T> {
 
     /// The same cache, asking the blocks a view is about to draw first
     /// when a change asks every block again because it wrote a side object
-    /// the cache [reads](Self::reading_objects). The layout asks for its
-    /// answer with the blocks it lays out next; an update then asks those
-    /// and keeps each other block's last answer, which [`Self::get`] and
-    /// [`Self::iter`] go on giving, until a later update asks it. The
-    /// layout asks the rest in the frames after, a few blocks a frame, and
-    /// asks a block before it lays it out. Every update asked outside a
-    /// layout (the editor's own reading, a search, a copy) asks every block
-    /// still to be asked, as without this.
-    ///
-    /// A change that names a block, or a block [forgotten](Self::forget),
-    /// is asked at the next update as before, wherever it is. For a cache
-    /// whose answers a provider gives the layout; not for one whose
-    /// [`Self::update`] answer is read as what changed, since an update
-    /// asked from a layout answers only the blocks it asked.
+    /// the cache [reads](Self::reading_objects).
     #[must_use]
     pub fn in_view_first(mut self) -> BlockCache<T> {
         self.in_view_first = true;
@@ -183,11 +151,7 @@ impl<T> BlockCache<T> {
     /// The same cache, also asking about every block again when a change
     /// writes one of the side objects `names` ([`crate::model::objects`]),
     /// or when the change's side objects are not known
-    /// ([`crate::model::Touched::Unknown`]). For a provider whose answers
-    /// read a side object, as a setting that changes every block's answer
-    /// does: no change to the text names a block for it. Text typed into or
-    /// deleted from an annotation writes no side object, so it asks only
-    /// the blocks it names.
+    /// ([`crate::model::Touched::Unknown`]).
     #[must_use]
     pub fn reading_objects<S: Into<String>>(
         mut self,
@@ -201,19 +165,7 @@ impl<T> BlockCache<T> {
     /// change since the last update named, each block
     /// [`forget`](Self::forget) named, and every block the first time, when
     /// the change cannot be followed, or when it wrote a side object the
-    /// cache [reads](Self::reading_objects). Answers the blocks asked, in
-    /// `doc`'s numbering, ascending.
-    ///
-    /// A change names exactly the blocks it wrote in: a merge that brings
-    /// in writes to two blocks far apart names those two, not the blocks
-    /// between them.
-    ///
-    /// An answer asked while a command runs (the plugins'
-    /// [`after_edit`](crate::document::Plugin::after_edit) included) was
-    /// given before the command finished. When the same command writes
-    /// beside the text after it (a side object, an instance's mark), which
-    /// names no block, the block is asked again at the next update.
-    /// Otherwise the answer stands, and the block is asked once.
+    /// cache [reads](Self::reading_objects).
     pub fn update(
         &mut self,
         doc: &Contents,
@@ -225,8 +177,6 @@ impl<T> BlockCache<T> {
     /// As [`Self::update`], and each block that a changed block's change
     /// reaches (`reach(doc, block)`, in `doc`'s numbering) is asked too: a
     /// provider whose answer for one block reads its neighbours says which.
-    /// `reach` is asked only about blocks a change named: a block
-    /// [forgotten](Self::forget) is asked again alone.
     pub fn update_reaching(
         &mut self,
         doc: &Contents,
@@ -365,15 +315,7 @@ impl FollowedBlock {
     }
 
     /// The block's number in `doc` after every change since the last call:
-    /// blocks added or removed before it move it. When a change replaced
-    /// blocks around it (a split, a join), it is the first block the change
-    /// left in their place, or the block before them when it left none, so
-    /// it is past the end only of a document left with no block.
-    ///
-    /// `None` when the changes since can no longer be told: `doc` is
-    /// another document (a scratch copy the engine asks a provider about),
-    /// or the records since are gone. Nothing moves then: the next call
-    /// follows on from where this one started.
+    /// blocks added or removed before it move it.
     pub fn follow(&mut self, doc: &Contents) -> Option<usize> {
         let changes = doc.changes_since(self.mark)?;
         let mut at = self.block;

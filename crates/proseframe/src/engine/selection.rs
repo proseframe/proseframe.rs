@@ -11,49 +11,6 @@
 //! `src/cellselection.ts` of
 //! [prosemirror-tables](https://github.com/ProseMirror/prosemirror-tables)
 //! (MIT). Each item names what it came from.
-//!
-//! # Kinds
-//!
-//! The reference has one abstract `Selection` and four classes of it; the
-//! flat model has one enum with a variant per class:
-//!
-//! - [`Selection::Text`]: `TextSelection`, an anchor and a head in text.
-//! - [`Selection::Node`]: `NodeSelection`, one node: an **atom** -- a
-//!   block atom (a rule, an image block) named by its marker, or an inline
-//!   atom named by its sentinel, `from` that position and `to` one past
-//!   it -- or a **container** that is
-//!   [`selectable`](crate::model::BlockSpec::selectable), named by its
-//!   first block's marker and the level of that block's chain it stands
-//!   at, `from` the marker and `to` the end of its last block. Exactly as
-//!   the reference's `from` and `to` stand before and after the node.
-//! - [`Selection::Cells`]: prosemirror-tables' `CellSelection`, a
-//!   rectangle of cells, which is not a range of positions at all.
-//! - [`Selection::All`]: `AllSelection`, everything.
-//! - [`Selection::Gap`]: prosemirror-gapcursor's `GapCursor`, one
-//!   position **between blocks** where no text is (`crate::engine::gap_cursor`
-//!   says which positions those are, and how one flat boundary stands
-//!   for several tree depths).
-//!
-//! `visible` (the reference's `Selection.prototype.visible`) is false for
-//! every kind but text: the view draws a non-visible selection as the
-//! thing it selects and never as a caret or a range
-//! (`prosemirror-view/src/selection.ts`, `selectionToDOM`, which hides
-//! the native selection for one).
-//!
-//! # Legal positions
-//!
-//! A position `p` is a caret *gap*: it sits before the element at `p`.
-//! Position 0 is before the root block marker and is never a legal caret;
-//! `len()` (after the last element) is. So legal caret positions are
-//! `1..=len()`, and every one of them is inside exactly one block: the
-//! block whose marker precedes it, which for a marker position `m` is the
-//! block *before* the marker (the caret at `m` is at the end of that
-//! block). A block atom holds no text, so the one position "inside" it
-//! (just past its marker) is not a caret position: the reference has no
-//! such position either, and every selection set on a document is
-//! resolved first: a text end there becomes the nearest text position or
-//! the node itself, as `TextSelection.between` and `Selection.near` make
-//! it.
 
 use crate::model::tablemap::{CellRect, CellRef, TableMap};
 use crate::model::{ContainerRef, Document, InlineRef, Range, RecordedSelection, TableId};
@@ -64,12 +21,6 @@ use crate::engine::editor::Editor;
 
 /// A rectangle of table cells: what a drag across a table selects and
 /// what every table command reads.
-///
-/// prosemirror-tables' `CellSelection`. The anchor is the cell the drag
-/// started in and the head the one it is over; the rectangle between them
-/// is the **hull** of the two cells' own rectangles
-/// (`TableMap::rect_between`), so a merged cell is always
-/// selected whole and never half.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CellSelection {
     /// The table the two cells are in.
@@ -82,9 +33,7 @@ pub struct CellSelection {
     /// block's end: the reference's `ranges[0]`, which its constructor
     /// puts first "so that it counts as the primary part of the
     /// selection" and passes to `super` as `$anchor` and `$head`
-    /// (`cellselection.ts:64-81`). What [`Selection::anchor`] and
-    /// [`Selection::head`] answer for a cell selection, so nothing that
-    /// only reads them has to know tables exist.
+    /// (`cellselection.ts:64-81`).
     pub range: Range,
 }
 
@@ -166,15 +115,6 @@ pub enum Collapse {
 pub enum Selection {
     /// `TextSelection`: a head (the moving end; the caret when the two
     /// coincide) and an anchor (the fixed end), both in text.
-    ///
-    /// Each end is a position and an offset into the text drawn there
-    /// ([`crate::engine::drawn`]): 0 before a run drawn at the position,
-    /// its length after it, anything between among its characters. Where
-    /// nothing is drawn the offset is 0, which [`Selection::caret`] and
-    /// [`Selection::new`] give. The offsets count everywhere the ends do:
-    /// [`Selection::is_collapsed`], [`Selection::is_backward`], equality,
-    /// the bookmark. [`Selection::text_ends`] reads the ends whole;
-    /// [`Selection::ends`] builds one from two.
     Text {
         /// The fixed end.
         anchor: usize,
@@ -188,18 +128,7 @@ pub enum Selection {
     /// `NodeSelection`: one node. With no `level`, the atom at `pos` -- a
     /// block atom's marker, an inline atom's sentinel -- and `end` is
     /// `pos + 1`, or the inline container whose open token is at `pos`,
-    /// and `end` is after its close token ([`Selection::inline`]). With a
-    /// `level`, the selectable **container** at that
-    /// level of the chain of the block whose marker is `pos`, the first
-    /// block of its run, and `end` the end of its last block
-    /// ([`Contents::container_at`](crate::model::Contents::container_at)).
-    ///
-    /// A flat position stands for several tree positions, so a container
-    /// is named by its first marker **and** its level, as a gap cursor is
-    /// by its boundary and its depth: an aside that opens a quote begins
-    /// where the quote does. `end` is kept current by the editor, as
-    /// [`Selection::All`]'s is, so the range is known without the
-    /// document.
+    /// and `end` is after its close token ([`Selection::inline`]).
     Node {
         /// The position before the node.
         pos: usize,
@@ -218,12 +147,7 @@ pub enum Selection {
         end: usize,
     },
     /// prosemirror-gapcursor's `GapCursor`: a caret **between blocks**,
-    /// at a position where no text is. `pos` is the block boundary --
-    /// the marker of the block after the gap, or the document's length
-    /// after the last block -- and `depth` the depth of the tree position
-    /// among those the boundary stands for (`crate::engine::gap_cursor`). `from`
-    /// and `to` are both `pos`; the same number as a text caret is the
-    /// end of the block before, and only the kind tells the two apart.
+    /// at a position where no text is.
     Gap {
         /// The block boundary.
         pos: usize,
@@ -402,15 +326,7 @@ impl Selection {
     }
 
     /// True for a **caret**: a text selection whose anchor and head
-    /// coincide. Every other kind selects something, so this is false for
-    /// it even when what it selects holds nothing (a cell selection of
-    /// one empty cell), which is where the reference's `empty` differs;
-    /// a gap cursor selects nothing and is not a text caret either, so
-    /// it is false for one too (what the callers ask is "may I edit text
-    /// at the head").
-    ///
-    /// Offsets count: a selection from before a drawn run to after it,
-    /// both ends at the run's one position, selects the run.
+    /// coincide.
     pub fn is_collapsed(&self) -> bool {
         matches!(self, Selection::Text { .. } if self.anchor_end() == self.head_end())
     }

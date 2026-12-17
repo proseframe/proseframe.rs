@@ -1,16 +1,4 @@
 //! Copy, cut and paste.
-//!
-//! Copy produces three representations of the selection at once: plain
-//! text, an HTML fragment (`crate::engine::html`) for other applications, and the
-//! structured [`Fragment`] this app understands. Paste prefers them in the
-//! reverse order: this app's fragment (formatting, inline atoms and range
-//! annotations), then HTML, then plain text.
-//!
-//! An inline atom copies as [`FragmentAtom`] on its run and pastes as a
-//! **new** atom with a fresh id and a copy of the metadata. Where it
-//! cannot — the surface has atoms off, or the target schema has never
-//! heard of the family — it arrives as its fallback text, so the words
-//! survive even when the object does not.
 
 use std::collections::BTreeMap;
 
@@ -94,9 +82,6 @@ struct PastedTable {
 
 impl Editor {
     /// The selection as a fragment (`None` when collapsed).
-    ///
-    /// The raw producer: the plugins' [`crate::document::Plugin::on_copy`]
-    /// hooks are **not** run here, only by the `Copy` and `Cut` commands.
     pub fn copy_selection(&self) -> Option<ClipboardPayload> {
         self.copy_of(&self.selection)
     }

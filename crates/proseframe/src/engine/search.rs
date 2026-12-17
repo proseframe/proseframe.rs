@@ -2,44 +2,6 @@
 //! document's text, the next and previous match from a selection, and the
 //! edits that replace one match or all of them as one undo step.
 //!
-//! Headless, like the rest of the engine: nothing here draws. The view's
-//! half, the highlights of every match and of the current one, is
-//! [`crate::view::search`]. Nothing runs unless an application asks: there
-//! is no search state on a document, only functions over its text and a
-//! [`SearchQuery`], and the one command that applies replacements, which
-//! [`crate::document::search::feature`] puts on a kit's documents.
-//!
-//! # Matching
-//!
-//! A match lies inside one block's text, as in ProseMirror, where it lies
-//! inside one textblock: a query never matches across a block boundary.
-//! An inline atom (a citation, an image) is its one sentinel character
-//! (U+FFFC) in the text, and an inline container's open and close tokens
-//! are sentinels too, so a query matches the text inside a container but
-//! never across one of its edges. What an atom or a renderer *draws* is
-//! not in the document and is never matched.
-//!
-//! A [`SearchQuery`] is plain text, matched character by character, with
-//! case folded unless [`SearchQuery::case_sensitive`]; or, with
-//! [`SearchQuery::regexp`], a [`Pattern`] the application compiles with
-//! the regular-expression engine of its choice (this crate takes no
-//! dependency on one). [`SearchQuery::whole_word`] drops a match that has
-//! a word character on both sides of either end.
-//!
-//! # Replacing
-//!
-//! `replacements` turns a match into the edits that replace it, reading
-//! `$&` and `$1`..`$9` in the replacement as ProseMirror does: the first
-//! use of a group keeps that part of the document in place (with its
-//! formatting and its atoms), a later use copies its text. The edits are
-//! applied by one registered command (`REPLACE_COMMAND`, built by
-//! `replace_command`), which types each one over its range as the user
-//! would — so the new text takes the formatting of the text it replaces
-//! (`marksAcross`) — but without input rules or plugin hooks, since the
-//! text is not typed. However many edits it carries, they are one undo
-//! entry. [`replace_next_command`] and [`replace_all_command`] build it
-//! for ProseMirror's `replaceNext` and `replaceAll`.
-//!
 //! # Attribution
 //!
 //! A port of [prosemirror-search](https://github.com/ProseMirror/prosemirror-search)
@@ -114,8 +76,6 @@ impl fmt::Debug for SearchQuery {
 }
 
 impl PartialEq for SearchQuery {
-    /// ProseMirror's `eq`: the search, the replacement and the options. The
-    /// pattern and the filter are not compared.
     fn eq(&self, other: &SearchQuery) -> bool {
         self.search == other.search
             && self.replace == other.replace
@@ -475,8 +435,6 @@ fn hit_in(
 }
 
 crate::model::pub_for_internals_item! {
-    /// The first match in `from..to` (`SearchQuery.findNext`): starting at or
-    /// after `from`, ending by `to`.
     pub fn find_next(
         doc: &Document,
         query: &SearchQuery,
@@ -543,16 +501,7 @@ pub fn find_all(doc: &Document, query: &SearchQuery, scope: Option<Range>) -> Ve
 /// Every match, in document order, inside `scope` or the whole document,
 /// in what the document reads as ([`crate::engine::drawn::Drawn::reading`]):
 /// drawn runs and letters shown in place of stored ones read in place, and
-/// the stored letters of hidden text left out. So a drawn full stop is
-/// found, a case-sensitive "So" finds a stored "so" shown as "So", and a
-/// hidden word is not found. `drawn` is what is drawn in `doc` as it
-/// stands ([`crate::document::Read::drawn`]).
-///
-/// A match is reported as the document positions it reads over: a drawn
-/// character stands at its run's position, so a match of drawn characters
-/// alone is an empty range there. It never crosses a block boundary.
-/// [`SearchQuery::whole_word`] reads the words of the reading, and a
-/// filter is given each match as reported.
+/// the stored letters of hidden text left out.
 pub fn find_all_as_read(
     doc: &Document,
     drawn: &crate::engine::drawn::Drawn,
@@ -675,8 +624,6 @@ fn bounds(doc: &Document, scope: Option<Range>) -> (usize, usize) {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The match after a selection of `cur_from..cur_to`, wrapping to the
-    /// start of the scope when `wrap` (`nextMatch`).
     pub fn next_match(
         doc: &Document,
         query: &SearchQuery,
@@ -718,12 +665,9 @@ pub fn select(m: &SearchMatch) -> Selection {
 }
 
 crate::model::pub_for_internals_item! {
-    /// One edit of a replacement: `range` becomes `text`.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Replacement {
-        /// What is replaced (empty for a pure insertion).
         pub range: Range,
-        /// What it becomes (empty for a pure deletion).
         pub text: String,
     }
 }
@@ -782,9 +726,6 @@ fn parse_replacement(text: &str) -> Vec<Part> {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The edits that replace match `m` with the query's replacement
-    /// (`getReplacements`), in document order. Parts of the match a group
-    /// keeps are left out of the edits, so their formatting and atoms stay.
     pub fn replacements(doc: &Document, query: &SearchQuery, m: &SearchMatch) -> Vec<Replacement> {
         let mut out = Vec::new();
         let mut frag = String::new();
@@ -939,7 +880,7 @@ pub(crate) fn apply_replacements(ed: &mut Editor, args: &CommandArgs) -> Result<
 /// `replaceCurrent`): when the selection is a match, replace it and select
 /// the next one (or, with nothing after it or not moving forward, the
 /// replacement); when it is not, select the next match without replacing
-/// (`replaceCurrent` answers `None`). `None` when nothing matches.
+/// (`replaceCurrent` answers `None`).
 pub fn replace_next_command(
     doc: &Document,
     query: &SearchQuery,

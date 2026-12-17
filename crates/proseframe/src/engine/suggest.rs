@@ -1,106 +1,5 @@
 //! Suggested changes (tracked changes): edits recorded as proposals that
 //! someone accepts or rejects later, instead of edits made at once.
-//!
-//! The model is prosemirror-suggest-changes'
-//! (<https://github.com/handlewithcarecollective/prosemirror-suggest-changes>,
-//! MIT, © Handle with Care Collective): a suggestion is **marks on the
-//! text** under one id. Typed text carries an [`INSERTION`] mark; deleted
-//! text is not removed but carries a [`DELETION`] mark and stays where it
-//! was until someone decides; a formatting change is made and carries a
-//! [`FORMAT_CHANGE`] mark that remembers what changed. A replace is a
-//! deletion and an insertion under the same id. Accepting a suggestion
-//! (`accept`, ProseMirror's `applySuggestion`) removes its deleted text
-//! and drops its marks; rejecting it (`reject`, `revertSuggestion`)
-//! removes its inserted text, drops the deletion marks and turns a
-//! formatting change back.
-//!
-//! Where this differs from the original: proseframe's marks carry one
-//! attribute, the id ([`ID_ATTR`]), so what a suggestion says about
-//! itself (its author, when it was made, a formatting change's mark) is in
-//! a side object named by [`object_name`] that is created with the
-//! suggestion's first mark and removed when it is decided, in the same
-//! undo steps. Both are document state: they sync, merge and undo as
-//! text does.
-//!
-//! # What a suggestion marked
-//!
-//! A suggestion's marks are not its whole record. A teammate who types
-//! inside a suggested deletion or insertion, at the same time or after
-//! it, gets characters that carry its mark, though the suggestion never
-//! marked them. So the side object also lists the element of every
-//! character the suggestion marked deleted and every one it inserted,
-//! and `accept` deletes only the listed deleted characters, `reject`
-//! only the listed inserted ones. The teammate's characters are left in
-//! place and come out of the mark. The list costs one entry per
-//! character marked, written in the same undo step as the mark; a
-//! decision reads one suggestion's list and the elements under its
-//! marks. Deleting inside the author's own pending insertion reads that
-//! insertion's list, so that only the author's own characters are
-//! removed. No other keystroke reads any list.
-//!
-//! An element the list names may have been written again as a new one
-//! since (undo or redo put it back). On the replica that did it, the
-//! undo history says which new element stands for it. Elsewhere, or
-//! after a load, a character under the mark that is not listed counts
-//! as the suggestion's unless listed characters stand on both sides of
-//! it in the same run. A suggestion written before the list existed has
-//! none, and its marks decide.
-//!
-//! # A mark without its record
-//!
-//! A suggestion mark whose side object is gone is not a suggestion. This
-//! happens when someone accepts or rejects a suggestion while a teammate
-//! types inside it: the decision unmarks the characters it can see and
-//! removes the side object, and the teammate's characters arrive with the
-//! mark still on them. Such characters read as plain text:
-//! [`suggestions`] leaves them out (so nothing draws them as suggested),
-//! `accept` and `reject` find no suggestion by that id, `accept_all`
-//! and `reject_all` never act on them, and deleting over them while
-//! suggesting marks them deleted as any plain text is.
-//!
-//! A paste is the one other way a mark could arrive without its side
-//! object, so a paste never brings suggestion marks with it. With
-//! suggesting off, pasted text keeps its formatting and drops them: it is
-//! plain. With suggesting on, the pasted text is the paster's own
-//! insertion, as typing is.
-//!
-//! # Opting in
-//!
-//! Nothing here runs unless an application asks for it:
-//!
-//! 1. the schema declares the three marks ([`add_marks`]);
-//! 2. the document has the suggesting plugin
-//!    ([`crate::document::suggest::feature`]), ahead of the other
-//!    plugins so it sees typing before rules that would turn it into
-//!    something else;
-//! 3. the application switches it on
-//!    ([`crate::document::suggest::Suggesting::set_suggesting`]); each
-//!    suggestion is by the session's author.
-//!
-//! # What suggesting records
-//!
-//! While it is on, the plugin replaces the editing commands with its own:
-//!
-//! - **Typing** ([`Command::InsertText`], and the plain text of a
-//!   [`Command::Paste`]) inserts the text marked as an insertion. Typed
-//!   right after the author's own insertion, it joins it; over a
-//!   selection, the selection is marked deleted first and the text goes
-//!   after it, both under one id (a replace).
-//! - **Deleting** ([`Command::DeleteBackward`], [`Command::DeleteForward`],
-//!   a selection) marks the text deleted and moves the caret past it. The
-//!   author's own pending insertion is really removed instead (taking
-//!   back what you proposed is not a proposal); a teammate's characters
-//!   typed inside it are marked deleted, not removed. Text already marked
-//!   deleted is stepped over. Another author's insertion is marked
-//!   deleted on top of it: a suggestion inside a suggestion.
-//! - **Formatting** ([`Command::ToggleFormat`] over a selection) is made,
-//!   and the range is marked with what changed.
-//! - **A cut** is refused while suggesting (the copy half is fine with
-//!   [`Command::Copy`]).
-//!
-//! Everything else (splitting a block, block types, moving blocks) passes
-//! through unrecorded: paragraph breaks and structure are not suggestions
-//! in this version.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -124,7 +23,6 @@ pub const FORMAT_CHANGE: &str = "format-change";
 pub const ID_ATTR: &str = "id";
 
 crate::model::pub_for_internals_item! {
-    /// The plugin's name.
     pub const PLUGIN: &str = "suggest-changes";
 }
 pub(crate) const INSERT_COMMAND: &str = "suggest.insert";
@@ -259,9 +157,6 @@ impl Suggestion {
 }
 
 /// Every suggestion in `doc`, in the order of where each starts.
-///
-/// A suggestion mark whose side object is gone belongs to no suggestion
-/// and is left out ([module docs](self#a-mark-without-its-record)).
 pub fn suggestions(doc: &Document) -> Vec<Suggestion> {
     let mut order: Vec<String> = Vec::new();
     let mut parts: BTreeMap<String, Vec<Part>> = BTreeMap::new();
@@ -311,7 +206,6 @@ pub fn suggestions(doc: &Document) -> Vec<Suggestion> {
 }
 
 crate::model::pub_for_internals_item! {
-    /// One suggestion by id.
     pub fn suggestion(doc: &Document, id: &str) -> Option<Suggestion> {
         suggestions(doc).into_iter().find(|s| s.id == id)
     }
@@ -366,10 +260,6 @@ pub(crate) fn id_at(doc: &Document, pos: usize, kind: PartKind) -> Option<String
 }
 
 /// Write suggestion `id`'s side object when it has none yet.
-///
-/// Its lists of the characters the suggestion marked start empty, and
-/// the plugin fills them as it marks. A suggestion whose marks an
-/// application sets itself leaves them empty, and its marks decide it.
 ///
 /// # Errors
 ///
@@ -712,11 +602,6 @@ pub(crate) fn reject(doc: &mut Document, id: &str) -> Result<bool> {
 }
 
 crate::model::pub_for_internals_item! {
-    /// Accept every suggestion, last first. Answers how many there were.
-    ///
-    /// # Errors
-    ///
-    /// The store's error.
     pub fn accept_all(doc: &mut Document) -> Result<usize> {
         let ids: Vec<String> = suggestions(doc).into_iter().rev().map(|s| s.id).collect();
         for id in &ids {
@@ -727,11 +612,6 @@ crate::model::pub_for_internals_item! {
 }
 
 crate::model::pub_for_internals_item! {
-    /// Reject every suggestion, last first. Answers how many there were.
-    ///
-    /// # Errors
-    ///
-    /// The store's error.
     pub fn reject_all(doc: &mut Document) -> Result<usize> {
         let ids: Vec<String> = suggestions(doc).into_iter().rev().map(|s| s.id).collect();
         for id in &ids {

@@ -12,42 +12,7 @@ impl Editor {
     /// Whether [`Editor::execute`] would apply `cmd` -- answer
     /// [`Outcome::Applied`] -- here and now, **without applying it**:
     /// TipTap's `editor.can().<command>()`, and what a toolbar grays a
-    /// button out by. `false` for everything `execute` answers
-    /// [`Outcome::Rejected`] (with the same [`crate::engine::Rejection`] rules:
-    /// nothing to undo, no list item that can sink, not in a table, ...)
-    /// and for a command that would fail with an error.
-    ///
-    /// Nothing changes: not the document, its history, the selection,
-    /// the stored marks or anything else the editor holds. A command a
-    /// toolbar polls -- formatting and links, block types, lists, indent
-    /// and outdent, lift, undo and redo, the table commands -- is
-    /// answered by the first half of its own code, the part that decides
-    /// before anything is written, in microseconds. Any other command,
-    /// and a polled one in the few states its decision does not cover,
-    /// is run by `execute` itself on a throwaway copy of the editor,
-    /// which costs a copy of the document plus the command (see the
-    /// crate README, "Performance").
-    ///
-    /// On a read-only document ([`crate::engine::Access::ReadOnly`]) the
-    /// answer is `false` for every command whose effect writes or steps
-    /// through history ([`Command::effect`]), and for a command whose
-    /// effect is [`Effect::MovesOrWrites`] where it would write, so a
-    /// button for a refused edit looks disabled.
-    ///
-    /// **Plugins** ([`crate::document::Plugin`]) are asked: `false` when one
-    /// refuses the command ([`crate::document::Plugin::allows`]), and when
-    /// one rewrites it ([`crate::document::Plugin::rewrite`]) the answer is
-    /// the rewritten command's. A `can` asked from inside a plugin's
-    /// question, a [`crate::engine::CommandSpec::decide`] or a command
-    /// running inside another asks no plugin.
-    ///
-    /// A [`Command::Custom`] command registered with a
-    /// [`crate::engine::CommandSpec::decide`] is answered by it. Any other
-    /// runs on the copy, so one with effects outside the editor should
-    /// check [`Editor::is_dry_run`] and answer before having them.
-    /// "Applied" includes a command that runs and changes nothing
-    /// (`ClearFormatting` over plain text, `UnsetLink` with no link),
-    /// as TipTap's `can()` is `true` for those too.
+    /// button out by.
     pub fn can(&self, cmd: &Command) -> bool {
         if let Command::Placed(placed) = cmd {
             return self
@@ -104,9 +69,6 @@ impl Editor {
                 && self.writes_here(cmd)))
     }
 
-    /// Whether [`Editor::can`] answers `cmd` from the command's own
-    /// decision, without copying the document. For tests and the
-    /// performance note; the answer is the same either way.
     #[cfg(any(test, feature = "internals"))]
     #[doc(hidden)]
     #[cfg(any(test, feature = "internals"))]

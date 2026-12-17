@@ -21,34 +21,6 @@ struct Piece {
 impl Editor {
     /// Whether `mark` is active over the selection: TipTap's
     /// `isMarkActive(state, mark.name, mark.attrs)`.
-    ///
-    /// The mark's **attributes are a filter**: the mark counts where
-    /// text carries a mark of that name whose attributes include them,
-    /// so `Mark::flag("link")` is any link and
-    /// `Mark::with_attr("link", "href", url)` is that one.
-    ///
-    /// - **A caret** (and a gap cursor): the stored marks if the user
-    ///   toggled any, else the marks of the position
-    ///   (`state.storedMarks || $from.marks()`,
-    ///   `Editor::marks_at_caret`). This is also what the next typed
-    ///   character carries.
-    /// - **A range** (a node selection, a cell selection -- every cell's
-    ///   text -- and a text range): active when the text carrying the
-    ///   mark is **as long as the selected text**. Each piece of text
-    ///   counts by its length. Text in a block whose type takes no
-    ///   formatting (a code block) is not counted at all, and neither
-    ///   is a hard break or an inline atom that carries no mark (the
-    ///   reference's non-text leaf with no marks). Where the mark
-    ///   covers some of the text, text under a mark whose spec
-    ///   **excludes** it counts as covered (`code` excluding every
-    ///   other mark, in TipTap's schema). No counted text at all is
-    ///   not active.
-    ///
-    /// [`crate::engine::Command::ToggleFormat`] removes the mark exactly when
-    /// this is `true` and adds it otherwise (TipTap's `toggleMark`), so
-    /// the button and the key cannot disagree: over text that is half
-    /// bold, bold is **not** active wherever the head is, and pressing
-    /// Bold makes it all bold.
     pub fn is_mark_active(&self, mark: &Mark) -> bool {
         let mark = &self.doc.schema().normalize_mark(mark);
         match self.mark_query_ranges() {
@@ -180,28 +152,6 @@ impl Editor {
     /// `isNodeActive`, asked in the form [`crate::engine::Command::ToggleBlockType`]
     /// takes, so a toolbar asks with the very value its button executes.
     /// `true` means pressing it would toggle the type **off**.
-    ///
-    /// - **A type** (`heading` with `level: 2`, `code-block`): every
-    ///   block the selection touches is of that type, with those
-    ///   attributes (an attribute the block does not store counts as its
-    ///   default, as the reference's node attributes always hold one).
-    ///   At a caret, the block it is in.
-    /// - **A wrap** (a block whose `parents` name the wrapper, the
-    ///   quote button's `paragraph` in `blockquote`): every block from
-    ///   the selection's first to its last is inside that wrapper
-    ///   (TipTap's `toggleWrap`, which lifts when this holds).
-    /// - **A list item type** (`unordered-list-item`): every block the
-    ///   selection is in is inside a list item of that type, at any
-    ///   depth: `isActive('bulletList')`, which is `true` in an ordered
-    ///   list nested in a bullet list. [`crate::engine::Command::ToggleList`]
-    ///   decides by the **innermost** list instead (TipTap's
-    ///   `toggleList`, `findParentNode`), so there, as in TipTap, the
-    ///   bullet button shows pressed and pressing it turns the inner
-    ///   list into bullets.
-    ///
-    /// A cell selection is answered at its anchor cell, where a block
-    /// toggle over one acts ([`crate::engine::Applied::cells_collapsed`]); a gap
-    /// cursor has no block and nothing is active there.
     pub fn is_block_active(&self, block: &Block) -> bool {
         let range = match &self.selection {
             Selection::Gap { .. } => return false,

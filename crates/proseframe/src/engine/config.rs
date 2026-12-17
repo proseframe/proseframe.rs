@@ -1,16 +1,5 @@
 //! Surface configuration: what a given editing surface allows.
 //!
-//! One engine drives very different editing surfaces: a full rich text
-//! editor, a notes field of paragraphs and headings typed exactly as
-//! written, a comment box with formatting but no tables. A
-//! [`SurfaceConfig`] is plain data saying which of the engine's
-//! capabilities a surface allows. [`SurfaceConfig::rich_text`] turns
-//! everything on; the builder methods ([`SurfaceConfig::blocks`],
-//! [`SurfaceConfig::input_rules`], [`SurfaceConfig::formatting`],
-//! [`SurfaceConfig::atoms`], [`SurfaceConfig::tables`],
-//! [`SurfaceConfig::annotations`]) narrow it one switch each, and every
-//! field is public for anything they do not cover.
-//!
 //! ```
 //! # #[cfg(feature = "automerge")] {
 //! use proseframe::engine::{Command, Editor, Outcome, Rejection, SurfaceConfig};
@@ -53,10 +42,6 @@ pub struct SurfaceConfig {
     /// parent chain are in this set, which is how a surface that allows
     /// `paragraph` but not `blockquote` refuses a quotation (a
     /// `paragraph` whose parent is `blockquote`).
-    /// Blocks of other types already in the document are left alone
-    /// (Enter continues them, Backspace joins them) but
-    /// [`crate::engine::Command::SetBlockType`] and the input rules refuse to
-    /// create them.
     pub allowed_blocks: BTreeSet<String>,
     /// Whether the input rules (`# `, `- `, smart quotes, dashes, ...)
     /// run inside [`crate::engine::Command::InsertText`].
@@ -67,34 +52,15 @@ pub struct SurfaceConfig {
     /// Whether **inline atoms** ([`crate::model::atoms`]) may be created
     /// and removed. A pasted atom becomes its fallback text when off, so
     /// a surface that does not take citations still keeps what one said.
-    ///
-    /// A gate of its own rather than a use of [`Self::formatting`]: an
-    /// atom is *content*, not a way of showing content. A plain-text
-    /// surface has formatting off because its text is not styled, which
-    /// says nothing about whether the user may insert a mention or a
-    /// citation into it; and a surface may well want rich text without
-    /// letting the user insert inline objects it cannot render.
     pub atoms: bool,
     /// Whether **tables** ([`crate::model::tables`]) may be created and
     /// reshaped: [`crate::engine::Command::InsertTable`] and every row, column,
     /// merge, split and header command.
-    ///
-    /// A gate of its own, for the reason [`Self::atoms`] has one: a
-    /// table is content, not a way of showing content. A field for short
-    /// messages may have no use for tables where a document editor does,
-    /// and neither says anything about formatting. Typing *inside* a
-    /// table a document already holds is never gated — the blocks are
-    /// ordinary blocks — so a surface that cannot make tables can still
-    /// read and edit one a co-author made.
     pub tables: bool,
     /// The **annotation kinds** ([`crate::model::annotations`]) this
     /// surface may create and remove: any family a document's schema
     /// declares [`crate::model::MarkSpec::annotated`]. Pasted annotations
     /// of other kinds are dropped.
-    ///
-    /// A set rather than a flag, because unlike an atom an annotation is
-    /// not one capability: a surface may well want comments without
-    /// suggestions. Empty means none.
     pub annotations: BTreeSet<String>,
     /// The key bindings.
     pub keymap: Keymap,
@@ -104,12 +70,6 @@ impl SurfaceConfig {
     /// Everything on: every block type the built-in schema knows, input
     /// rules, formatting, inline atoms and tables. Keymap for the current
     /// platform.
-    ///
-    /// No annotation kinds: a document's schema declares those for
-    /// purposes only the host knows (comments, suggestions, ...), so a
-    /// surface names the ones it takes with [`Self::annotations`] or
-    /// [`Self::every_annotation_of`]. A surface over a document with a
-    /// schema of its own sets its blocks from [`Self::every_block_of`].
     pub fn rich_text() -> SurfaceConfig {
         SurfaceConfig::rich_text_for(Platform::current())
     }
@@ -267,7 +227,6 @@ pub enum Rejection {
     /// [`crate::model::ModelError::InlineContent`]): text typed where the
     /// expression takes none, an atom it does not take there, a deletion
     /// of part of a node's content that the rest cannot stand without.
-    /// Nothing changed.
     InlineContent {
         /// The node's type.
         family: String,
@@ -345,9 +304,7 @@ pub enum Rejection {
     NothingToRedo,
     /// The command would have had to retype text that **range
     /// annotations** cover — a comment, a highlight, any kind —
-    /// which would give them new identities. No built-in command answers
-    /// it: [`crate::engine::Command::TransformCase`] keeps the annotations
-    /// over the words it recases. A plugin may still refuse with it.
+    /// which would give them new identities.
     WouldDropAnnotations,
     /// The key would have reached into text the reader cannot see:
     /// Backspace at the start of a block right after a block hidden whole,
@@ -356,13 +313,7 @@ pub enum Rejection {
     /// ([`crate::engine::hidden`]).
     HiddenText,
     /// The edit reached a drawn run ([`crate::engine::drawn`]) and could
-    /// not go on. Either the run's provider refused it
-    /// ([`crate::engine::drawn::Materialized::Refused`]), or the provider
-    /// left the run drawn and the key would have removed what is on the
-    /// far side of it: Backspace from a run's end stop, Delete from its
-    /// start stop, or either over a selection that holds a drawn run and
-    /// no stored text. A drawn run is not in the document, so there is
-    /// nothing of it to remove.
+    /// not go on.
     DrawnText,
     /// [`crate::engine::Command::Custom`] named a command no feature on the
     /// document added ([`crate::document::Feature::command`]).

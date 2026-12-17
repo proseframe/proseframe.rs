@@ -149,9 +149,7 @@ pub enum Command {
     /// Delete the **visible** text in a range and leave its hidden text
     /// where it is ([`crate::engine::hidden`]): what an implicit delete of
     /// a reach does, a delete to the start or the end of a line, in as
-    /// many pieces as the hidden text cuts it into. The caret goes where
-    /// the first piece was. Nothing hidden in the range: the same as
-    /// selecting it and deleting. Nothing visible in it: nothing happens.
+    /// many pieces as the hidden text cuts it into.
     DeleteVisibleText(Range),
     /// Insert a hard line break (a literal newline) inside the current
     /// block, TipTap's `setHardBreak`; in a code block it is
@@ -161,16 +159,6 @@ pub enum Command {
     /// Insert a horizontal rule beside the caret's block, TipTap's
     /// `setHorizontalRule`
     /// (`extension-horizontal-rule/src/horizontal-rule.ts:64-119`).
-    ///
-    /// The selection is replaced, and the rule goes **where a pasted
-    /// rule goes**: before the caret's block from its very start, after
-    /// it from its very end, splitting it anywhere in between, and in
-    /// place of a block that holds no text. The caret lands at the start
-    /// of whatever follows the rule; when nothing does, an empty block
-    /// is added after it, as TipTap's does, so a caret can get past it.
-    ///
-    /// Bound to no key, because TipTap binds it to none: the `---`
-    /// input rule is the other way to a rule.
     InsertHorizontalRule,
 
     /// Enter.
@@ -186,63 +174,19 @@ pub enum Command {
     /// Set how every text block the selection touches sets its rows
     /// (TipTap's `setTextAlign`; CSS `text-align`, Word's paragraph
     /// alignment). Over a cell selection, every selected cell's blocks.
-    /// [`crate::model::Alignment::Start`] takes the attribute away, so a
-    /// block set back to the start is stored as it was before.
-    ///
-    /// Only blocks whose type declares [`crate::model::builtin::ALIGN`]
-    /// change: a code block among them keeps to the start. A block keeps
-    /// its alignment when a command changes its type, splits it or lifts
-    /// it, as long as its new type declares the attribute too.
-    ///
-    /// Refused with [`Rejection::FormattingDisabled`] on a surface without
-    /// formatting, and [`Rejection::NotThisHandler`] when no touched block
-    /// takes an alignment.
     SetAlignment(crate::model::Alignment),
     /// Set which way every text block the selection touches runs (HTML's
     /// `dir`, Word's paragraph direction). Over a cell selection, every
-    /// selected cell's blocks. [`crate::model::TextDirection::Auto`] takes
-    /// the attribute away, so the block's first strong character decides
-    /// again and the block is stored as it was before.
-    ///
-    /// Only blocks whose type declares [`crate::model::builtin::DIR`]
-    /// change. A block keeps its direction when a command changes its
-    /// type, splits it or lifts it, as long as its new type declares the
-    /// attribute too.
-    ///
-    /// Not formatting: a surface with formatting off takes it, as it takes
-    /// a pasted language. Refused with [`Rejection::NotThisHandler`] when
-    /// no touched block takes a direction.
+    /// selected cell's blocks.
     SetTextDirection(crate::model::TextDirection),
     /// Set where the first numbered list item the selection touches takes
     /// its number from (HTML's `<ol start>` and `<li value>`; Word's
     /// "Restart numbering", "Set numbering value" and "Continue
-    /// numbering"). [`crate::model::ListNumbering::Counted`] takes the
-    /// numbering away from every numbered item the selection touches, so
-    /// they count on as items with none do.
-    ///
-    /// Only items whose type declares [`crate::model::builtin::START`] and
-    /// [`crate::model::builtin::CONTINUE`] change: in the built-in schema,
-    /// numbered items. An item split off by Enter counts on and takes
-    /// neither.
-    ///
-    /// Refused with [`Rejection::NotThisHandler`] when the selection
-    /// touches no numbered item.
+    /// numbering").
     SetListNumbering(crate::model::ListNumbering),
     /// Set what the markers of every list the selection touches show (CSS
     /// `list-style-type`, HTML's `<ol type>`, Word's number format and
-    /// bullet). A list is a touched item with the items of the same type
-    /// at its depth before and after it, up to a block that is not a list
-    /// item or an item further out. `None` takes the marker away, so the
-    /// items show the page's marker for their depth
-    /// ([`crate::view::typography::Typography::number_markers`]).
-    ///
-    /// Only items whose type declares the marker change: a number style
-    /// leaves bulleted items as they are, and a bullet shape numbered
-    /// ones. Enter gives the new item the marker of the one it was split
-    /// from.
-    ///
-    /// Refused with [`Rejection::NotThisHandler`] when no touched list
-    /// takes the marker.
+    /// bullet).
     SetListMarker(Option<crate::model::ListMarker>),
     /// Lift the blocks the selection touches one level out of their
     /// container: a nested list item outdents, a top-level list item or a
@@ -256,15 +200,11 @@ pub enum Command {
     JoinDown,
     /// Select the node wrapping the selection (ProseMirror's
     /// `selectParentNode`): from a caret its block, from a block its
-    /// item, then the list or quote, never the document. A node is
-    /// selected as the range from its first marker to its last block's
-    /// end.
+    /// item, then the list or quote, never the document.
     SelectParentBlock,
     /// A caret at the **start of the textblock** the selection starts in
     /// (prosemirror-commands' `selectTextblockStart`, `Ctrl-a` in both
-    /// references' Mac keymaps). Refused with
-    /// [`Rejection::NotThisHandler`] when the selection's start is not in
-    /// a textblock (a selected rule, a cell selection).
+    /// references' Mac keymaps).
     SelectTextblockStart,
     /// A caret at the **end of the textblock** the selection ends in
     /// (`selectTextblockEnd`, `Ctrl-e`); refused as
@@ -283,10 +223,7 @@ pub enum Command {
     /// a caret outside every list item, [`Command::InsertText`] of `"\t"`,
     /// also at the start of a block right after a list, which stays out of
     /// it; anywhere else (a list item, a range, a selected node)
-    /// [`Command::IndentListItem`], so a range is never typed over. In a
-    /// table, Tab goes to the next cell, as it does from
-    /// [`Command::IndentListItem`]. Bound to no key by default: bind it to
-    /// `tab` in place of [`Command::IndentListItem`].
+    /// [`Command::IndentListItem`], so a range is never typed over.
     IndentListItemOrInsertTab,
     /// Lift the list items the selection touches one level; a top-level
     /// item becomes a paragraph.
@@ -301,9 +238,7 @@ pub enum Command {
 
     /// Toggle a mark over the selection, or as a stored mark when
     /// collapsed. The mark carries its attributes, so a link is
-    /// `Mark::with_attr("link", "href", ..)`. Rejected with
-    /// [`crate::engine::Rejection::UnknownMark`] for a mark the document's schema does
-    /// not declare.
+    /// `Mark::with_attr("link", "href", ..)`.
     ToggleFormat(Mark),
     /// Remove all formatting from the selection (stored: none, when collapsed).
     ClearFormatting,
@@ -317,40 +252,17 @@ pub enum Command {
     /// cover whole links, so the caret inside a link removes all of it).
     UnsetLink,
     /// [`Command::UnsetLink`] when the selection is already fully linked,
-    /// else [`Command::SetLink`]. An empty `href` means "use the selected
-    /// text when it looks like a URL", and is otherwise rejected with
-    /// [`crate::engine::Rejection::NoLinkTarget`] so the view can prompt (this is
-    /// what `mod-k` is bound to).
+    /// else [`Command::SetLink`].
     ToggleLink {
         /// The target, or empty to infer one.
         href: String,
     },
     /// Recase the selected text, keeping its formatting and its range
     /// annotations.
-    ///
-    /// Undo changes back, in place, only the recased letters still there.
-    /// Letters a peer typed among them or beside them stay where they
-    /// are, a letter a peer deleted stays deleted, and each letter written
-    /// back takes the range annotations its recased letter holds then, so
-    /// a comment a peer moved off the word stays off. The letters written
-    /// back get exactly the formatting they had. Redo is the same the
-    /// other way.
-    ///
-    /// No store records a change of case: it writes the letters again.
-    /// Typing, annotations and cursors made on another replica at the same
-    /// moment as the change of case do not follow it, and a peer's undo of
-    /// letters it wrote again does nothing.
     TransformCase(Case),
 
     /// Annotate a range: one mark `<kind>:<id>` and one payload beside
     /// the text ([`crate::model::annotations`]).
-    ///
-    /// One undo entry. Refused with
-    /// [`Rejection::AnnotationsDisabled`] when the surface does not take
-    /// this kind ([`crate::engine::SurfaceConfig::annotations`]),
-    /// [`Rejection::UnknownAnnotationKind`] when the document's schema
-    /// does not declare it, and [`Rejection::NothingSelected`] when
-    /// there is no range to annotate.
     Annotate {
         /// The range to annotate, or `None` for the selection.
         range: Option<Range>,
@@ -363,11 +275,6 @@ pub enum Command {
     /// Insert an inline atom of `family` at the caret, replacing the
     /// selection if there is one: one sentinel character, indivisible,
     /// with `meta` in its side object ([`crate::model::atoms`]).
-    ///
-    /// One undo entry, whatever the selection was. Refused with
-    /// [`Rejection::AtomsDisabled`] when the surface does not take
-    /// atoms and [`Rejection::UnknownAtomFamily`] when the document's
-    /// schema does not declare the family atomic.
     InsertAtom {
         /// The schema's atomic mark family (`"citation"`, `"mention"`).
         family: String,
@@ -380,12 +287,7 @@ pub enum Command {
     /// Restore, unwrap or remove an inline container instance, whole or
     /// broken ([`InlineWriter::repair`](crate::document::InlineWriter::repair)): what a host
     /// decides for what [`Contents::inline_problems`](crate::model::Contents::inline_problems)
-    /// reports, and the way to take a whole node away. One undo entry;
-    /// the selection follows the text through the edit.
-    ///
-    /// Refused with [`Rejection::UnknownInline`] for an id with no token
-    /// and no attributes, and [`Rejection::InlineEdit`] for a restore of
-    /// an instance with no token left to restore it from.
+    /// reports, and the way to take a whole node away.
     RepairInline {
         /// The instance.
         id: InstanceId,
@@ -395,14 +297,7 @@ pub enum Command {
     /// Leave the innermost inline container holding the selection: a
     /// caret just after its close token (`forward`) or just before its
     /// open token, on the nearest caret stop that way
-    /// ([`crate::engine::stops`]). From a node selection of an inline
-    /// container, that node; from one of an inline atom, the node holding
-    /// it. ProseMirror has no such command (slice 0 of
-    /// `docs/tickets/proseframe-inline-containers.md`, §6: there,
-    /// `selectParentNode` and then an arrow).
-    ///
-    /// Refused with [`Rejection::NotThisHandler`] when no inline container
-    /// holds the selection.
+    /// ([`crate::engine::stops`]).
     ExitInline {
         /// After the node, rather than before it.
         forward: bool,
@@ -411,24 +306,7 @@ pub enum Command {
     /// Wrap the blocks the selection touches in a new **instance** of the
     /// [instanced](crate::model::BlockSpec::instanced) container type
     /// `name`, holding `attrs` (ProseMirror's `wrapIn`, with TipTap's
-    /// `UniqueID` minting the id). The new instance's id comes back in
-    /// [`Applied::container`].
-    ///
-    /// The range wrapped is the selection's block range
-    /// (`$from.blockRange($to)`): the whole siblings, in the innermost
-    /// node holding both ends, that the selection touches. Refused with
-    /// [`Rejection::CannotWrap`] where the reference's `findWrapping`
-    /// finds no wrapping: the range's parent cannot hold a container
-    /// there (a list, whose children are items; an item's first child,
-    /// which must be a paragraph; a table, whose children are rows), or
-    /// the surface does not take the type. Refused with
-    /// [`Rejection::ContainerSchema`] for a type the schema does not
-    /// declare an instanced container, or attributes its spec refuses
-    /// (one without a default left out included).
-    ///
-    /// To put **new** content in a new instance, a host inserts the
-    /// blocks and wraps them inside one [`Command::Custom`] handler, which
-    /// is one undo entry.
+    /// `UniqueID` minting the id).
     WrapInContainer {
         /// The container type.
         name: String,
@@ -437,14 +315,7 @@ pub enum Command {
     },
     /// Set some of a container instance's attributes
     /// (ProseMirror's `setNodeMarkup` of a wrapper): each key named is
-    /// written on its own, and a key not named is left as it is. One
-    /// undo entry, an ordinary edit of the document like any other
-    /// command's; changes to one instance in quick succession group
-    /// into one, as consecutive `setNodeMarkup` steps on one node do.
-    ///
-    /// Refused with [`Rejection::UnknownContainer`] when no block names
-    /// the instance, and [`Rejection::ContainerSchema`] for attributes
-    /// its spec refuses.
+    /// written on its own, and a key not named is left as it is.
     SetContainerAttrs {
         /// The instance.
         container: ContainerId,
@@ -453,47 +324,7 @@ pub enum Command {
     },
     /// Move a node to another place between blocks: what a drag of a
     /// selected node ends in (prosemirror-view's `drop` of a moved
-    /// selection; `crate::engine::moving`). The node is a container, a
-    /// block atom or a textblock ([`crate::engine::NodeRef`]); the place is
-    /// a block boundary at a depth ([`crate::engine::Boundary`];
-    /// [`crate::extension::layout::DocumentLayout::boundary_at`] finds the one
-    /// under a point).
-    ///
-    /// The node keeps everything it is: its blocks' types, attributes and
-    /// text with every mark on it, a container's id and with it its
-    /// attributes, and what it holds. Only the chain above it changes, to
-    /// the new parent's. A node that was all its parent held leaves the
-    /// parent's default block behind. Afterwards the moved node is
-    /// selected: a container or a block atom as a node, a textblock's
-    /// text as a range. One undo entry, joined to no edit before or after
-    /// it.
-    ///
-    /// A list item's own block names the item: it moves with what is
-    /// nested under it.
-    ///
-    /// Refused with [`Rejection::CannotMove`] when there is no such node
-    /// (nothing inside a table cell is one, and nothing that holds only
-    /// some of a table's blocks, as when a merge leaves a table's rows
-    /// in two containers), no such place (at a list's
-    /// edge inside it, inside a table or between two of its blocks, past
-    /// an item's start), when the place is
-    /// inside the node itself, or when the schema refuses a moved block's
-    /// new chain; and with [`Rejection::HiddenText`] when the node or the
-    /// place is in hidden text.
-    ///
-    /// The move writes a copy and deletes the original. Undo moves back
-    /// what the copy holds then: what a peer typed at its start, inside it
-    /// or at its end, a block they split off inside it, their range
-    /// annotations, and the block settings they wrote on it. The move's
-    /// own change of chain goes back, and what a peer deleted from the
-    /// copy stays deleted. Redo is the same move again.
-    ///
-    /// No store can move text, so the move and its undo each write the
-    /// letters again. This replica's cursors follow them. Typing,
-    /// annotations and cursors made on another replica at the same moment
-    /// as the move or its undo do not: letters a peer types into the block
-    /// while it moves stay where it was, and join the block before. A
-    /// peer's undo of letters a move or its undo wrote again does nothing.
+    /// selection; `crate::engine::moving`).
     MoveNode {
         /// The node.
         node: crate::engine::NodeRef,
@@ -502,18 +333,7 @@ pub enum Command {
     },
     /// Move a **run** of sibling nodes to a place between blocks, as
     /// [`Command::MoveNode`] moves one: what a drag of a multi-block
-    /// selection and a keyboard move do. The nodes are given in any order
-    /// and must stand one right after the other with the same chain above
-    /// each. A list item's own block names the item, which moves with
-    /// what is nested under it. Afterwards a run of several is selected as
-    /// text from its first block to its last, one node as `MoveNode`
-    /// selects it. One undo entry, joined to no edit before or after it.
-    ///
-    /// Refused with [`Rejection::CannotMove`] when any node is not one or
-    /// they are not such a run, and as `MoveNode` is refused otherwise.
-    ///
-    /// What undo moves back, and what a peer's edit made at the same
-    /// moment or a peer's undo afterwards loses, is as for `MoveNode`.
+    /// selection and a keyboard move do.
     MoveNodes {
         /// The nodes.
         nodes: Vec<crate::engine::NodeRef>,
@@ -524,17 +344,7 @@ pub enum Command {
     /// positions as the one before left them
     /// ([`crate::document::Edit::edit_text_attr`]): a container's text
     /// attribute or a named side object's field
-    /// ([`crate::model::AttrRef`]). One undo entry, grouped as typing is:
-    /// splices on one field that touch, inside the delay, join; a field's
-    /// never join the body's or another field's. The selection is left
-    /// where it is: a field is not flow content.
-    ///
-    /// What a field's edits become in the outer document
-    /// ([`crate::document::Field::take_edits`]). Refused with
-    /// [`Rejection::UnknownField`] when the field is not there, and
-    /// [`Rejection::ContainerSchema`] for a value the attribute's spec
-    /// refuses (a line break in a single-line field, more than its
-    /// length); a splice past the field's end is an error.
+    /// ([`crate::model::AttrRef`]).
     EditTextAttr {
         /// The field.
         attr: crate::model::AttrRef,
@@ -544,16 +354,6 @@ pub enum Command {
 
     /// Insert an empty `rows` x `cols` table where the caret is, with
     /// the caret in its first cell ([`crate::model::tables`]).
-    ///
-    /// **Where**, as TipTap's `insertTable` has it
-    /// (`extension-table/src/table/table.ts:422-436`, which is
-    /// `tr.replaceSelectionWith(table)`): an empty block the caret is in
-    /// is *replaced* by the table; otherwise the table goes beside that
-    /// block — before it from its very start, after it from its very
-    /// end, and splitting it anywhere in between.
-    ///
-    /// Refused with [`Rejection::TablesDisabled`] when the surface does
-    /// not take tables.
     InsertTable {
         /// How many rows.
         rows: usize,
@@ -613,9 +413,6 @@ pub enum Command {
     },
     /// Select the rectangle of cells between the cells two document
     /// positions are in -- what a drag across a table produces.
-    ///
-    /// The selection snaps to the hull of the cells it touches, so a
-    /// merged cell is always selected whole ([`crate::engine::CellSelection`]).
     SelectCells {
         /// A position in the anchor cell.
         anchor: usize,
@@ -626,12 +423,6 @@ pub enum Command {
     /// (`arrow(axis, dir)`, and `shiftArrow(axis, dir)` when `extend`):
     /// out of a cell at its edge, a cell selection made or moved, a cell
     /// selection collapsed (`crate::engine::table_arrows`).
-    ///
-    /// Refused with [`Rejection::NotInTable`] when the original handler
-    /// would return `false`, which is the caller's cue to move the caret
-    /// as it would anywhere else. [`Command::MoveBy`] by a grapheme asks
-    /// this first by itself; the variant exists for Up and Down, whose
-    /// owner is the view.
     TableArrow {
         /// Left and Right, or Up and Down.
         axis: crate::model::tablemap::Axis,
@@ -654,13 +445,6 @@ pub enum Command {
     /// the caret to the selection nearest after it when a node follows
     /// in its parent, and opens the default block after it
     /// ([`Command::ExitCode`]) when nothing does.
-    ///
-    /// An extension's shortcut runs before the view's own arrow handling,
-    /// so this is bound to `up` and `down` in the default keymap, and a
-    /// view that moves by visual rows asks it before it moves. Refused
-    /// with [`Rejection::NotThisHandler`] wherever the original returns
-    /// `false`: a selection that is not a caret, a caret not in a code
-    /// block, or not at its edge.
     CodeBlockArrow {
         /// Up ([`Direction::Backward`]) or Down ([`Direction::Forward`]).
         direction: Direction,
@@ -672,15 +456,6 @@ pub enum Command {
     /// that way -- a position between blocks where no text is, before a
     /// rule or a table that opens the document, after one that ends it,
     /// between two adjacent ones ([`crate::engine::Selection::Gap`]).
-    ///
-    /// The plugin's keymap runs after prosemirror-tables' and before
-    /// prosemirror-view's `captureKeyDown`, so this is asked between
-    /// [`Command::TableArrow`] and [`Command::CaptureArrow`]. Refused with
-    /// [`Rejection::NotThisHandler`] when the original handler would
-    /// return `false`, and for a Shift- or Mod-arrow, which its keymap
-    /// does not bind. [`Command::MoveBy`] by a grapheme asks this by
-    /// itself; the variant exists for Up and Down, whose owner is the
-    /// view.
     GapArrow {
         /// Left and Right, or Up and Down.
         axis: crate::model::tablemap::Axis,
@@ -698,13 +473,6 @@ pub enum Command {
     /// `selectVertically`; `crate::engine::capture_keys`): a rule or an image
     /// selected, a caret moved off one, a cell selection left for the
     /// selection beyond the table.
-    ///
-    /// Refused with [`Rejection::NotThisHandler`] when the original handler
-    /// would return `false`, which is the caller's cue to move the caret
-    /// as it would anywhere else -- by a visual row, or to the row's
-    /// edge. [`Command::MoveBy`] by a grapheme asks this by itself,
-    /// after [`Command::TableArrow`]; the variant exists for Up and
-    /// Down and for Mod-Left and Mod-Right, whose owner is the view.
     CaptureArrow {
         /// Left and Right, or Up and Down.
         axis: crate::model::tablemap::Axis,
@@ -721,10 +489,7 @@ pub enum Command {
 
     /// One of the commands that name places in the text rather than flat
     /// positions: what code built on the document sends
-    /// ([`crate::Document::execute`]). The editor turns it into the flat
-    /// command it names before anything else sees it, plugins included,
-    /// and refuses it with [`crate::model::ModelError::Place`] when a
-    /// place's paragraph changed since it was read.
+    /// ([`crate::Document::execute`]).
     Placed(Placed),
     /// Put the head at `pos` (the view calls this after hit testing);
     /// `extend` keeps the anchor.
@@ -744,18 +509,6 @@ pub enum Command {
     /// container at that level of the chain of the block whose marker is
     /// at `pos` ([`Contents::container_at`](crate::model::Contents::container_at)), which must
     /// start there and be [`selectable`](crate::model::BlockSpec::selectable).
-    /// The selection becomes [`crate::engine::Selection::Node`].
-    ///
-    /// Over a selected container, as over a selected block atom, Enter
-    /// is `createParagraphNear` (the parent's default block after it, or
-    /// before it when it starts its parent and something follows), Backspace
-    /// and Delete delete it, typing and a paste replace it, and copy and
-    /// cut take it whole.
-    ///
-    /// Refused with [`Rejection::NotThisHandler`] when nothing selectable
-    /// is there: text, a hard break (`selectable: false`), a block that
-    /// holds text, a container that is not selectable or does not start
-    /// at `pos`.
     SelectNode {
         /// The node's position: a block atom's marker, an inline atom's
         /// sentinel, an inline container's open token, or a container's
@@ -767,24 +520,14 @@ pub enum Command {
     /// A press in the space **between two blocks** (prosemirror-gapcursor's
     /// `handleClick`, `crate::engine::gap_cursor`): the gap cursor at `boundary`
     /// -- the index of the block after the gap, or the block count --
-    /// when a gap cursor is valid there. The view asks this when the
-    /// pointer is in the gap after a block and on no selectable leaf.
-    ///
-    /// Refused with [`Rejection::NotThisHandler`] when no gap cursor may
-    /// stand at that boundary (two paragraphs), which is the view's cue
-    /// to place the caret as it would anywhere else.
+    /// when a gap cursor is valid there.
     ClickGap {
         /// The index of the block after the gap, or the block count.
         boundary: usize,
     },
     /// Put the head at `end`: a position and an offset into the run drawn
     /// there ([`crate::engine::drawn`]); `extend` keeps the anchor, offset
-    /// and all. What the view issues for a press, a drag, a vertical move
-    /// and a row's edge, all of which land among a drawn run's characters
-    /// as among stored ones. The head stands on the stop at `end` or the
-    /// nearest one (`crate::engine::stops`): inside a text run at a
-    /// grapheme boundary, inside a chrome run at its nearer edge. With no
-    /// run drawn at `end.pos` it is [`Command::MoveTo`].
+    /// and all.
     MoveToEnd {
         /// Target position and offset (the position clamped to the legal
         /// range).
@@ -836,11 +579,6 @@ pub enum Command {
 
     /// Run the command a feature added under this name
     /// ([`crate::document::Feature::command`]), with these arguments.
-    ///
-    /// The command is plain data — a name and a small attribute map — so
-    /// it stays `Clone + PartialEq + Debug` and a keymap that binds it
-    /// can be written down and read back by name. An unregistered name is
-    /// [`Rejection::UnknownCommand`], never an error.
     Custom {
         /// The registered handler's name.
         name: String,
@@ -852,11 +590,6 @@ pub enum Command {
 /// What a command does to the document: whether it only moves, steps
 /// through history, writes, or moves in some states and writes in
 /// others ([`Command::effect`]).
-///
-/// A read-only document ([`Access::ReadOnly`]) runs what moves and
-/// refuses the rest. The engine holds every command to its effect: a
-/// command whose effect is [`Effect::Moves`] that changes the document is
-/// rolled back and refused with [`Rejection::NotAMove`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Effect {
@@ -899,21 +632,6 @@ pub enum Writes {
 }
 
 /// Whether a document may be written ([`crate::Document::set_access`]).
-///
-/// A read-only document still moves the caret, selects, copies and takes
-/// in a teammate's changes. It refuses every command whose effect writes
-/// or steps through history, and a composition, before any plugin is
-/// asked, and [`crate::Document::can`] answers `false` for them, so a
-/// button for a refused edit looks disabled. A command whose effect is
-/// [`Effect::MovesOrWrites`] runs only where it moves. Edits from code
-/// ([`crate::Document::edit`]) are refused too.
-///
-/// Access is a permission: what this replica may write, as a viewer's
-/// session has it ([`crate::document::Session::access`]). A document the
-/// application edits itself while its reader may not type in stays
-/// writable, and its view takes no input instead
-/// (`style_mut().set_text_input(false)` on GPUI's view or egui's
-/// widget).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Access {
     /// Every command may run.
@@ -1025,13 +743,6 @@ impl Command {
 
 /// One argument of a [`Command::Custom`]: a scalar, a list or a nested
 /// map.
-///
-/// Scalars are [`AttrValue`], the same three kinds a block's or a mark's
-/// attributes hold, so an application can pass its schema's attribute
-/// values through unchanged. Lists and maps are here because the atoms
-/// and tables milestone needs them — a citation's authors, a table's row
-/// and column ids — and widening a type callers have bound to is worse
-/// than widening one nobody has yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArgValue {
     /// A string, an integer or a boolean.
@@ -1135,10 +846,7 @@ impl fmt::Display for ArgValue {
 pub(crate) type Decision = dyn Fn(&crate::engine::Editor, &CommandArgs) -> bool;
 
 /// What a [`Command::Custom`] command is: its name, what it does to the
-/// document, and how to tell cheaply whether it would apply. A spec is
-/// made with [`CommandSpec::new`] and has no effect until
-/// [`CommandSpecWithoutEffect::effect`] gives it one, so a command
-/// without an effect cannot be registered.
+/// document, and how to tell cheaply whether it would apply.
 ///
 /// ```
 /// use proseframe::engine::{CommandSpec, Effect, Writes};
@@ -1346,9 +1054,6 @@ impl CommandEffects {
 /// ([`crate::document::Feature::command`]) — reports back to the engine,
 /// which turns it into an [`Outcome`]: done (with the effects it wants) or
 /// refused.
-///
-/// A handler that fails returns `Err` instead; the engine rolls its undo
-/// group back and leaves the selection legal.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommandStep {
     /// The command ran.
@@ -1375,11 +1080,6 @@ impl CommandStep {
 }
 
 /// What executing a command did.
-///
-/// `#[non_exhaustive]`: a command that learns to report something new
-/// adds a field here, and a caller that reads the fields it cares about
-/// should not have to be changed for it. Construct one with
-/// [`Applied::default`] and fill in what you mean.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Applied {
@@ -1397,23 +1097,10 @@ pub struct Applied {
     /// The **instance** created by [`Command::InsertAtom`] or
     /// [`Command::Annotate`], so a plugin that asked for one can write
     /// more onto it.
-    ///
-    /// One field, because an atom and a range annotation are one
-    /// concept ([`crate::model::instances`]) and a command makes at
-    /// most one of them; the id carries its family, and the caller has
-    /// the command it ran.
     pub instance: Option<InstanceId>,
     /// What a table command reshaped, so a plugin mirroring one table
     /// re-reads only the table that moved. `None` for every other
     /// command.
-    ///
-    /// The change records already say which *blocks* moved and which
-    /// side objects did; this says it in the table's own words, which
-    /// is what a caller holding a [`crate::engine::CellSelection`] needs to
-    /// know whether its cells are still there.
-    /// Boxed because it is the rarest thing an [`Outcome`] carries and
-    /// the largest: every command's result would otherwise be two words
-    /// wider for the sake of the table commands.
     pub table: Option<Box<TableChange>>,
     /// The container **instance** [`Command::WrapInContainer`] made, so a
     /// caller can address it ([`Command::SetContainerAttrs`]).
@@ -1421,23 +1108,10 @@ pub struct Applied {
     /// True when a **cell selection** was collapsed to its anchor cell
     /// before the command ran, because the command has no defined
     /// behavior over a rectangle of cells.
-    ///
-    /// The commands that do have one — the table commands, `Copy`,
-    /// `Cut`, `InsertText`, the two deletes and `ToggleFormat` — never
-    /// set it. Everything else would otherwise have acted on the head
-    /// cell's first block, which is one cell of the rectangle, and
-    /// reported success; a caller drawing the selection needs to know
-    /// that the rectangle it was showing is gone.
     pub cells_collapsed: bool,
     /// A composition this call ended and rolled back instead of
     /// committing it, because a plugin's follow-up to the commit
-    /// ([`crate::document::Plugin::after_edit`]) was refused or failed. Set
-    /// too when a teammate's change ended the composition:
-    /// what the call took in stands, and the composed text is gone, as a
-    /// canceled composition leaves it.
-    /// `None` for every other call, and when the commit went through.
-    /// Boxed, as `table` is: it is rare, and every outcome would
-    /// otherwise be wider for it.
+    /// ([`crate::document::Plugin::after_edit`]) was refused or failed.
     pub composition_rolled_back: Option<Box<RolledBack>>,
 }
 
@@ -1453,10 +1127,6 @@ pub enum RolledBack {
 }
 
 /// What a table command did: which table, and which cells it touched.
-///
-/// One value rather than two fields, because they are one fact — a
-/// command reshapes at most one table — and because a caller that has
-/// the cells always wants to know which table they are in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableChange {
     /// The table.

@@ -1,19 +1,4 @@
 //! Grapheme and word boundaries on a block's text.
-//!
-//! Everything here works on one block's text (no markers) in *code point*
-//! offsets, which is what the model's positions are made of.
-//!
-//! An inline atom's sentinel (U+FFFC) counts as a **word of its own**, so
-//! a double click selects the whole citation and word-wise movement stops
-//! at its edges.
-//!
-//! An inline container's boundary tokens are U+FFFC too, and are not
-//! words. The engine hands these functions a block's text with each
-//! token written out first ([`crate::engine::stops`]): a token a press
-//! crosses as U+FFFD, a word boundary that is no word, and a token folded
-//! into the stop beside it as U+2060 WORD JOINER, which joins the words on
-//! its two sides as if it were not there
-//! (`docs/tickets/proseframe-inline-containers.md`, row 19).
 
 use crate::model::Range;
 use crate::model::atoms::SENTINEL;

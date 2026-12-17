@@ -12,49 +12,6 @@
 //! function names the one it came from. TipTap's StarterKit installs the
 //! plugin unchanged (`@tiptap/extensions` `Gapcursor`), and no node of
 //! its schema sets `allowGapCursor` (only `Details`, which is not here).
-//!
-//! # Where a gap position lives in the flat model
-//!
-//! The reference's gap cursor is a `ResolvedPos` **between blocks**: a
-//! position whose parent is not a textblock, at some depth of the tree.
-//! Here a block boundary is one position -- the marker of the block after
-//! it, or `len()` after the last block -- and that one number also names
-//! the text caret at the end of the block before (`selection.rs`, "Legal
-//! positions"). The **kind** tells them apart: `Selection::Gap` at a
-//! marker is the gap before that block, `Selection::Text` at the same
-//! number is the caret at the end of the block before. The gap before the
-//! first block is position 0, which no text caret may hold.
-//!
-//! One flat boundary stands for **several** tree positions, one per
-//! depth: between `hr` and `blockquote(hr)` the reference has "after the
-//! rule at the document's level" and "inside the quote before its rule",
-//! and `findGapCursorFrom` visits them in order, so the two are two gaps
-//! that a paragraph typed into lands in different parents. A gap here
-//! therefore carries the **depth** of its tree position beside the
-//! boundary (`positions_at` lists a boundary's positions in the
-//! reference's forward order: after the block before, level by level
-//! outwards to the deepest common ancestor, then inwards to before the
-//! block after). Every position is read on `Tree` as a
-//! `PmPos::Between`: the path of nodes down to the parent, and the
-//! index of the child the position stands before.
-//!
-//! # `closedBefore` / `closedAfter` on the chain model
-//!
-//! Both walk up from the position's depth. At a depth where the position
-//! is at its parent's start (end), the parent counts as closed when it is
-//! `isolating` (a table, a cell), else the walk goes on up; otherwise the
-//! sibling before (after) is followed down its last-child (first-child)
-//! spine: an atom block or an isolating node closes, a textblock does
-//! not. Reaching the document's start (end) closes. The tree's node kinds
-//! are the reference's: a quote and a list item descend, a list descends
-//! to its item, a table and a cell are isolating, a rule or an image
-//! block is an atom (`needsGap`), a textblock has inline content. Then
-//! `valid` asks the parent's `contentMatchAt(index).defaultType`: a
-//! paragraph for the document, a quote, a cell and an item (`paragraph
-//! block*`), so those are the parents that can hold a gap; a list
-//! (`listItem+`) and a table (`table_row+`) cannot. The row level the
-//! tree leaves out is never valid either (`(table_cell |
-//! table_header)*`), so skipping it changes no answer.
 
 use crate::model::tablemap::Axis;
 use crate::model::{Block, Result};
