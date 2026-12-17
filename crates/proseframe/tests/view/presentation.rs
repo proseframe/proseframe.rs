@@ -669,7 +669,8 @@ fn a_moved_node_lands_exactly_in_its_gap() {
     for (name, (blocks, views, (index, level, span), to, image_lands)) in cases {
         let mut host = host(blocks);
         for (type_name, insets) in views {
-            host.layout.set_node_view(*type_name, Rc::new(Card(*insets)));
+            host.layout
+                .set_node_view(*type_name, Rc::new(Card(*insets)));
         }
         host.prepare();
         let node = NodeRef {
