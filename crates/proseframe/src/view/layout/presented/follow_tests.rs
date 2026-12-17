@@ -16,7 +16,6 @@ pub(super) fn reference() -> bool {
     REFERENCE.with(Cell::get)
 }
 
-/// The reference: the following as it was written before.
 impl DocumentLayout {
     pub(super) fn follow_presentation_reference(&mut self, doc: &Document) {
         let index_of = |key: u64| self.slots.iter().position(|slot| slot.key == key);

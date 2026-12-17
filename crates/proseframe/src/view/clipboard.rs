@@ -3,14 +3,6 @@ use crate::model::Fragment;
 
 /// A paste a framework **delivered**, rather than one the view went and
 /// read.
-///
-/// The same flavors [`Pasteboard`] would have been asked for, in the same
-/// order of preference: the in-process fragment first (when
-/// [`token`](Self::token) is the one this editor's copy wrote), then
-/// [`html`](Self::html), then the text itself. A front end whose
-/// clipboard carries one flavor leaves `html` and `token` `None`, which
-/// is exactly what a `read_html` and a `read_token` answering `None`
-/// would have meant.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PastePayload {
     /// The plain text flavor.
@@ -34,20 +26,6 @@ impl PastePayload {
 
 /// The platform's pasteboard, for a platform that **lends** one: the
 /// pull option, and the shape a native toolkit has.
-///
-/// It is a trait rather than a pair of values because *when* each call
-/// happens is part of the behavior: the HTML flavor is read only when
-/// the in-process fragment missed (on macOS a trip through
-/// `NSPasteboard`), and a copy's text goes out before its HTML because a
-/// platform's text writer may clear the pasteboard first.
-///
-/// A framework that delivers the clipboard as an **event** has nothing
-/// to answer a `read_text` with outside that event, and cannot write
-/// from inside a handler at all. Such a front end does not implement
-/// this trait: it delivers [`crate::adapter::front_end::Event::Paste`],
-/// [`crate::adapter::front_end::Event::Copy`] and
-/// [`crate::adapter::front_end::Event::Cut`], which put the payload in and
-/// take the payload out while running the same sequence.
 pub trait Pasteboard {
     /// The plain text on the system clipboard, if any.
     fn read_text(&mut self) -> Option<String>;
@@ -58,9 +36,7 @@ pub trait Pasteboard {
     /// The token [`Pasteboard::write_text`] put beside the text on the
     /// clipboard, when the clipboard still holds what that write put
     /// there: `None` once anything else has written to it, and always on
-    /// a platform that cannot carry one. What a paste reuses this
-    /// editor's own copy by, so it must never answer a token for text
-    /// another program wrote.
+    /// a platform that cannot carry one.
     fn read_token(&mut self) -> Option<String>;
 
     /// Put plain text on the system clipboard, replacing what was there,
@@ -131,13 +107,7 @@ impl ClipboardCache {
 
     /// The payload to paste, given the token on the system clipboard
     /// ([`Pasteboard::read_token`]), its plain text and a way to read its
-    /// HTML flavor. The in-process fragment is pasted only when the
-    /// clipboard still holds the copy it was made with: its token and its
-    /// text.
-    ///
-    /// `None` means there is nothing on the pasteboard this surface can
-    /// take, and the command should run and do nothing rather than
-    /// paste an empty string.
+    /// HTML flavor.
     pub fn to_paste(
         &self,
         token: Option<&str>,

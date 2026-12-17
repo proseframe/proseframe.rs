@@ -25,10 +25,6 @@ pub struct MeasuredMark {
 /// [`Painter`], and what a drawing needs to know that the painter does
 /// not carry — the typography in force and this frame's annotations,
 /// already measured.
-///
-/// A `Canvas` is a [`Painter`] itself, forwarding every verb, so a
-/// drawing function written against `&mut dyn Painter` takes one as it
-/// is.
 #[derive(Debug)]
 pub struct Canvas<'a> {
     painter: &'a mut dyn Painter,
@@ -71,11 +67,6 @@ impl<'a> Canvas<'a> {
 
     /// This frame's range annotations of every kind an installed bundle
     /// draws, in document order, each with its rows.
-    ///
-    /// Only annotations that meet the exposed blocks are here, and only
-    /// rows of blocks already laid out: measuring anything more at paint
-    /// time could move blocks the frame has already placed. A dangling
-    /// annotation (one whose text was deleted) is never here.
     pub fn annotations(&self) -> &'a [MeasuredAnnotation] {
         self.annotations
     }
@@ -91,9 +82,7 @@ impl<'a> Canvas<'a> {
     /// The runs of marks named `name` in the blocks exposed this frame,
     /// in block order, each with its rows in document space: measured
     /// with each block's layout when the block was laid out, so a frame
-    /// measures none again. Only marks whose look is not plain
-    /// ([`crate::view::Look`]) are measured; a mark its look does not
-    /// show ([`crate::view::Look::when`]) is not here.
+    /// measures none again.
     pub fn marks_of(&self, name: &str) -> Vec<MeasuredMark> {
         let mut out = Vec::new();
         for (index, (bx, by), layout) in self.painter.exposed_blocks() {
@@ -126,8 +115,7 @@ impl<'a> Canvas<'a> {
     /// ([`Moment::row`](crate::view::reflow::Moment::row)) or any place
     /// ([`Moment::point`](crate::view::reflow::Moment::point)) of the page
     /// before or after the change is drawn now, to make a drawing of your
-    /// own follow the text. `None` while nothing moves, which is when the
-    /// layout's own geometry is where everything is drawn.
+    /// own follow the text.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn reflow(&self) -> Option<&crate::view::reflow::Moment> {

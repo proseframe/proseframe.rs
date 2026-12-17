@@ -7,9 +7,6 @@ use crate::view::theme::{Color, Theme};
 /// One thing a frame drew, in paint order: what a recording surface
 /// writes instead of pixels, for a test that reads a frame headless
 /// (`EditorView::draw_with` on GPUI, `TestHost::draw`).
-///
-/// Every coordinate is in the space the frame was drawn in: document
-/// space moved by the area's origin.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Drawn {
     /// A filled rectangle, bordered when `border_width` is not zero.
@@ -60,9 +57,7 @@ pub enum Drawn {
         /// them ([`crate::extension::shaper::StyledRun::ink`] over the runs
         /// the block was shaped from): `(character range in the block's
         /// laid-out text, ink)`, in order, with neighbors of the same ink
-        /// merged. A shaper that draws no glyphs (the monospace one) still
-        /// draws a block's text here, so this is where a test sees the color
-        /// an extension gave text ([`crate::extension::TextColors`]).
+        /// merged.
         inks: Vec<(StdRange<usize>, Color)>,
     },
     /// The shadow some of a block's glyphs cast.

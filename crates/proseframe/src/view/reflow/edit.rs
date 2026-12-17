@@ -14,11 +14,6 @@ use super::motion::{
 /// page after ([`Reflow::edit`]), as the motion matched them: what an
 /// extension maps a position of its own with (a mark it keeps, an anchor)
 /// to follow text the edit moved, across a paragraph split or join too.
-///
-/// A position is a character's (or a block marker's). Text the edit took
-/// out maps to nothing, and so does text of a block the motion never laid
-/// out (it was far from the viewport on both pages): the motion matches
-/// only the text it draws and the blocks the edit did not touch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EditMap {
     segments: Vec<Segment>,

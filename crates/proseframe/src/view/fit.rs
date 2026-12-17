@@ -1,64 +1,6 @@
 //! How a view takes its height: filling the box its host gives it, or
 //! fitting its content.
 //!
-//! A document editor fills its pane and scrolls inside it
-//! ([`Sizing::Fill`], the default). A note box, a comment field or a
-//! chat input is the other way round: the host gives it a width, and its
-//! height is what the content takes at that width
-//! ([`Sizing::FitContent`]), up to an optional maximum after which it
-//! stops growing and scrolls.
-//!
-//! # The height
-//!
-//! A fitted view is the typography's padding, the content, and the
-//! padding again. The content is every block laid out at the column the
-//! width gives, measured, not estimated: from the top of the first block
-//! to the bottom of the last one's box, without the gap a block leaves
-//! *after* itself (the gap between two blocks, not a margin under the
-//! last), as a table cell's height is. An empty document is one line
-//! tall, or as tall as its empty hint
-//! ([`crate::extension::layout::DocumentLayout::set_empty_hint`]).
-//!
-//! [`FitContent`]'s minimum and maximum clamp that whole height, padding
-//! included, as CSS's `min-height` and `max-height` clamp a box: the
-//! minimum wins when the two disagree. Past the maximum the view scrolls
-//! inside, as a filling view does, and keeps the caret in view.
-//!
-//! # A line clamp
-//!
-//! A note list or a comment thread shows each item's first few lines and
-//! offers the rest behind a control ("Show more"), as CSS's
-//! `-webkit-line-clamp` does. [`FitContent::line_clamp`] asks for that: the
-//! view is as tall as its first [`LineClamp::lines`] lines, and when that
-//! cuts anything off ([`Fitted::truncated`]) the last line shown ends in an
-//! ellipsis, cut short to keep [`LineClamp::trailing_room`] free at the end
-//! of the line for a control the host draws there ([`Fitted::last_line`]
-//! says where that line is). The rest stays laid out, at its place, and is
-//! not drawn.
-//!
-//! - **What a line is.** The lines are the rows of text down the
-//!   document, in reading order. Rows that stand side by side (a table's
-//!   cells) are one line, as tall as the tallest of them, and a block with
-//!   no rows of text (a rule, an image, a block an application draws)
-//!   is one line of its own height. Only a line that is a single row of
-//!   text takes the ellipsis; any other last line is shown whole.
-//! - **Where the cut falls.** On a glyph's edge, never inside a glyph or a
-//!   ligature, with the white space before it trimmed, so the ellipsis
-//!   follows the last word shown. When the whole row fits beside the room
-//!   (it ends its paragraph and more follows), the ellipsis follows the
-//!   row's text. The glyphs before the cut are the row's own, drawn from
-//!   the same shaping as without the clamp, so lifting the clamp moves none
-//!   of them.
-//! - **Easing it open or closed.** A host that animates "Show more" sets
-//!   [`LineClamp::transition`] for the frames in between: the view is then
-//!   as tall as its whole content (the host clips it as the reveal goes)
-//!   and draws the ellipsis, the cut line's rest and every line after at
-//!   the opacities it is given. At rest the transition is `None` and the
-//!   clamp is as above.
-//! - **Not for writing in.** The clamp draws; it does not edit. A caret on
-//!   a line past the clamp is not drawn, and a view clamped while it takes
-//!   input does not scroll to it. Lift the clamp while the view is edited.
-//!
 //! ```
 //! # #[cfg(feature = "internals")] {
 //! use proseframe::model::Document;
@@ -79,28 +21,6 @@
 //! assert!(last.end_x <= 300.0 - padding - 60.0);
 //! # }
 //! ```
-//!
-//! # Meant for short documents
-//!
-//! Every block is shaped before the first frame and kept shaped: there is
-//! no virtualization in this mode, because the height cannot be exact
-//! without it. A note of a few paragraphs costs what those paragraphs
-//! cost. A long document works, and is correct, but pays for shaping all
-//! of it on the first frame and keeps every block's layout in memory;
-//! fill the host instead for anything that is read by scrolling.
-//!
-//! # The calls
-//!
-//! - `measure` lays the document out at a width and answers the height,
-//!   drawing nothing: what a front end calls when its framework asks for
-//!   its size, and what a host calls to know how tall a note will be
-//!   before it is on screen ([`crate::adapter::front_end::Bound::measure`]).
-//! - a frame ([`crate::adapter::front_end::Bound::prepare`]) of a view
-//!   fitted with [`crate::adapter::front_end::FrontEnd::set_sizing`] lays
-//!   out every block, keeps the scroll inside the content, and
-//!   answers the height it fitted ([`crate::extension::frame::Prepared::fitted`]) and the
-//!   rectangle a host's own scroller should bring into view
-//!   ([`crate::extension::frame::Prepared::host_reveal`]).
 
 use crate::engine::Editor;
 use crate::view::layout::{BlockLayout, DocumentLayout, Place};
@@ -263,8 +183,7 @@ impl LineClamp {
 /// A line clamp in between at rest and lifted: the view is as tall as its
 /// whole content, and draws the parts the clamp changes at these
 /// opacities, each 0 to 1. At rest clamped they are 1, 0 and 0; lifted,
-/// 0, 1 and 1. Everything else (the lines before the last one shown, and
-/// that line up to the cut) is drawn whole throughout.
+/// 0, 1 and 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClampTransition {
     /// The ellipsis.
@@ -326,11 +245,8 @@ impl Fitted {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Settings {
-    /// The view's width, in pixels.
     pub width: f32,
-    /// The colors (baked into the shaped runs).
     pub theme: Theme,
-    /// Device pixels per logical pixel.
     pub scale: f32,
 }
 
@@ -360,17 +276,13 @@ pub(crate) fn settle(
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Column {
-    /// The view's width.
     pub width: f32,
-    /// The column's width ([`settle`]'s answer).
     pub content_width: f32,
 }
 
 pub(crate) struct Fit {
     pub fitted: Fitted,
-    /// How many blocks the fit laid out.
     pub laid_out: usize,
-    /// The clamp's cut, in document space, when it cut anything off.
     pub cut: Option<ClampCut>,
 }
 

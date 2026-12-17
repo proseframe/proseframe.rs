@@ -1,15 +1,6 @@
 //! Search highlights: every match of a find painted under the text, and
 //! the current one over the selection, so it reads as the current match
-//! whether or not the selection is on it. The view's half of
-//! [`crate::engine::search`] (prosemirror-search's decorations,
-//! `ProseMirror-search-match` and `ProseMirror-active-search-match`).
-//!
-//! The application owns the find: it computes the matches
-//! ([`crate::engine::search::find_all`]), decides which is current and how
-//! each looks, and hands them to the extension through its
-//! [`HighlightHandle`]; the extension only paints. Only the matches on
-//! screen are measured, so a page with thousands of matches costs what its
-//! visible ones cost.
+//! whether or not the selection is on it.
 //!
 //! ```
 //! use proseframe::view::search::{Highlight, MatchLook, SearchHighlights};
@@ -23,13 +14,6 @@
 //! ]);
 //! # let _ = extension;
 //! ```
-//!
-//! A highlight on an empty range where a drawn run stands (the range a
-//! match of drawn letters alone has,
-//! [`crate::engine::search::find_all_as_read`]) paints the run's box.
-//!
-//! Every front end paints it: the extension draws rectangles through the
-//! [`Painter`] vocabulary.
 
 use std::cell::RefCell;
 use std::rc::Rc;

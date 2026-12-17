@@ -21,10 +21,6 @@ use crate::view::theme::Theme;
 /// The parts of a view an edit touches: the engine, the layout cache,
 /// the interaction state, and the bookkeeping that follows every
 /// outcome.
-///
-/// They are separate fields rather than one borrowed view because the
-/// handlers hold several of them mutably at once, exactly as
-/// [`crate::extension::frame::Inputs`] does.
 #[derive(Debug)]
 pub struct Parts<'a> {
     /// The engine.
@@ -43,9 +39,7 @@ pub struct Parts<'a> {
     /// ([`Editor::set_time_ms`]) before anything else, so a change made
     /// for this event is grouped for undo by when it was made
     /// (prosemirror-state's `tr.time`, `Date.now()` when the transaction
-    /// is created). A view mounted on a shared [`crate::Document`]
-    /// ([`crate::adapter::front_end::Mount`]) passes the time its session
-    /// sampled for the call, so each call reads the clock once.
+    /// is created).
     pub now_ms: u64,
 }
 
@@ -64,8 +58,7 @@ impl<'a> Parts<'a> {
     /// Tell the engine the time of this event, and bring the layout up to
     /// date with whatever changed the document since the last event or
     /// frame (a host's edit, a merge), so the event is resolved against
-    /// the text as it stands. Every handler calls it first; calling it
-    /// again is harmless.
+    /// the text as it stands.
     pub fn stamp(&mut self) {
         self.editor.set_time_ms(self.now_ms);
         self.sync();
@@ -197,13 +190,6 @@ impl Posture {
 }
 
 /// What the adapter must do once a handler has returned.
-///
-/// Everything in it is the platform's: stopping an event, marking the
-/// view dirty, moving keyboard focus, asking for another frame. A
-/// reveal is *not* here — it is the view's own business and is recorded
-/// on [`Reveal`] as the callbacks pass through, and neither is the
-/// clipboard, which went out through [`Pasteboard`] at the point in the
-/// sequence where it belonged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Response {
@@ -248,27 +234,6 @@ impl Response {
 }
 
 /// Which pointer shape the view wants, right now.
-///
-/// A rule, and every term of it is the view's rather than any one
-/// framework's:
-///
-/// 1. the first extension with an opinion
-///    ([`Extension::cursor`]) wins, whatever the rest of the
-///    rule would have said;
-/// 2. else the column-resize cursor, while the view is editable and owns
-///    input, and the pointer is either dragging a table column edge or
-///    resting on one;
-/// 3. else the default of whoever owns input: the I-beam for the view,
-///    the arrow for the extensions, whose pointer does not select
-///    characters.
-///
-/// The pointer's position is not an argument because it is already in
-/// [`EditState`]: the hover is recorded as the pointer moves, which is
-/// also why a resize in progress and a hover over an edge give the same
-/// answer.
-///
-/// An adapter maps the [`CursorIcon`] onto its platform's cursors and
-/// sets it; that is all of the cursor that is a front end's.
 pub fn cursor(
     input: InputOwner,
     editable: bool,
@@ -290,10 +255,6 @@ pub fn cursor(
 
 /// The effects one frame's [`crate::extension::frame::prepare`] asked for, applied
 /// when the adapter paints that frame.
-///
-/// Not the same application as a handler's own: a redraw is not among
-/// them, because the frame they were asked for during is the one being
-/// painted.
 pub fn apply_prepared(effects: Effects, pasteboard: &mut dyn Pasteboard) -> Response {
     if let Some(text) = effects.clipboard() {
         pasteboard.write_text(text, None);
@@ -309,19 +270,6 @@ pub fn apply_prepared(effects: Effects, pasteboard: &mut dyn Pasteboard) -> Resp
 /// The view's input controller: the state one gesture carries across
 /// several events, and the sequencing of every key and pointer event
 /// over it.
-///
-/// What it owns is only what no other neutral module already holds: the
-/// gesture's last point, the autoscroll velocity, and where document
-/// `(0, 0)` sits in the adapter's window — which the pointer handlers
-/// need to put an event into document space, and which only the frame
-/// that painted knows. Click counts, the drag, the resize preview and
-/// the affinity are [`EditState`]; the composition is the engine's.
-///
-/// It also keeps the **failures** an event met: an engine or store
-/// error, which the view cannot show and must not swallow, for the
-/// adapter to report ([`Controller::take_failures`]). A refusal is not a
-/// failure: a command the engine declines changes nothing and is
-/// reported to nobody, as in ProseMirror.
 #[derive(Debug, Default)]
 pub struct Controller {
     origin: Option<(f32, f32)>,
@@ -355,9 +303,7 @@ impl Controller {
 
     /// The engine or store errors events met since the last call, oldest
     /// first: what an adapter reports to its host (GPUI's
-    /// `EditorEvent::Failed`), since the event itself was handled. A
-    /// failed edit leaves the document as the engine left it, and the
-    /// layout in step with it.
+    /// `EditorEvent::Failed`), since the event itself was handled.
     pub fn take_failures(&mut self) -> Vec<ModelError> {
         std::mem::take(&mut self.failures)
     }
@@ -366,7 +312,7 @@ impl Controller {
     /// the last call, oldest first ([`Outcome::Forward`]: a field's Undo
     /// and Redo, `crate::adapter::front_end::binding`): what an adapter announces to
     /// its host (GPUI's `EditorEvent::ForwardUndo`), which runs them on the
-    /// outer editor. The key that asked was handled and went no further.
+    /// outer editor.
     pub fn take_forwarded(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.forwarded)
     }
@@ -466,8 +412,7 @@ impl Controller {
     /// Where the view shows on screen, as the window `y` of its visible
     /// top and bottom, for an adapter whose view a host's scroller clips
     /// (a view fitted to its content inside a scrolled page): a gesture
-    /// autoscrolls near those edges. `None` (the default) is the view's
-    /// own viewport.
+    /// autoscrolls near those edges.
     pub fn set_visible(&mut self, visible: Option<(f32, f32)>) {
         self.visible = visible;
     }
@@ -736,12 +681,6 @@ impl Controller {
 
     /// One key press, from the extensions' first look to the engine's
     /// keymap.
-    ///
-    /// The adapter has already turned its platform keystroke into an
-    /// [`crate::engine::Keystroke`]; everything after that is here. What
-    /// `route` answers is one of the arms at the end: rows, pages, a
-    /// modified arrow, row edges, row-edge deletion, paste, and whatever
-    /// the keymap binds.
     pub fn key_down(
         &mut self,
         key: &Keystroke,
@@ -873,26 +812,6 @@ impl Controller {
 
     /// A paste the framework **delivered**, for a platform that does not
     /// lend a clipboard to read.
-    ///
-    /// Everything after the payload is the paste keystroke's own
-    /// sequence, run by [`Controller::key_down`]: the extensions see
-    /// `mod-v` first and may consume it; a read-only view, or one whose
-    /// extensions own input, refuses; the in-process fragment is
-    /// preferred when the payload carries the token of the copy it was
-    /// made with ([`PastePayload::token`]), then the payload's HTML, then
-    /// its text.
-    ///
-    /// The extensions **do** see it as the keystroke. Which key means
-    /// paste is the platform's business, but "an extension sees the
-    /// event before the view does" is the view's rule, and an extension
-    /// bound to `mod-v` has to behave the same under a front end whose
-    /// framework reads the clipboard for it and one whose does not.
-    ///
-    /// The second half of the answer is what the *adapter* must put on
-    /// the system clipboard: an extension may write to it while handling
-    /// the key, and a front end that cannot be written to from inside a
-    /// handler has to carry that out afterwards. `None` when nothing
-    /// asked.
     pub fn paste(
         &mut self,
         payload: PastePayload,
@@ -906,16 +825,6 @@ impl Controller {
 
     /// A copy the framework **requested**, for a platform that takes a
     /// payload rather than lending a clipboard to write to.
-    ///
-    /// The `mod-c` sequence, whole: the extensions first, then the
-    /// engine's own `Copy`. The [`Copied`] that comes back is what the
-    /// adapter puts on the system clipboard — the text, and the same
-    /// selection as HTML for the platforms that carry a second flavor.
-    /// A front end with one flavor drops `html` and should say so out
-    /// loud rather than silently.
-    ///
-    /// `None` means nothing was copied: an empty selection, a surface
-    /// that refuses, or a view that does not accept input.
     pub fn copy(
         &mut self,
         parts: Parts<'_>,
@@ -956,17 +865,6 @@ impl Controller {
     }
 
     /// A button press inside the view.
-    ///
-    /// The adapter has already focused itself: both input owners focus on
-    /// a press so keys arrive, and a read-only view focuses and dispatches
-    /// too — the extension sees the press, and the
-    /// [`Posture::accepts_input`] gate below is what keeps the character
-    /// selection from starting.
-    ///
-    /// A press on a selectable leaf (a rule, an image, an inline atom)
-    /// places a caret like any press; it is the **release** that selects
-    /// the leaf, if the press stayed a click ([`Controller::mouse_up`],
-    /// prosemirror-view's `MouseDown`).
     pub fn mouse_down(
         &mut self,
         input: PointerInput,
@@ -1022,10 +920,6 @@ impl Controller {
 
     /// A pointer move the view itself sees — over the element while
     /// hovering, and anywhere while a button it owns is down.
-    ///
-    /// The extensions are not dispatched to from here:
-    /// [`Controller::pointer_move_any`] is their move, because a
-    /// hover-leave happens where this one is no longer delivered.
     pub fn mouse_move(
         &mut self,
         input: PointerInput,
@@ -1143,12 +1037,6 @@ impl Controller {
     /// Every pointer move in the window, for the extensions. An
     /// element's own move listener only fires while it is hovered, which
     /// is right for the drag but not for a hover-leave.
-    ///
-    /// It is also where the view follows what the pointer is over among
-    /// the inline nodes, extensions or not
-    /// ([`crate::adapter::front_end::FrameState::inline_hover`]): a move that
-    /// changes it asks for a redraw when a view on either side of the
-    /// change paints state.
     pub fn pointer_move_any(
         &mut self,
         input: PointerInput,
@@ -1293,12 +1181,6 @@ impl Controller {
     }
 
     /// Input changed hands.
-    ///
-    /// Handing it to the extensions ends any drag and cancels any
-    /// composition in progress; the engine's selection is left as it is
-    /// (an extension sets or clears it). Taking it back resets the
-    /// interaction state and reveals the caret. The extensions are told
-    /// afterwards, by the caller.
     pub fn input_owner_changed(&mut self, input: InputOwner, mut parts: Parts<'_>) {
         parts.stamp();
         if input == InputOwner::Extensions {
@@ -1321,14 +1203,7 @@ impl Controller {
 
 /// Text arriving from the platform input method (typing, a dead key's
 /// composed character, an IME commit), optionally replacing a UTF-16
-/// range of the caret's block. Answers whether the view took it —
-/// `false` unless it accepts input, which is how a read-only view and
-/// extensions that own input disable typing — or the engine's or the
-/// store's error, when it took it and the edit failed. A refusal is
-/// taken and quiet.
-///
-/// The sequence, including the commit that closes a composition in two
-/// engine calls, is [`ime::insert_text`].
+/// range of the caret's block.
 ///
 /// # Errors
 ///
@@ -1395,14 +1270,6 @@ pub fn replace_and_mark(
 /// becomes ordinary text and the session closes. Answers whether there
 /// was a session to close.
 ///
-/// This is AppKit's `unmarkText`, which is defined as *accepting* the
-/// marked text, and the pair to read it against is
-/// [`replace_and_mark`]: marking the **empty** string is how an input
-/// method says it gave up and its text goes with it. Choosing the wrong
-/// one of the two fails silently — a candidate the user escaped out of
-/// stays in the paragraph — which is why they are not named as if they
-/// were opposites.
-///
 /// # Errors
 ///
 /// The engine's or the store's error ([`crate::model::ModelError`]).
@@ -1423,8 +1290,6 @@ pub fn accept_marked_text(mut parts: Parts<'_>) -> crate::model::Result<bool> {
 /// before its own goes in ([`ime::delete_surrounding`]): IBus and
 /// Wayland's `text-input-v3` correct text this way. The counts are
 /// characters (`text-input-v3` sends bytes, which its adapter converts).
-/// Answers whether the view took it, or the engine's or the store's
-/// error ([`insert_from_input`]).
 ///
 /// # Errors
 ///
@@ -1451,12 +1316,6 @@ pub fn delete_surrounding(
 #[cfg(feature = "internals")]
 /// An assistive technology set the selection: the anchor first, then the
 /// focus as an extension of it, so a collapsed request stays collapsed.
-/// The caret is revealed, as after any move: a selection a screen reader
-/// sets in text that is not laid out (a reader's say-all moves it as it
-/// reads) brings that text on screen, laid out, in the next frame.
-/// Mapping its text positions back to document positions is the
-/// adapter's, because the run nodes are the platform's. The error is the
-/// engine's or the store's ([`insert_from_input`]).
 ///
 /// # Errors
 ///
@@ -1493,15 +1352,6 @@ pub(crate) fn set_selection_from_a11y_at(
 }
 
 crate::model::pub_for_internals_item! {
-    /// An assistive technology replaced the selected text, as typing or
-    /// pasting it would (AccessKit's `ReplaceSelectedText`). Ignored unless
-    /// the view accepts input, as typing is: a read-only view and one whose
-    /// extensions own input take no edit from assistive technology either.
-    /// The error is the engine's or the store's ([`insert_from_input`]).
-    ///
-    /// # Errors
-    ///
-    /// The engine's or the store's error ([`crate::model::ModelError`]).
     pub fn replace_from_a11y(
         mut parts: Parts<'_>,
         accepts_input: bool,
@@ -1519,18 +1369,6 @@ crate::model::pub_for_internals_item! {
 }
 
 crate::model::pub_for_internals_item! {
-    /// An assistive technology set the editor's value (AccessKit's
-    /// `SetValue`, which is what macOS's `setAccessibilityValue:` and
-    /// Windows's `IValueProvider::SetValue` send): the whole text becomes
-    /// `text`, a paragraph per line, as a plain-text paste over everything
-    /// would leave it, with the caret at its end. An empty
-    /// value empties the document. One undo entry. Ignored unless the view
-    /// accepts input, as [`replace_from_a11y`] is. The error is the engine's
-    /// or the store's ([`insert_from_input`]).
-    ///
-    /// # Errors
-    ///
-    /// The engine's or the store's error ([`crate::model::ModelError`]).
     pub fn set_value_from_a11y(
         mut parts: Parts<'_>,
         accepts_input: bool,

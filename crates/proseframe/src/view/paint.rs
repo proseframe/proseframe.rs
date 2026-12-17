@@ -41,11 +41,7 @@ const BLUR_RING: [(f32, f32); 8] = [
 
 impl TextShadow {
     /// The copies of each glyph a front end that cannot blur draws in
-    /// its place: each one's offset from the glyph and its color. One copy
-    /// at [`Self::offset`] in [`Self::color`] for a shadow with no blur;
-    /// for a blurred one, a copy there and two rings of fainter copies
-    /// around it, half the blur out and the whole blur out, whose inks add
-    /// up to about the shadow's own where they all overlap.
+    /// its place: each one's offset from the glyph and its color.
     pub fn copies(&self) -> Vec<((f32, f32), Color)> {
         let (x, y) = self.offset;
         if self.blur < 0.5 {
@@ -121,10 +117,6 @@ impl Quad {
 }
 
 /// One thing a frame draws, in the order [`steps`] produces them.
-///
-/// `exposed` on the block steps is an index into the exposed-block list
-/// the call was given, not a document block index: the same slice the
-/// adapter is already holding.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// Everything up to the matching [`Step::EndLayer`] belongs in one
@@ -284,10 +276,7 @@ pub struct Decorations {
     /// The box of a selected **block atom** (a node selection of a rule
     /// or an image block: [`crate::engine::Selection::Node`]), when it is
     /// exposed. An atom block has no text, so `selection` has no row to
-    /// give it; this is what makes it read as selected. For a selected
-    /// container, the box around its blocks' boxes. `None` when the
-    /// selected node's view draws its selected look itself
-    /// ([`crate::extension::node::NodeView::draws_selection`]).
+    /// give it; this is what makes it read as selected.
     pub node_selection: Option<Rect>,
     /// The fill of `node_selection` when a node's view answers one for the
     /// selected node's blocks
@@ -308,8 +297,7 @@ pub struct Decorations {
     /// prosemirror-gapcursor's `style/gapcursor.css` draws its widget: a
     /// short line a little above the boundary between the two blocks, at
     /// the left edge of the gap's parent, sized by
-    /// [`crate::view::typography::GapCursorStyle`]. Drawn as the caret is (same
-    /// color, same blink, [`Step::Caret`]); never together with one.
+    /// [`crate::view::typography::GapCursorStyle`].
     pub gap_cursor: Option<Rect>,
     /// The atoms the selection covers, as `(block index, character
     /// offset)`.
@@ -335,10 +323,7 @@ pub struct Decorations {
     pub clamp: Option<ClampCut>,
     /// What the looks of the range annotations on screen draw
     /// ([`crate::extension::layout::DocumentLayout::set_annotation_look`]), in document
-    /// space: each one with the index of the block its row is in. A
-    /// block's washes are drawn with its own box, under the selection; its
-    /// lines over its text. A mark's look is its block's own
-    /// ([`crate::view::look::MarkedRun::strokes`]).
+    /// space: each one with the index of the block its row is in.
     pub strokes: Vec<(usize, Stroke)>,
     /// The shadows those looks cast, each with the index of the block whose
     /// glyphs cast it. A mark's shadow is its block's own.
@@ -529,10 +514,6 @@ pub struct Table {
 }
 
 /// The order of the whole frame, as one list.
-///
-/// `blocks` are the exposed blocks in paint order; `decorations` is
-/// everything else the view draws; `theme` and `typography` are the
-/// colors and the lengths it is drawn with.
 pub fn steps(
     blocks: &[ExposedBlock<'_>],
     decorations: &Decorations,
@@ -846,8 +827,7 @@ impl Part {
     /// Whether this part is the view's own drawing alone, so that it is
     /// the same whenever its steps and the frame it is drawn in are: no
     /// block renderer, inline view, node view or atom (an atom may be an
-    /// extension's view), whose drawing the view cannot compare. A slot
-    /// group is the extensions' to answer ([`Extension::repaints`]).
+    /// extension's view), whose drawing the view cannot compare.
     pub fn is_view_own(&self, steps: &[Step]) -> bool {
         fn own(step: &Step) -> bool {
             match step {
@@ -877,11 +857,7 @@ impl Part {
 
 /// The frame's paint as [`Part`]s, in order: every run of top-level steps
 /// between two [`Step::Layer`]s, and each layer's slot groups in their
-/// place. Painting the parts in order with
-/// [`draw_part`](crate::adapter::front_end::paint::draw_part) draws exactly
-/// what [`draw`](crate::adapter::front_end::paint::draw) draws from
-/// `steps`; a front end that keeps what each part drew can draw an
-/// unchanged part again from it.
+/// place.
 pub fn parts(steps: &[Step], extensions: &[Box<dyn Extension>]) -> Vec<Part> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -906,8 +882,7 @@ pub fn parts(steps: &[Step], extensions: &[Box<dyn Extension>]) -> Vec<Part> {
 /// What a front end lends the paint for one frame
 /// ([`draw`](crate::adapter::front_end::paint::draw)): the state the
 /// renderers, the views and the extensions are painted with, which no
-/// toolkit owns. [`crate::adapter::front_end::FrontEnd::paint_parts`]
-/// hands one over.
+/// toolkit owns.
 pub struct PaintParts<'a> {
     /// The extensions, in the order they were installed.
     pub extensions: &'a mut [Box<dyn Extension>],
@@ -959,10 +934,7 @@ pub fn over(over: Color, under: Color) -> Color {
 /// Where and how a host draws a node's image
 /// ([`crate::extension::layout::NodeImage`]): its top-left at `translate`, one
 /// uniform `scale` and a `rotate` (radians, clockwise) about its center,
-/// at `opacity`. Contents are never squashed or stretched, so there is no
-/// scale per axis. A front end draws what it can and refuses the rest
-/// ([`ImageTransform::check`]): it never approximates a rotation it cannot
-/// do.
+/// at `opacity`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageTransform {
     /// Where the image's top-left goes, in the front end's coordinates.
@@ -1009,9 +981,7 @@ impl ImageTransform {
 
     /// Whether a front end draws it: a finite place, a finite scale above
     /// 0 (and exactly 1 for one that cannot scale), no rotation for one
-    /// that cannot rotate. GPUI rotates and scales (the fork's
-    /// `Window::with_transformation`); egui scales but does not rotate
-    /// (`TSTransform`).
+    /// that cannot rotate.
     ///
     /// # Errors
     ///
@@ -1077,9 +1047,6 @@ fn shift(r: &Rect, bx: f32, by: f32) -> Rect {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The quote bar: at the block's left edge, inside the inset, as tall as
-    /// the rows, [`Typography::quote_bar_width`] of the block's text inset
-    /// wide.
     pub fn quote_bar(layout: &BlockLayout, bx: f32, by: f32, typography: &Typography) -> Rect {
         Rect::new(
             bx,
@@ -1091,10 +1058,6 @@ crate::model::pub_for_internals_item! {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The gap between a list marker and the text column, on the start
-    /// side: [`Typography::marker_gap`] of the block's text inset on that
-    /// side, the left in a left-to-right paragraph and the right in a
-    /// right-to-left one.
     pub fn marker_gap(layout: &BlockLayout, typography: &Typography) -> f32 {
         let inset = if layout.visual.rtl {
             layout.width - layout.text_x - layout.text_width
@@ -1106,9 +1069,6 @@ crate::model::pub_for_internals_item! {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The cell an inline atom's sentinel occupies, in document space, with
-    /// the block's origin at `(bx, by)`. `None` when the sentinel is not on
-    /// a row (an atom in a block that has not been shaped).
     pub fn atom_cell(layout: &BlockLayout, offset: usize, bx: f32, by: f32) -> Option<Rect> {
         let (row, x0, x1) = layout.atom_box(offset)?;
         Some(Rect::new(
@@ -1124,11 +1084,6 @@ crate::model::pub_for_internals_item! {
 /// box in [`Theme::chip_background`], inset vertically inside the cell,
 /// with the fallback text centered in it, all sized by
 /// [`crate::view::typography::ChipStyle`].
-///
-/// Clipping rather than eliding: the cell is a whole number of no-break
-/// spaces wide and the label is measured at a different size, so the two
-/// never agree exactly, and a chip that grew past its box would sit over
-/// the character beside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chip {
     /// The chip's box, in document space; also the clip for its label.
@@ -1176,11 +1131,6 @@ pub fn chip(
 
 /// Where a chip's label goes once the adapter has measured it: centered
 /// in the cell, never left of it.
-///
-/// Measure and paint the label in the **same family the layout measured
-/// the chip with** — the reading family, which the layout names in its
-/// `Shaper::shape_label` call — or the box and the text do not agree and
-/// the chip clips its own label.
 pub fn chip_label_origin(bounds: Rect, label_width: f32, line_height: f32) -> (f32, f32) {
     (
         bounds.x + (bounds.width - label_width).max(0.0) / 2.0,

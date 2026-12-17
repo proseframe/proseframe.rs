@@ -16,10 +16,6 @@ pub(crate) static NO_ATTRS: BTreeMap<String, AttrValue> = BTreeMap::new();
 /// The inline node a [`InlineNodeView`] is asked about: what it is, its
 /// attributes and its neighbors, as it stands when its block is laid out
 /// (and again, freshly read, when it is painted).
-///
-/// Nothing in it is view state: there is no caret, selection or hover
-/// here, because a token's width may not depend on them. Painting is
-/// handed the state beside it ([`InlineState`]).
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct InlineNodeInfo<'a> {
@@ -142,8 +138,6 @@ impl InlinePart {
 /// ([`InlineNodeView::paint_below`], [`InlineNodeView::paint_over`]) and
 /// read by an extension through
 /// [`crate::extension::Host::inline_state`].
-///
-/// Paint-only: none of it may change a token's room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InlineState {
@@ -155,8 +149,7 @@ pub struct InlineState {
     /// The child the caret is in or beside, by index: the first child, in
     /// order, whose positions or edges hold the caret (an atom child's
     /// edges are its sentinel's two sides, a nested node's its tokens'
-    /// outer sides). `None` while the caret is not inside, and in an empty
-    /// node.
+    /// outer sides).
     pub caret_child: Option<usize>,
     /// The node is node-selected ([`crate::engine::Selection::Node`] on
     /// its open token, or on an atom's sentinel).
@@ -205,10 +198,7 @@ pub struct InlineGeometry {
     /// them. An empty node with tokens of no room is one row, zero wide.
     pub rows: Vec<InlineRow>,
     /// The open token's room and the part its chrome takes (an atom's
-    /// sentinel's cell). An atom painted in the atoms' own step (through a
-    /// renderer, in a node's image, while text moves) has its sentinel's
-    /// offset in its block as [`TokenRoom::pos`]: that step has no
-    /// document to read the position from.
+    /// sentinel's cell).
     pub open: TokenRoom,
     /// The close token's (an atom's sentinel's cell again).
     pub close: TokenRoom,
@@ -259,12 +249,7 @@ impl InlineGeometry {
 /// What a pointer event is on ([`crate::extension::PointerEvent::inline`]),
 /// as positions in the document at the event: the innermost inline
 /// container under the pointer and the part of it, and the inline atom
-/// under it, if any. An atom standing in no container is a node of its
-/// own: its sentinel, with [`InlinePart::Open`].
-///
-/// A point is on a node when it is over a character cell of its tokens or
-/// content on a row: a token's room, a character, an atom's chip. A token
-/// with no room is never under the pointer.
+/// under it, if any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InlineHit {
@@ -329,21 +314,10 @@ impl InlineHover {
 /// ([`crate::extension::layout::DocumentLayout::set_inline_view`],
 /// [`crate::document::Feature::inline_view`]): an inline container
 /// type, or an inline atom family ([module docs](crate::extension::inline), "Atoms").
-///
-/// Every method has a default, so a view says only what it needs. A
-/// container type with no view gets no room for its tokens and paints
-/// nothing; an atom family with none is drawn as the view's default chip.
 pub trait InlineNodeView {
     /// The room a token asks for, in logical pixels: what its chrome
     /// needs. Asked once per layout of its block, from the node and its
-    /// neighbors, never from view state. Rounded **up** to whole
-    /// placeholders of the token's run font (an atom's, to the nearest,
-    /// at least one); never wider than a row. A negative or NaN answer
-    /// asks nothing.
-    ///
-    /// An atom is asked for [`TokenRole::Open`] only, and asks its
-    /// [`AtomInfo::default_width`] by default; a container token asks
-    /// nothing by default.
+    /// neighbors, never from view state.
     fn token_width(
         &self,
         node: &InlineNodeInfo<'_>,
@@ -371,15 +345,7 @@ pub trait InlineNodeView {
     /// Whether a row may break just after a token's room, as it may
     /// after a space: for chrome that ends in one, such as a `; ` between
     /// two references, so the text after it can start the next row as a
-    /// word after `; ` would. False by default: a room is glue on both
-    /// sides, and the row breaks before the node or not at all.
-    ///
-    /// The room's last placeholder is then shaped as a space, which every
-    /// line breaker breaks after; the room's width and its place stay as
-    /// they were. A close token stays kept with its content's last
-    /// character (it never starts a row); an open token that breaks
-    /// after is no longer kept with its content's first. Asked once per
-    /// layout, as the room is; a token with no room never breaks.
+    /// word after `; ` would.
     fn break_after(&self, _node: &InlineNodeInfo<'_>, _token: TokenRole) -> bool {
         false
     }
@@ -387,8 +353,7 @@ pub trait InlineNodeView {
     /// Whether the view draws a visible change while a collapsed caret is
     /// inside the node ([`InlineState::caret_inside`]), which makes a
     /// token with no room a press the reader can still see ([module
-    /// docs](crate::extension::inline), "Invisible stops"). False by default. A view that
-    /// answers true is held to it.
+    /// docs](crate::extension::inline), "Invisible stops"). False by default.
     fn shows_caret_inside(&self, _node: &InlineNodeInfo<'_>) -> bool {
         false
     }
@@ -396,20 +361,14 @@ pub trait InlineNodeView {
     /// What assistive technology should call the node, for a node that
     /// reads as one thing rather than as its characters (a citation, a
     /// mention): `Citation: Desmond 2016:45`. `None`, the default, for a
-    /// node that is just its text. Asked of `doc` as it stands (the name
-    /// may read the node's text), never of view state:
-    /// [`crate::extension::layout::DocumentLayout::inline_accessible_name`] asks
-    /// it for one node, `crate::adapter::front_end::a11y::named_inlines` for every
-    /// container a frame exposes, with where it is drawn.
+    /// node that is just its text.
     fn accessible_name(&self, _node: &InlineNodeInfo<'_>, _doc: &Document) -> Option<String> {
         None
     }
 
     /// What the node is to assistive technology, for a node its view
     /// names ([`Self::accessible_name`]); asked only of those.
-    /// [`InlineRole::Group`] by default. A front end exposes the node as
-    /// an element of this role and that name around the node's characters
-    /// ([`crate::extension::a11y::InlineA11yNode`]).
+    /// [`InlineRole::Group`] by default.
     fn accessible_role(&self, _node: &InlineNodeInfo<'_>, _doc: &Document) -> InlineRole {
         InlineRole::Group
     }
@@ -443,10 +402,7 @@ pub trait InlineNodeView {
     /// Which side of a token a press inside its room lands on, `x` in
     /// document space and `room` the token's room
     /// ([`crate::extension::layout::TokenRoom::room`]): inside the node or
-    /// outside it. By default the nearer edge, as a press on any
-    /// character: the left half of an open token's room is outside, the
-    /// right half inside, and the reverse for a close token. Asked of
-    /// container tokens with room only.
+    /// outside it.
     fn boundary_hit(
         &self,
         _node: &InlineNodeInfo<'_>,

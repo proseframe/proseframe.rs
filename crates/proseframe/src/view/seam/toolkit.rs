@@ -10,24 +10,6 @@ use crate::view::shaper::{MarkerInk, PaintGlyphs, Shaper};
 use crate::view::theme::Color;
 
 /// What a toolkit paints with: the verbs every frame is drawn in.
-///
-/// [`View::frame`](crate::adapter::front_end::View::frame) calls these in paint order, back to
-/// front, and every coordinate is in the toolkit's own space: the
-/// [`Area`]'s origin is already added, so a rectangle is where it lands
-/// in the window. Overlapping shapes are drawn in the order they come,
-/// later over earlier. Colors are straight (not premultiplied) and in the
-/// editor's color space ([`Color`]); convert each one as it arrives.
-///
-/// A clip and a part are scopes: what is drawn inside one is drawn
-/// through the surface their `paint` is handed, which may be another
-/// surface than the one called (a toolkit whose clips and layers are
-/// closures, as GPUI's are, hands one made inside its closure).
-///
-/// Every verb but [`Surface::native`] is required. A surface that cannot
-/// clip still answers [`Surface::clip`] by calling `paint` with itself
-/// (draw unclipped); one that keeps nothing between frames answers
-/// [`Surface::part`] the same way; one that cannot fade glyphs ignores
-/// [`Surface::set_opacity`].
 pub trait Surface {
     /// Fill `rect` with `color`, its corners rounded by `radius`.
     fn fill_rect(&mut self, rect: Rect, radius: f32, color: Color);
@@ -50,10 +32,7 @@ pub trait Surface {
     fn stroke_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color);
 
     /// Draw shaped text: a block's lines, a list marker, a label, or the
-    /// glyphs of text in motion ([`Glyphs`]). The glyphs were shaped by
-    /// the toolkit's own [`Shaper`]: take the line it made back out with
-    /// [`PaintGlyphs::downcast`] or [`MarkerInk::downcast`] and paint it
-    /// from that shaping, never shaping again.
+    /// glyphs of text in motion ([`Glyphs`]).
     fn draw_glyphs(&mut self, glyphs: Glyphs<'_>);
 
     /// Clip what `paint` draws to `rect`, inside any clip already in
@@ -64,26 +43,20 @@ pub trait Surface {
     /// with the surface to draw it on (inside a compositing layer of its
     /// own when the key says it is a layer), or do not call it and draw
     /// again what this surface drew for the same [`PartKey::key`] the last
-    /// time it painted it. A surface that lays out before it paints may
-    /// also decline a part it cannot paint yet: the view keeps the frame's
-    /// paint for the toolkit to paint later.
+    /// time it painted it.
     fn part(&mut self, part: PartKey, paint: &mut dyn FnMut(&mut dyn Surface));
 
     /// The opacity, 0 to 1, that the text and marker glyphs drawn from
     /// now on are drawn at ([`Glyphs::Text`], [`Glyphs::Marker`]): 1 but
     /// in a node the presentation dims or a block fading while text
-    /// moves. Rectangles, lines and labels arrive with their colors
-    /// already faded; the glyphs of text in motion carry their own
-    /// opacity. It is told before every glyph draw it applies to.
+    /// moves.
     fn set_opacity(&mut self, opacity: f32);
 
     /// The toolkit's own painter, for an extension, a renderer or a node
     /// view that paints with the toolkit itself rather than through the
     /// verbs above: what [`crate::extension::Painter::backend`] hands it,
     /// and what the toolkit's own accessor downcasts (on GPUI,
-    /// `GpuiPainter::from(painter)`). It paints in order with the verbs,
-    /// inside the clips and parts in effect. `None`, the default, for a
-    /// surface that has none.
+    /// `GpuiPainter::from(painter)`).
     fn native(&mut self) -> Option<&mut dyn Any> {
         None
     }
@@ -97,10 +70,7 @@ pub struct PartKey {
     /// surface that keeps what it drew for a key may draw that again
     /// instead of painting it: a run of the view's own drawing whose
     /// frame did not change, or an extension slot no extension in it
-    /// repaints ([`crate::extension::Extension::repaints`]). `None` for a
-    /// part drawn afresh every frame, and for every part while the view
-    /// does not name its parts
-    /// ([`ViewStyleMut::set_replay_unchanged`](crate::gpui::ViewStyleMut::set_replay_unchanged)).
+    /// repaints ([`crate::extension::Extension::repaints`]).
     pub key: Option<u64>,
     /// Whether the part is a compositing layer: shapes drawn in one batch,
     /// in one order, which keeps a block's panel under the boxes behind
@@ -134,9 +104,7 @@ pub struct GlyphPlace {
     pub line_height: f32,
     /// For a block's text, where the baseline is: `(glyph box top,
     /// ascent)`, the top of the glyph box below each row's top and the
-    /// baseline below that, which every front end draws the same. `None`
-    /// for a marker or a label: center the glyph box in the row, as the
-    /// shaper's metrics say.
+    /// baseline below that, which every front end draws the same.
     pub baseline: Option<(f32, f32)>,
 }
 
@@ -150,8 +118,7 @@ pub enum Glyphs<'a> {
     /// The shadow some of a block's glyphs cast, drawn just before its
     /// [`Glyphs::Text`]: the glyphs of `shadow.bytes` again, moved by each
     /// of [`TextShadow::copies`] and inked in its color (or blurred by
-    /// [`TextShadow::blur`], for a toolkit that can blur a glyph). A
-    /// toolkit that draws nothing for it shows the text without it.
+    /// [`TextShadow::blur`], for a toolkit that can blur a glyph).
     Shadow {
         /// The block, placed as for [`Glyphs::Text`].
         text: BlockText<'a>,
@@ -175,12 +142,7 @@ pub enum Glyphs<'a> {
     Label(Label<'a>),
     /// The glyphs of a line while text moves after a change of what is
     /// hidden, each at its own place and opacity
-    /// ([`crate::view::reflow`]). Only asked of a toolkit whose shaper
-    /// says it can ([`Shaper::paints_glyphs`]); every other one's hiding
-    /// and showing snaps. Each glyph's `x` is its origin and `y` its
-    /// baseline, already in the toolkit's space; its `color` is its ink
-    /// with its opacity applied. Draw each from `line`, where it is found
-    /// at [`GlyphDraw::at`](crate::view::reflow::GlyphDraw::at).
+    /// ([`crate::view::reflow`]).
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     Moving {
@@ -330,9 +292,6 @@ pub struct ClipContent {
 }
 
 /// The system clipboard, lent for one call.
-///
-/// The view decides what goes on it and which flavor wins on paste; the
-/// toolkit only reads and writes.
 pub trait Clipboard {
     /// What the clipboard holds, in the flavors `kinds` asks for. Read
     /// at most once per call, and only when a paste needs it.
@@ -456,9 +415,6 @@ impl Pointer {
     }
 }
 
-/// The pointer event an extension hears, as the toolkit's event at its
-/// window point: a move keeps its button only while it drags, and a press
-/// or a release keeps its click count.
 impl From<PointerInput> for Pointer {
     fn from(input: PointerInput) -> Pointer {
         Pointer {
@@ -586,10 +542,7 @@ pub struct Area {
     /// A still of the page rather than a live view. Off (the default),
     /// the frame fills the area with the theme's background and clips to
     /// it, centers the column in it and scrolls it, and steps a drag that
-    /// has left the view. On, the frame draws the page in document space,
-    /// the column's top-left at `origin` and unscrolled, with no
-    /// background, nothing stepped and the caret shown whatever its blink:
-    /// what a host that records or prints the page draws.
+    /// has left the view.
     pub still: bool,
 }
 

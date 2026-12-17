@@ -73,11 +73,7 @@ impl Blink {
 
     /// How long from `now_ms` until the next toggle, for an adapter
     /// scheduling the frame that draws it, with a millisecond of slack, so
-    /// the frame lands after the boundary rather than on it. `None` for a caret that does
-    /// not blink (a zero interval), which needs no frame at all; never
-    /// longer than [`Blink::LONGEST_WAIT`], so an interval too long to
-    /// mean anything (`Duration::MAX`) still makes a timer a platform can
-    /// set.
+    /// the frame lands after the boundary rather than on it.
     pub fn next_toggle(&self, now_ms: u64) -> Option<Duration> {
         if self.interval.is_zero() {
             return None;

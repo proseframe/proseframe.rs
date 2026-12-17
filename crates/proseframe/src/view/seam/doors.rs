@@ -56,10 +56,7 @@ impl Response {
 }
 
 /// One frame's accessibility snapshot: the runs and the selection, and
-/// what the editor's node says about itself. [`View::accessibility`](crate::adapter::front_end::View::accessibility)
-/// turns it into AccessKit nodes; a toolkit that builds its tree after
-/// the frame, away from the view, keeps [`Framed::accessible`] and calls
-/// [`Accessible::tree`](crate::adapter::front_end::Accessible::tree) itself.
+/// what the editor's node says about itself.
 #[derive(Clone, Debug)]
 pub struct Accessible {
     /// The runs, the named inlines over them, and the selection, in the
@@ -102,9 +99,7 @@ pub struct Framed {
 impl Framed {
     /// Whether to frame again before this frame is shown: a hosted
     /// element asked for more or less room while the toolkit laid it out
-    /// ([`Framed::nodes`]). Ask after hosting them, and if it answers
-    /// `true`, call [`View::frame`](crate::adapter::front_end::View::frame) again within the same draw: the
-    /// element then gets its room in the frame it asked in.
+    /// ([`Framed::nodes`]).
     pub fn again(&self) -> bool {
         self.again.is_pending()
     }

@@ -35,9 +35,7 @@ pub struct Pass {
 
 /// One frame of a motion, ready to paint ([`frame`]): the blocks at their
 /// places, the steps that draw them, and the glyphs of the text that
-/// moves. A front end paints it with [`paint()`], through a painter whose
-/// exposed blocks are [`ReflowFrame::blocks`], instead of the frame's own
-/// steps.
+/// moves.
 #[derive(Debug)]
 pub struct ReflowFrame {
     /// The motion at this frame, which an extension reads while it
@@ -64,16 +62,12 @@ pub struct ReflowFrame {
     /// The page's exposed nodes ([`crate::extension::frame::Prepared::nodes`])
     /// where the motion has them now (`frame_with_nodes`): each one's top
     /// moves with its first block that takes room and its bottom with its
-    /// last, and it is as opaque as the most opaque of its blocks. What a
-    /// [`Step::Node`] in [`ReflowFrame::passes`] indexes, and where a front
-    /// end hosts a node's live element while text moves. Empty from
-    /// [`frame`].
+    /// last, and it is as opaque as the most opaque of its blocks.
     pub nodes: Vec<ExposedNode>,
     /// The gaps the presentation opens ([`crate::extension::frame::Prepared::gaps`])
     /// where the motion has them now: each one's top moves with the block
     /// above it and its bottom with the block below, so an indicator drawn
-    /// in one rides with the flow. Empty from [`frame`] and
-    /// `frame_with_nodes`.
+    /// in one rides with the flow.
     pub gaps: Vec<(usize, Rect)>,
 }
 
@@ -443,9 +437,7 @@ fn rule_steps(rules: &[RunDecoration], origin: (f32, f32), theme: &Theme) -> Vec
 /// for a pass below full opacity, with the text of every block in pieces
 /// or fading drawn glyph by glyph ([`crate::adapter::front_end::Glyphs::Moving`]),
 /// and every renderer and extension painting it told the moment
-/// ([`crate::extension::Canvas::reflow`]). The steps' `exposed` indices
-/// name [`ReflowFrame::blocks`]. Answers whether anything drawn asked for
-/// another frame.
+/// ([`crate::extension::Canvas::reflow`]).
 pub fn paint(
     frame: &ReflowFrame,
     scene: Scene<'_>,

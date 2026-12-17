@@ -66,11 +66,7 @@ pub struct A11ySnapshot {
 impl A11ySnapshot {
     /// The text as a platform reads it from the runs: their values
     /// joined, a `\n` between blocks ([`crate::adapter::front_end::a11y`], "Line and
-    /// paragraph ends"). What a front end gives the editor's node as its
-    /// value while it is a text input: AccessKit derives a value from the
-    /// runs only for a single-line input (`accesskit_consumer`'s
-    /// `Node::write_value`), so a multiline one with none reads empty to
-    /// the platform's value attribute while its ranges read the text.
+    /// paragraph ends").
     pub fn text(&self) -> String {
         self.runs.iter().map(|run| run.value.as_str()).collect()
     }
@@ -83,23 +79,7 @@ impl Bound<'_> {
     /// placed at `origin`, the adapter's coordinates of document `(0, 0)`,
     /// and every other block's from its text alone, made once and kept
     /// until it changes ([`crate::adapter::front_end::a11y`], "Blocks that are not laid
-    /// out"). A front end calls it only while a screen reader is
-    /// connected: with none, no block's text is made.
-    ///
-    /// The selection is the first installed extension's reading position
-    /// when one has one
-    /// ([`crate::extension::Extension::accessible_selection`]), else
-    /// the one the input method is told about too
-    /// ([`crate::adapter::front_end::ImeQuery::Selected`]): the anchor
-    /// cell's text while a cell
-    /// selection is up.
-    ///
-    /// The text of a node the presentation collapses
-    /// ([`crate::view::presentation`]) stays in the runs, in reading order
-    /// between its neighbors, its bounds where the node is placed out of
-    /// the flow (at the place it collapsed to): a gesture's collapse is not
-    /// an edit. AccessKit has no property that says a node is being moved,
-    /// so nothing marks it.
+    /// out").
     pub fn a11y_snapshot(
         &mut self,
         blocks: &[(usize, (f32, f32), Rc<BlockLayout>)],

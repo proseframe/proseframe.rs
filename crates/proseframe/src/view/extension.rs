@@ -31,26 +31,13 @@ use crate::view::theme::{Color, Theme};
 use crate::view::typography::Typography;
 
 /// Who handles the pointer and the keys the extensions pass on.
-///
-/// Every pointer and key event reaches the installed extensions first,
-/// whoever owns input; this decides what happens to one they pass. It is
-/// the one switch an extension that takes over the gestures over a
-/// document needs (a custom selection model, a placement or drawing tool,
-/// a reading view with its own navigation), and it is separate from
-/// whether the view is editable: a view that is not editable types
-/// nothing whoever owns input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InputOwner {
     /// The view: typing and the keymap while the view is editable, pointer
     /// selection, the caret and the selection drawn, and the I-beam.
     #[default]
     View,
-    /// The extensions alone. The view types nothing, runs no keymap and
-    /// starts no pointer selection whatever an extension answers, and
-    /// draws no caret and no selection; the engine's selection may still
-    /// be set (so copy and assistive technology see it) and is simply not
-    /// drawn. The pointer is the arrow unless an extension asks for
-    /// another.
+    /// The extensions alone.
     Extensions,
 }
 
@@ -58,11 +45,7 @@ pub enum InputOwner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handled {
     /// The extension owns it: propagation stops, the view redraws, and
-    /// the view's own handling is skipped. This is how an extension
-    /// claims a key or a press while the view owns input — so claim one
-    /// only when it is yours: an extension that consumed every escape
-    /// would take it from the view's own uses of it, and one that
-    /// consumed every pointer move would end the view's drag selection.
+    /// the view's own handling is skipped.
     Consumed,
     /// Not the extension's: the next extension sees it, and then the view
     /// handles it if it owns input ([`InputOwner::View`]).
@@ -128,15 +111,6 @@ pub enum CursorIcon {
 /// the view routes the pointer to while it runs, whatever happens to the
 /// element it started on ([`Host::begin_gesture`], a front end's
 /// `begin_gesture`).
-///
-/// While it runs, every move and the release reach its owner, the
-/// extension that began it, through [`Extension::gesture`], wherever the
-/// pointer is; the view takes no press, makes no selection and shows the
-/// gesture's cursor; Escape reaches the owner as [`GestureEvent::Cancel`]
-/// before anything else; a wheel scrolls the page and the gesture goes on;
-/// and near the page's edges it autoscrolls as [`Gesture::autoscroll`]
-/// says, each step delivering a move at the same window point, so a target
-/// read from the pointer follows the page as it scrolls.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Gesture {
@@ -320,8 +294,7 @@ pub struct Frame {
     /// Time since the previous frame's prepaint; zero on the first frame.
     /// Measured on the front end's clock
     /// ([`crate::view::clock::Clock::now`]): the wall clock, unless the
-    /// host or a test gave the view another. Unclamped: an animation that
-    /// should not jump after a stall clamps it itself.
+    /// host or a test gave the view another.
     pub dt: Duration,
     /// Who handles the input the extensions pass on.
     pub input: InputOwner,
@@ -360,11 +333,6 @@ impl Frame {
 /// Side effects an extension asked the view for during a callback,
 /// applied by the view once the callback returns (the extension has no
 /// window or app context of its own).
-///
-/// The fields are private and the accessors below are the whole of the
-/// reading interface: applying them in the right order is
-/// the view's, not an adapter's, so nothing outside this crate
-/// needs to take them apart.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Effects {
     pub(crate) notify: bool,
@@ -557,8 +525,7 @@ impl<'a> Host<'a> {
     /// The position under a document-space point and the affinity a
     /// click there implies. Every point
     /// resolves: outside a row the nearest position on the nearest row,
-    /// which is what a drag wants. Use [`Host::row_at_point`] to tell a
-    /// point over the text from one in the margins.
+    /// which is what a drag wants.
     pub fn hit_test(&mut self, x: f32, y: f32) -> (usize, Affinity) {
         self.layout
             .hit_test(self.editor.document(), x, y, self.shaper)
@@ -608,10 +575,7 @@ impl<'a> Host<'a> {
 
     /// Where a caret at `end` stands, in document space: zero wide at the
     /// caret's x, as tall as its row's line, on the side of a line break
-    /// `affinity` names. The rectangle the view's own caret is centered on
-    /// (`Typography::caret` gives its width), for a caret of the host's own
-    /// at any position: another person's caret in a shared document, a
-    /// bookmark, a drop point. Lays out the block on demand.
+    /// `affinity` names.
     pub fn caret_rect(&mut self, end: crate::engine::drawn::TextEnd, affinity: Affinity) -> Rect {
         self.layout
             .bounds_for_caret_at(self.editor.document(), end, affinity, self.shaper)
@@ -619,11 +583,7 @@ impl<'a> Host<'a> {
 
     /// Where inline node `id` is, in document space: its rows, its tokens'
     /// rooms and its children's parts ([`crate::extension::inline::InlineGeometry`]),
-    /// for an inline container or an atom. Laid out on demand. `None` for
-    /// no node: a broken or missing instance, or one in a block hidden
-    /// whole. Add the painter's origin for the window, or an egui widget's
-    /// `origin()`, to anchor a popover ([`crate::extension::inline`],
-    /// "Anchoring a popover").
+    /// for an inline container or an atom. Laid out on demand.
     pub fn inline_geometry(
         &mut self,
         id: &crate::model::InstanceId,
@@ -662,10 +622,7 @@ impl<'a> Host<'a> {
     /// The row a caret on `row` moves to going up or down, the caret's
     /// own step (`DocumentLayout::adjacent_row`): wrapped rows count,
     /// blocks hidden whole are passed over, a table is entered and left
-    /// in the column under `goal_x` (document space). `None` at the top
-    /// or bottom of the document. For an extension that moves a target of
-    /// its own a line at a time; off-screen blocks are laid out on demand,
-    /// so the rows are the real ones wherever they are.
+    /// in the column under `goal_x` (document space).
     pub fn adjacent_row(&mut self, row: RowRef, up: bool, goal_x: f32) -> Option<RowRef> {
         self.layout
             .adjacent_row(self.editor.document(), row, up, goal_x, self.shaper)
@@ -682,9 +639,7 @@ impl<'a> Host<'a> {
     /// ([`crate::engine::hidden::Placeholder`]) over `region`, document
     /// space, among the blocks already laid out (nothing is measured):
     /// what an extension paints a fold marker or a toggle into and takes
-    /// clicks on. In `prepaint`, pass [`Frame::viewport`]; at a pointer
-    /// event, [`Host::viewport`]. The frame hands the same list to the
-    /// adapter ([`crate::extension::frame::Prepared::placeholders`]).
+    /// clicks on.
     pub fn placeholders(&mut self, region: Rect) -> Vec<crate::view::layout::PlaceholderBox> {
         self.layout
             .placeholders_in(region.y..region.y + region.height)
@@ -693,12 +648,7 @@ impl<'a> Host<'a> {
     /// The header rooms of the parts of blocks ([`BlockParts`]) over
     /// `region`, document space, among the blocks already laid out (nothing
     /// is measured): what an extension paints a part's header into and
-    /// takes clicks on. In `prepaint`, pass [`Frame::viewport`]; at a
-    /// pointer event, [`Host::viewport`].
-    ///
-    /// The room reads nothing to assistive technology, which reads the
-    /// block as one paragraph of its stored text. An extension that paints
-    /// a header here exposes it to assistive technology itself.
+    /// takes clicks on.
     pub fn headers(&mut self, region: Rect) -> Vec<crate::view::layout::HeaderBox> {
         self.layout.headers_in(region.y..region.y + region.height)
     }
@@ -763,8 +713,7 @@ impl<'a> Host<'a> {
     /// Run an engine command, bringing the layout up to date with it as
     /// the view does, and after the callback, as after a command of its
     /// own, the caret is revealed, its blink restarts and a change drops
-    /// the goal column. The engine's configuration decides what is
-    /// allowed, whoever owns input.
+    /// the goal column.
     ///
     /// # Errors
     ///
@@ -811,8 +760,7 @@ impl<'a> Host<'a> {
     /// What the application's hidden text answers changed (as
     /// [`crate::document::Edit::redraw`] says from code): what an extension calls after
     /// its click on a placeholder folded or unfolded what a provider
-    /// reads. The layout takes the new answer in now, and the view
-    /// redraws.
+    /// reads.
     pub fn rehide(&mut self) {
         self.editor.rehide();
         self.layout.sync(self.editor.document());
@@ -823,9 +771,7 @@ impl<'a> Host<'a> {
     /// Begin a gesture this extension owns ([`Gesture`]): from now until
     /// the release, Escape or [`Host::end_gesture`], the pointer's moves
     /// and its release reach this extension's [`Extension::gesture`]
-    /// wherever they are, and the view stands aside. Call it from an input
-    /// callback (`mouse_down`, `mouse_move`, `key_down`); the view takes
-    /// focus, so Escape arrives. A gesture already running is replaced.
+    /// wherever they are, and the view stands aside.
     pub fn begin_gesture(&mut self, gesture: Gesture) {
         self.effects.gesture = Some(GestureChange::Begin {
             owner: None,
@@ -865,16 +811,7 @@ impl<'a> Host<'a> {
 
     /// Ask the next prepaint to scroll a range into view — the same
     /// reveal, with the same margin, that the view runs for its own caret
-    /// after a command (`layout::scroll_to_reveal`). The range is revealed as one
-    /// rectangle (the union of its glyph boxes), so pass the part that
-    /// moved rather than a whole grown selection if only its edge should
-    /// come on screen.
-    ///
-    /// For an extension that owns its own moving target — a selection of
-    /// its own, a search match, a bookmark — this is the only way to
-    /// scroll: the view keeps scrolling to itself. Ask on a *keyboard*
-    /// move; a hover that scrolled the page under the pointer would be a
-    /// trap.
+    /// after a command (`layout::scroll_to_reveal`).
     pub fn reveal_range(&mut self, range: Range) {
         self.effects.reveal = Some(range);
         self.effects.notify = true;
@@ -883,16 +820,6 @@ impl<'a> Host<'a> {
 
 /// What everything is painted onto: the frame's facts, the blocks
 /// exposed this frame, and the drawing an adapter's surface can do.
-///
-/// A renderer and an extension both draw through this and
-/// nothing else, so none of them names a window system. Rectangles are
-/// in **document space** (x from the content column's left edge, y from
-/// the top of the first block); the implementation puts them on screen.
-///
-/// An extension that needs more than the vocabulary below — a path, a
-/// shader, its own shaped text — reaches its backend through
-/// [`Painter::backend`] and is then a GPUI (or whatever) extension. On a
-/// GPUI view that is `GpuiPainter::from(painter)`.
 pub trait Painter {
     /// The frame being painted.
     fn frame(&self) -> &Frame;
@@ -902,9 +829,6 @@ pub trait Painter {
 
     /// The blocks exposed this frame (viewport plus overscan): index,
     /// **document-space** origin, layout. Painting is culled to these.
-    ///
-    /// Document space, like every other rectangle here: add
-    /// [`Painter::origin`] for the window.
     fn exposed_blocks(&self) -> &[(usize, (f32, f32), Rc<BlockLayout>)];
 
     /// Keep animating: the view schedules another frame after this one.
@@ -935,59 +859,15 @@ pub trait Painter {
     /// draws it: what a renderer or an extension asks before it decides
     /// how wide a box around a label is, or where a right-aligned label
     /// starts.
-    ///
-    /// An adapter implements this beside `draw_label`, which already
-    /// shapes the text it is given; a recording double in a test answers
-    /// with whatever stand-in width its assertions expect.
     fn measure_label(&self, text: &str, family: &str, size: f32) -> f32;
 
     /// Stroke the open polyline through `points`, `width` pixels thick,
     /// in `color`.
-    ///
-    /// The points are **document space and logical pixels**, the same
-    /// space and the same units as [`Painter::fill_rect`]'s rectangle;
-    /// the implementation puts them on screen, and nothing here is
-    /// snapped to the pixel grid, because the rectangle verbs are not
-    /// snapped either. `width` is the full thickness, centered on the
-    /// line, so a `width` of 1 straddles a coordinate rather than
-    /// filling the pixel below it.
-    ///
-    /// **Caps are butt** (the stroke stops at the first and last point)
-    /// and **joins are miter, clamped**: past a miter length of
-    /// [`MITER_LIMIT`] stroke widths the corner is cut off instead of
-    /// spiking. Every back end in this repository does this natively,
-    /// within a fraction of a pixel of the others — epaint's threshold
-    /// is a right angle rather than a number it is told, so a corner
-    /// sharper than 90° may be cut there and mitered by lyon and
-    /// tiny-skia for a few more degrees. At the hairline widths a
-    /// decoration is drawn in the difference is under a pixel; a thick
-    /// line with a very sharp corner is the case where it shows.
-    ///
-    /// Nothing is drawn for fewer than two points, a non-positive or
-    /// non-finite `width`, a fully transparent `color`, or a point that
-    /// is not finite — see [`polyline_is_drawable`], which is the rule
-    /// itself and what every implementation asks. Repeated points are
-    /// allowed and draw nothing extra.
-    ///
-    /// There is deliberately **no `fill_path`** beside this. A filled
-    /// path is one call in lyon (GPUI) and in tiny-skia, but epaint
-    /// tessellates a filled path as a *convex* polygon and draws a
-    /// concave one wrongly rather than refusing it — a silent,
-    /// per-back-end difference in what an extension gets, which is the
-    /// failure this trait is trying not to have. When a back end that
-    /// fills concave paths honestly is wanted, it can be added then.
     fn stroke_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color);
 
     /// A handle on the adapter's own painting context: the escape hatch
     /// for an extension that draws what the vocabulary above has no word
-    /// for. What comes back is the adapter's to interpret, and an
-    /// extension reaches it through whatever the adapter offers — on a
-    /// GPUI view, `GpuiPainter::from(painter)`, never a downcast of its
-    /// own. An adapter whose painter borrows its window (GPUI's does)
-    /// cannot put that painter behind `dyn Any`, which is `'static`,
-    /// without erasing the borrow's lifetime; it should hand out a
-    /// private type instead, so that its own accessor is the only
-    /// downcast there is.
+    /// for.
     fn backend(&mut self) -> &mut dyn Any;
 
     /// The document-space viewport rectangle.
@@ -1003,10 +883,7 @@ pub trait Painter {
     /// How opaque what is drawn through this painter ends up, 0..1: 1 but
     /// while a node the presentation dims is painted
     /// ([`crate::view::presentation`]), or a block that fades during a
-    /// motion of hiding and showing. What goes through the verbs above is
-    /// faded for you; a renderer that draws with its own backend
-    /// ([`Painter::backend`]) multiplies its own ink by this to fade with
-    /// the block.
+    /// motion of hiding and showing.
     fn opacity(&self) -> f32 {
         1.0
     }
@@ -1014,8 +891,7 @@ pub trait Painter {
     /// The motion of hiding and showing this frame paints, while text
     /// moves ([`crate::view::reflow`]): where every glyph, block and
     /// place of either page is at this moment. `None` while nothing
-    /// moves. An extension reads it from its [`Canvas`]
-    /// ([`Canvas::reflow`]).
+    /// moves.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     fn reflow(&self) -> Option<&crate::view::reflow::Moment> {
@@ -1043,22 +919,11 @@ impl std::fmt::Debug for dyn Painter + '_ {
 /// How long a miter may get before [`Painter::stroke_polyline`] cuts the
 /// corner off, as a multiple of the stroke's width — the SVG sense of
 /// the word, so 1 is a corner no longer than the line is thick.
-///
-/// 1.5 is a little past the miter of a right angle (√2 ≈ 1.414), which
-/// is where epaint switches to a cut of its own and the only threshold
-/// this repository's three back ends can be brought near to agreeing on.
-/// An adapter passes this to its stroker rather than taking the
-/// stroker's default, which is 4 in both lyon and tiny-skia.
 pub const MITER_LIMIT: f32 = 1.5;
 
 /// Whether [`Painter::stroke_polyline`] draws anything at all: the rule
 /// for the degenerate cases, in one place, so that three back ends
 /// cannot disagree about which of them draw nothing.
-///
-/// A polyline is drawn when it has two or more points, all of them
-/// finite, a finite positive width and a color that is not fully
-/// transparent. Anything else draws nothing — never half a line, and
-/// never a panic.
 pub fn polyline_is_drawable(points: &[(f32, f32)], width: f32, color: Color) -> bool {
     points.len() >= 2
         && width.is_finite()
@@ -1132,16 +997,9 @@ pub struct AtomInfo<'a> {
     /// The width that was **asked for**: what [`InlineRenderer::measure`]
     /// answered, before it was rounded to a whole number of no-break
     /// spaces. At measure time — where nothing has been asked yet — it is
-    /// [`Self::default_width`]. The box a renderer is given at paint
-    /// time is the rounded width, not this one.
+    /// [`Self::default_width`].
     pub requested_width: f32,
-    /// Whether the selection covers the atom's one position. Always
-    /// false at [`InlineRenderer::measure`] time, where there is no
-    /// selection to speak of and a width must not depend on one; true at
-    /// [`InlineRenderer::paint`] time when the atom is selected, so a
-    /// renderer can show it. The default chip blends the selection
-    /// color into itself, because the selection quad is painted *under*
-    /// the text and an opaque chip would hide it.
+    /// Whether the selection covers the atom's one position.
     pub selected: bool,
     /// The typography in force, at measure time and at paint time alike:
     /// the family a renderer sets its label in is `typography.family`,
@@ -1152,14 +1010,6 @@ pub struct AtomInfo<'a> {
 
 /// Measures one line of text the way [`Painter::draw_label`] sets it:
 /// what a renderer asks before it answers how wide or how tall it is.
-///
-/// Handed to [`InlineRenderer::measure`] and [`BlockRenderer::measure`]
-/// by the layout, which measures with the same text system that will
-/// draw. At paint time the same question is
-/// [`Painter::measure_label`].
-///
-/// Every [`Shaper`] is one, so a test can hand a renderer the
-/// monospace shaper directly.
 pub trait MeasureText {
     /// The advance width of `text` set as one line in `family` at `size`
     /// pixels.
@@ -1188,52 +1038,11 @@ impl MeasureText for ShaperText<'_> {
 /// ([`crate::document::Feature::inline_renderer`],
 /// [`DocumentLayout::set_inline_renderer`]).
 ///
-/// # How the sentinel gets its width
-///
-/// An atom is one character in the text — [`crate::model::atoms::SENTINEL`],
-/// U+FFFC — and the per-character x positions the whole view is built on
-/// are one entry per code point. So the atom has to be *that character*
-/// wide, and it is: before shaping, the layout replaces each sentinel
-/// with a run of U+00A0 NO-BREAK SPACEs whose shaped width comes nearest
-/// the measured one, shapes once, and maps the placeholder's glyphs back
-/// onto the single sentinel position. Wrapping stays the shaper's, `xs`
-/// stays one entry per code point, and hit testing, selection rectangles,
-/// the caret and the accessibility tree are unchanged.
-///
-/// What that costs is stated where it happens
-/// ([`crate::extension::layout::DocumentLayout`]): the box is a whole number of
-/// no-break spaces wide, so it can be up to half one out from what
-/// [`Self::measure`] asked for. A no-break space is UAX #14 **glue**, so a
-/// row never ends *inside* the run and the atom always keeps its whole
-/// box — but SP GL does permit a break, so a wrap does fall beside an
-/// atom that follows a space, which is where it should fall. An atom
-/// with no break opportunity in front of it that cannot fit the column
-/// runs over the end of the row rather than being cut in half.
-///
-/// # Painting
-///
-/// The renderer paints into the box `xs[i]..xs[i + 1]` on the row the
-/// sentinel is drawn on — exactly the space its placeholder took, so
-/// nothing it draws moves a glyph. With no renderer registered the view
-/// draws a rounded chip with the atom's fallback text in it, clipped to
-/// the box.
-///
-/// [`crate::extension::inline::InlineNodeView`] is the general form of this
-/// trait, for inline containers and atoms alike: room for a token, drawing
-/// under and over the text with the node's state and geometry, what the
-/// pointer is on. A renderer is a compatibility shim over it for this
-/// release, to be deprecated in the next: the view measures and paints a
-/// registered renderer through an inline node view that calls it, with the
-/// same facts in the same box. A family with both keeps its view.
-///
 /// [`DocumentLayout::set_inline_renderer`]: crate::extension::layout::DocumentLayout::set_inline_renderer
 pub trait InlineRenderer {
     /// The width to reserve for the atom, in document pixels. Called
     /// once per layout of the block it is in, and must be a pure
-    /// function of `atom` and of what `text` measures. `text` measures
-    /// a label with the text system that will draw it, so a width can
-    /// come from the label rather than from a guess. The default keeps
-    /// the view's own chip width.
+    /// function of `atom` and of what `text` measures.
     fn measure(&self, atom: &AtomInfo<'_>, _text: &dyn MeasureText) -> f32 {
         atom.default_width
     }
@@ -1241,9 +1050,7 @@ pub trait InlineRenderer {
     /// Draw the atom. `bounds` is its box in **document space**: the
     /// sentinel's cell on its row, `x` the left edge of the character,
     /// `height` the row's line height, which is what the painter's own
-    /// shapes take. Called once per exposed atom per frame, over the
-    /// block's text. A label is measured with
-    /// [`Painter::measure_label`] and set in `atom.typography`'s family.
+    /// shapes take.
     fn paint(&self, atom: &AtomInfo<'_>, bounds: Rect, painter: &mut dyn Painter);
 }
 
@@ -1258,39 +1065,11 @@ impl std::fmt::Debug for dyn InlineRenderer + '_ {
 /// [`DocumentLayout::set_block_renderer`]) — not by the enum, so a host
 /// can claim a block type this crate has never heard of.
 ///
-/// The view still shapes the block's text (hit testing, selection,
-/// scrolling and the accessibility tree keep working exactly as for any
-/// other block) and still paints it, unless [`paints_text`] says the
-/// renderer does. What the renderer replaces is the view's own block
-/// decoration: a claimed block gets no quote bar, no list marker and no
-/// code panel. The text stays at the top of the box (`style.gap_before`
-/// below it), so extra height asked for in [`measure`] is space below it.
-///
-/// [`crate::extension::node::NodeView`] is the general form of this trait, for
-/// containers and blocks alike: room on every side of a node's text,
-/// drawing under and over it, and a front end's live elements in it. A
-/// renderer's extra height is a block node's bottom inset there, and its
-/// drawing the node view's `paint`. `BlockRenderer` is kept beside it for
-/// this release and is to be deprecated in the next. A block type may
-/// have both: the renderer draws the block's box, the node view the frame
-/// around it.
-///
-/// [`paints_text`]: BlockRenderer::paints_text
-/// [`measure`]: BlockRenderer::measure
 /// [`DocumentLayout::set_block_renderer`]: crate::extension::layout::DocumentLayout::set_block_renderer
 pub trait BlockRenderer {
     /// The height to reserve for the block in document pixels, gaps
     /// included, so the layout can place the blocks after it without
-    /// measuring anything else. Called once per layout of the block —
-    /// on a width change, a typography change or an edit inside it — and
-    /// must be a pure function of `block` and of what `text` measures,
-    /// which is the text system that will draw. The default keeps the
-    /// view's own height.
-    ///
-    /// An answer above 100,000 px is taken as 100,000 px, and a negative
-    /// or NaN one as zero: the attributes it is computed from may be a
-    /// peer's or a paste's, and positions below a taller block lose
-    /// their precision.
+    /// measuring anything else.
     fn measure(&self, block: &BlockInfo<'_>, _text: &dyn MeasureText) -> f32 {
         block.default_height
     }
@@ -1298,10 +1077,7 @@ pub trait BlockRenderer {
     /// Draw the block. `bounds` is its whole box in **document space**
     /// (x from the content column's left edge, `width` the column width,
     /// `height` what [`measure`](BlockRenderer::measure) returned),
-    /// which is what the painter's own shapes take. Called under the
-    /// text, under the selection and under every extension layer, once
-    /// per exposed block per frame, inside the view's content mask. A
-    /// label is measured with [`Painter::measure_label`].
+    /// which is what the painter's own shapes take.
     fn paint(&self, block: &BlockInfo<'_>, bounds: Rect, painter: &mut dyn Painter);
 
     /// Whether the view still paints the block's glyphs over the

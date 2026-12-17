@@ -3,58 +3,6 @@
 //! and Cmd/Ctrl-Shift-↑/↓ to move it by keyboard. Opt-in: nothing of it
 //! runs until a host installs [`BlockDrag`].
 //!
-//! # What is whose
-//!
-//! As every node drag in this crate, the look is the host's
-//! (`docs/tickets/proseframe-node-views.md`, "Drag presentation belongs to
-//! the host"). This module is the behavior, the same on every front end:
-//!
-//! - **Which block a handle is for.** The pointer's block's node: a block
-//!   at the top level, a container whole (a quote, a table, a host's
-//!   container), and a list item at any depth with what is nested under it
-//!   (`handle_node_at`). Over a block of a multi-block selection the
-//!   handle carries the whole selection.
-//!   [`BlockDragRules::handles`] lets a host leave a node without one (a
-//!   node that has a grip of its own).
-//! - **Where the handle is.** In the gutter just left of the node: its
-//!   right edge [`BlockDragTuning::handle_gap_px`] left of the node's own
-//!   left edge (a list item's marker included), centered on its first line
-//!   ([`Hover::handle`], document space).
-//! - **The gesture.** A press on the handle begins a gesture
-//!   ([`Host::begin_gesture`]); past [`BlockDragTuning::threshold_px`] the
-//!   run is lifted: collapsed where it stood, with room its size open
-//!   there, so nothing moves. Each move asks for the place under the run's
-//!   left edge ([`Host::boundary_at`], so moving right nests it into a
-//!   quote or a list item, moving left takes it out) and opens room there,
-//!   one gap per node ([`GapHeight::Node`]): the blocks move aside to show
-//!   the landing. No line. A place the run may not go
-//!   (the move is refused, or [`BlockDragRules::allows`] says no)
-//!   shows the page as it was: the room goes back home, and a release
-//!   there sends it home. A press with no drag selects the run.
-//! - **Release.** The run settles onto its landing ([`Settling`]), then a
-//!   front end commits ([`BlockDragState::finish`]): one
-//!   [`Command::MoveNodes`] and the presentation cleared in the same
-//!   update, so nothing visible changes (the landing is exact,
-//!   [`crate::view::presentation`]). Escape or a release off the page
-//!   flies it home. One undo step.
-//! - **Keyboard.** [`BlockDragTuning`]'s keys move the selection's run one
-//!   step: the run is presented at
-//!   its new place at once, the blocks it passes slide on the reflow
-//!   motion, and its image travels there on the same curve and time
-//!   ([`BlockDragTuning::rearrange_ms`]). A text selection keeps its place
-//!   in the moved text.
-//! - **Reduced motion** ([`Host::reduced_motion`]): every step is instant.
-//! - **Screen readers.** A lifted node is collapsed, not moved: it is read
-//!   where it stood until the drop. What happened is said in words
-//!   ([`BlockDragState::announcements`]) for a front end to announce.
-//!
-//! A front end draws [`BlockDragState::hover`]'s handle and the lifted
-//! run's images ([`crate::extension::layout::NodeImage`]) at the poses
-//! [`Held::pose`] and [`Settling::pose`] give, and calls
-//! [`BlockDragState::finish`] when [`Settling::arrived`] and the flow has
-//! settled. The GPUI front end's `proseframe::gpui::block_drag` does all of
-//! it with a look the host can tune or replace.
-//!
 //! # Attribution
 //!
 //! The behavior follows TipTap's DragHandle extension (a handle placed
@@ -580,9 +528,7 @@ impl BlockDragState {
 
     /// The run has landed (or a press came while it settled): the move
     /// to commit and the selection to put after it, with the state back
-    /// to idle. A front end runs the command, sets the selection and
-    /// clears the presentation **in one update**, so nothing visible
-    /// changes. `None` when nothing is settling or held.
+    /// to idle.
     pub fn finish(&mut self, doc: &Document, presentation: &Presentation) -> Option<Finish> {
         let phase = std::mem::take(&mut self.phase);
         let (lifted, to, travel) = match phase {

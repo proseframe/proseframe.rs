@@ -67,24 +67,6 @@ pub fn named_inlines(
 /// the runs ([`TextRunNode`]) of its characters and the named inlines
 /// inside it, standing among the editor node's children where its text
 /// is read ([`crate::extension::a11y::A11ySnapshot::children`]).
-///
-/// # Why the runs go inside it
-///
-/// This is how a browser exposes a link or a `doc-biblioref` inside an
-/// editable region, and the shape AccessKit's text model is built for:
-/// `accesskit_consumer` finds a text input's runs through any node that
-/// is not one (`text_node_filter` excludes such a node and keeps looking
-/// among its children), so the selection, the caret and word and line
-/// moves read on across the element as through plain text, while a
-/// screen reader walking the elements finds it with its name. A sibling
-/// node with its own bounds and no runs would be read twice (its name,
-/// then its characters as text) and would put nothing at the caret.
-///
-/// Its runs are cut at its edges ([`TextRunNode`]s of a row are numbered
-/// along the row and linked as one line either way), so each holds only
-/// its characters, and they are consecutive in
-/// [`crate::extension::a11y::A11ySnapshot::runs`]. An atom is not one:
-/// it is a single character read as its own fallback text.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct InlineA11yNode {
@@ -163,17 +145,12 @@ pub struct TextRunNode {
     pub table: Option<TablePosition>,
     /// The marker the run's block shows before it (`3.`, `c.`, `iv.`,
     /// `•`), on the first run of a list item only; `None` on every other
-    /// run. It follows the item's numbering and marker style, as the
-    /// painted marker does, and front ends announce it as the run's
-    /// description.
+    /// run.
     pub marker: Option<String>,
     /// The run's characters that are drawn text ([`crate::engine::drawn`])
     /// rather than the block's, as ranges of character indices into the
     /// value, ascending, each with the offset into its drawn run of its
-    /// first character ([`DrawnChars`]). Empty for a run with none. Each
-    /// is read like any other text; it has no position of its own in the
-    /// document, so [`TextRunNode::block_offset`] maps it to its run's
-    /// position and the offset into the run.
+    /// first character ([`DrawnChars`]). Empty for a run with none.
     pub drawn: Vec<DrawnChars>,
     /// Whether the run's characters read right to left. A row whose text
     /// changes direction is split into runs at each change, so every run
@@ -182,9 +159,6 @@ pub struct TextRunNode {
     pub right_to_left: bool,
     /// Whether the value's last character is the `\n` that ends its
     /// block's paragraph (see this module's "Line and paragraph ends").
-    /// That `\n` is no character of the block: it has no width, and the
-    /// index of it and the index after it both stand at the block's end
-    /// ([`Self::block_offset`]).
     pub ends_paragraph: bool,
 }
 
@@ -524,8 +498,6 @@ fn truncate_bytes(text: &str, max: usize) -> &str {
 }
 
 crate::model::pub_for_internals_item! {
-    /// Build the run data for the laid-out blocks. `blocks` are `(index, block
-    /// origin in window coordinates, layout)`.
     #[cfg_attr(not(feature = "internals"), allow(dead_code))]
     pub fn text_runs(blocks: &[(usize, (f32, f32), Rc<BlockLayout>)]) -> Vec<TextRunNode> {
         text_runs_with_tables(blocks, |_| None)
@@ -533,14 +505,6 @@ crate::model::pub_for_internals_item! {
 }
 
 /// `text_runs` with each block's place in a table, if it has one.
-///
-/// The view passes [`crate::extension::layout::DocumentLayout::cell_position`]; a caller
-/// with no tables passes `|_| None`, which is what `text_runs` is.
-///
-/// Without the document's schema it cannot tell a block atom from an empty
-/// paragraph, so a block atom here has a run with no text, as an empty
-/// paragraph does; the view's snapshot
-/// ([`crate::extension::a11y::A11ySnapshot`]) has none for it.
 pub fn text_runs_with_tables(
     blocks: &[(usize, (f32, f32), Rc<BlockLayout>)],
     cell_of: impl FnMut(usize) -> Option<CellPosition>,
@@ -1099,20 +1063,15 @@ fn emit_row(
     }
 }
 
-/// Summary numbers for reports.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[doc(hidden)]
 pub struct A11yStats {
-    /// `TextRun` nodes.
     pub runs: usize,
-    /// Characters over all runs.
     pub characters: usize,
-    /// Rows that needed more than one chunk.
     pub chunked_rows: usize,
 }
 
-/// Count runs, characters and chunked rows.
 #[doc(hidden)]
 pub fn stats(runs: &[TextRunNode]) -> A11yStats {
     A11yStats {
@@ -1172,20 +1131,6 @@ pub(crate) fn run_position_at(
 
 /// The inverse of `run_position`: a run and a character index inside it
 /// back to a document position.
-///
-/// What an accessibility client hands back when it moves the selection —
-/// it names a node and an index into that node's value, and the editor
-/// works in document positions. `run` indexes `runs`, so an adapter's
-/// only share of the mapping is turning its platform's node id into that
-/// index, which is the one part that cannot be neutral.
-///
-/// The `+ 1` is the block marker: a block occupies one position before
-/// its first character ([`crate::extension::layout::DocumentLayout::block_start`] is
-/// the marker's position), so the block's text starts one past it.
-///
-/// `None` when `run` is not a run of this list. An index past the run's
-/// last character is clamped to its end rather than running into the next
-/// block.
 pub fn document_position(
     runs: &[TextRunNode],
     run: usize,

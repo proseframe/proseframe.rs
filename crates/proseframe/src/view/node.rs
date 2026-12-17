@@ -27,10 +27,7 @@ pub struct Insets {
     /// paragraph inside the node starts, as CSS's `text-indent: hanging`
     /// sets it: the first row keeps to `left` and stands out, and the rows
     /// under it, the rows after a line break among them, line up at the
-    /// hang. A reference list's entries are set this way. A block with a
-    /// hang takes no first-line indent
-    /// ([`crate::view::typography::Typography::first_line_indent`]). The
-    /// layout hangs the rows by at most half the text's width.
+    /// hang.
     pub hanging: f32,
 }
 
@@ -94,12 +91,6 @@ impl Insets {
 }
 
 /// Which node: a container where it stands, or a block.
-///
-/// Positions are the document's. The nodes a frame reports
-/// ([`ExposedNode::node`]) name a container by its first block's marker
-/// and a block by its own marker; a query
-/// ([`crate::extension::layout::DocumentLayout::node_frame`]) accepts any
-/// position inside the node.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum NodeRef {
@@ -134,10 +125,6 @@ impl NodeRef {
 /// The node a [`NodeView`] is asked about: what it is, and on screen
 /// where its frame is, whether it is selected and where its first and
 /// last rows are.
-///
-/// Built by the view. At [`NodeView::insets`] time only what the node is
-/// is filled in (see the [module documentation](crate::extension::node)); the frame is
-/// empty, the node is not selected, its opacity is 1 and it has no rows.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct NodeInfo<'a> {
@@ -170,15 +157,11 @@ pub struct NodeInfo<'a> {
     /// How opaque the node is drawn, 0..1: its presentation's opacity
     /// ([`crate::view::presentation::NodeLook::opacity`], and that of the
     /// nodes around it), times the fade of a motion of hiding and showing
-    /// (the `reflow` feature). What a view draws through the painter is
-    /// faded for it; a hosted element or a drawing through the painter's
-    /// backend multiplies its own ink by this.
+    /// (the `reflow` feature).
     pub opacity: f32,
     /// The host has collapsed the node
     /// ([`crate::view::presentation::NodeLook::collapsed`]): it takes no
-    /// room in the flow. A collapsed node is never exposed, so a view sees
-    /// this only when the node is painted somewhere else
-    /// ([`crate::extension::layout::DocumentLayout::node_image`]).
+    /// room in the flow.
     pub collapsed: bool,
     /// The node's whole frame, insets included, in document space: from
     /// the edge of what contains it to the edge on the other side, and
@@ -239,10 +222,6 @@ impl<'a> NodeInfo<'a> {
 /// A host's view of one **type** of node, registered by the type's
 /// *name* for containers and blocks alike
 /// ([`crate::extension::layout::DocumentLayout::set_node_view`]).
-///
-/// Every method has a default that adds nothing, so a view implements
-/// what it uses. The front ends add a method each for their live
-/// elements (`GpuiNodeView::element`, `EguiNodeView::ui`).
 pub trait NodeView: Any {
     /// The room the node keeps inside its frame. A pure function of what
     /// the node is and of what `text` measures (the text system that will
@@ -255,9 +234,7 @@ pub trait NodeView: Any {
 
     /// Draw the node under its blocks: under their text, the selection,
     /// the code panels and every extension layer. `frame` is the node's
-    /// whole frame in document space ([`NodeInfo::frame`]). Called once
-    /// per node on screen per frame, outer nodes before the nodes inside
-    /// them, inside the view's content mask.
+    /// whole frame in document space ([`NodeInfo::frame`]).
     fn paint(&self, node: &NodeInfo<'_>, frame: Rect, painter: &mut dyn Painter) {
         let _ = (node, frame, painter);
     }
@@ -270,23 +247,7 @@ pub trait NodeView: Any {
 
     /// Whether the view draws the node's selected look itself, when the
     /// node is selected **as a node** ([`NodeInfo::selected`]: a node
-    /// selection of a selectable container or a block atom). Answering
-    /// true takes the editor's own drawing of it away: no selection fill
-    /// over the node's box. The view still hears `selected`, and draws
-    /// its look from that (a ring, a raised surface) in
-    /// [`NodeView::paint`], [`NodeView::paint_over`] or a front end's
-    /// live element. A text selection inside the node's blocks, or one
-    /// that runs through them, is drawn by the editor as always.
-    ///
-    /// Asked of the selected node each frame, with its frame filled in;
-    /// it may depend on what the node is (an instance's attributes), so
-    /// one type can draw some of its nodes' selection and leave the rest
-    /// to the editor. Defaults to false: the editor fills the box.
-    ///
-    /// This is ProseMirror's `NodeView.selectNode()` /
-    /// `deselectNode()`, which replace the editor's
-    /// `ProseMirror-selectednode` class for a node view that styles its
-    /// own selection.
+    /// selection of a selectable container or a block atom).
     fn draws_selection(&self, node: &NodeInfo<'_>) -> bool {
         let _ = node;
         false
@@ -296,28 +257,6 @@ pub trait NodeView: Any {
     /// in place of the theme's ([`crate::view::theme::Theme::selection`]):
     /// a card in a color of its own whose selected text should read in
     /// that color. `None`, the default, leaves the theme's.
-    ///
-    /// It covers every selection fill the editor draws over the node's
-    /// blocks: the rows of a text selection inside the node (a range
-    /// running through it is drawn in this fill over the node's blocks
-    /// and in the theme's elsewhere), a selected inline atom's cell, a
-    /// covered block atom's box, and the box of a node selection of the
-    /// node or of a node inside it (unless a view draws that itself,
-    /// [`NodeView::draws_selection`]). Where nodes nest, the innermost
-    /// node that answers a fill decides it. Three things keep their own
-    /// colors: a cell selection
-    /// ([`crate::view::theme::Theme::table_cell_selection`]), the chip of
-    /// a selected inline atom, which blends with the theme's selection,
-    /// and a nested editor in the node's element, which has its own theme.
-    ///
-    /// The fill is drawn under the text, as the theme's is, and never
-    /// recolors the glyphs, so it should keep the node's text legible.
-    /// Asked of each node on screen in every frame that draws a
-    /// selection, with its frame filled in; it may depend on what the node
-    /// is (its attributes).
-    ///
-    /// The DOM editors leave this to CSS: a node view's `::selection`
-    /// rule colors what is selected inside it.
     fn selection_color(&self, node: &NodeInfo<'_>) -> Option<crate::view::theme::Color> {
         let _ = node;
         None
@@ -354,8 +293,6 @@ pub(crate) fn is_quote(view: &dyn NodeView) -> bool {
 /// One node with a view, on screen this frame: what
 /// [`crate::adapter::front_end::paint::Step::Node`] paints and a front end
 /// hosts its live element at, in document space.
-///
-/// The owned twin of [`NodeInfo`], which [`ExposedNode::info`] lends.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct ExposedNode {
@@ -485,11 +422,6 @@ impl std::fmt::Debug for ExposedNode {
 /// clone and usable while the editor that owns the layout is borrowed,
 /// which is where a host learns its furniture's size (laying out or
 /// painting a node's live element, inside the editor's own frame).
-///
-/// A request waits for the layout's next layout pass, which asks each
-/// node it names again (see the [module documentation](crate::extension::node), "Asking one
-/// node again"); a front end that sees requests while it hosts the
-/// nodes' elements takes them in the same frame.
 #[derive(Clone, Default)]
 pub struct InsetsInvalidator(Rc<std::cell::RefCell<Vec<NodeRef>>>);
 
@@ -523,8 +455,7 @@ impl std::fmt::Debug for InsetsInvalidator {
 /// nodes (a field in a card's footer, a menu): what a front end
 /// announces (GPUI's `EditorEvent::FocusLeft` / `FocusReturned`) so a
 /// host knows the caret's view lost the keyboard to its own element, and
-/// got it back. The view's selection is kept meanwhile, as a blur keeps
-/// it.
+/// got it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HostedFocus {
     /// The view had the keyboard, and an element hosted in one of its

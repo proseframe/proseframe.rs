@@ -141,9 +141,7 @@ pub enum PieceKind {
     Insert,
     /// Text an edit took out, or the old glyphs of text whose glyphs it
     /// changed: fades out where it was, riding with the piece before it on
-    /// its row, as hidden words do. It is not in the document after the
-    /// change: its glyphs' bytes are the page before's, and
-    /// [`super::Moment::range`] has no box for it.
+    /// its row, as hidden words do.
     Delete,
 }
 
@@ -312,9 +310,7 @@ pub struct BlockMotion {
     pub follows: Option<usize>,
     /// Its index on the page before the change, when it was on it: its
     /// own index but after an edit, which numbers blocks again
-    /// ([`DocumentLayout::animate_next_edit`]). A block an edit removed
-    /// has an `index` past the last block of the page after, so every
-    /// block of a motion has an index of its own.
+    /// ([`DocumentLayout::animate_next_edit`]).
     pub index_before: Option<usize>,
 }
 
@@ -383,11 +379,6 @@ pub struct After<'a> {
 
 /// One change of what is hidden, matched: every block, piece and table
 /// that moves, and where from and to.
-///
-/// Built by a front end's [`super::Driver`]; build one yourself with
-/// [`Reflow::new`] to draw the motion your own way, and evaluate it at
-/// any progress with [`Moment::new`]: its glyphs ([`Moment::glyphs`]),
-/// blocks ([`Moment::blocks`]), atoms, decorations, tables and height.
 #[derive(Clone, Debug)]
 pub struct Reflow {
     /// The blocks the motion draws, in document order (leftovers last).
@@ -711,11 +702,6 @@ impl Reflow {
     /// scrolled to `before_scroll`) with `layout` as it is after, in the
     /// band `after` names. `None` when nothing moves, or when the
     /// document's blocks are not the ones the snapshot recorded.
-    ///
-    /// With [`After::interrupted`], the motion takes over that one: it
-    /// starts every glyph, block, table and the height where they were
-    /// drawn, fades out what that motion still drew and this one has no
-    /// place for, and (on a spring) keeps their velocities.
     pub fn new(
         before: &Snapshot,
         before_scroll: f32,
@@ -1491,10 +1477,7 @@ impl Reflow {
     }
 
     /// What glyph `g` ([`Reflow::glyphs`]) was on the page before the
-    /// change: its block and its character's byte there. After a change
-    /// of what is hidden, its own block and byte (`None` for a leftover of
-    /// a motion taken over); after an edit, where the edit found it
-    /// (`None` for text the edit put in).
+    /// change: its block and its character's byte there.
     pub fn glyph_before(&self, g: usize) -> Option<(usize, usize)> {
         if self.edit.is_some() {
             return self

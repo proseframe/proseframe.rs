@@ -1,15 +1,6 @@
 //! Light and dark colors, following the window appearance.
-//!
-//! The colors are the editor's own [`Color`], straight RGBA with f32
-//! components in 0..=1, so nothing here names a UI framework. The
-//! conversion to a backend's own color lives at that backend's
-//! boundary (GPUI's is `crate::gpui::convert`), and is exact.
 
 /// A color: straight (not premultiplied) RGBA, components in 0..=1.
-///
-/// The same shape and the same numbers as GPUI's `Rgba`, so painting
-/// through the conversion in `crate::gpui::convert` is
-/// bit-identical to painting a GPUI color built from the same hex.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
     /// Red.

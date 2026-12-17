@@ -93,16 +93,10 @@ fn placement(presentation: &Presentation) -> (Vec<NodeRef>, Vec<crate::view::pre
     )
 }
 
-/// The presentation ([`crate::view::presentation`]).
 impl DocumentLayout {
     /// Show the document as `presentation` says, from the next placement
     /// on ([`crate::view::presentation`]): the nodes it names dimmed or
-    /// collapsed, and its gaps open. The layout takes in `doc`'s changes
-    /// first ([`Self::sync`]), finds the nodes and the places in it, and
-    /// follows them through later edits until the next call. A change of
-    /// what is collapsed or of the gaps counts as a presentation change
-    /// ([`Self::presentation_changes`]), which a motion animates; one of
-    /// the opacities alone is paint and does not.
+    /// collapsed, and its gaps open.
     pub fn set_presentation(&mut self, doc: &Document, presentation: Presentation) {
         self.sync(doc);
         if presentation == self.presentation {
@@ -167,10 +161,7 @@ impl DocumentLayout {
     /// The gaps open, as placed: each one's index in the presentation's
     /// gaps and its frame in document space, from the top of the room it
     /// keeps to the top of the gap the room leaves after itself, as wide
-    /// as what it holds room for would be there. For a gap sized by a node
-    /// the frame is the node's own frame on the page after the move, where
-    /// an image of it lands ([`crate::view::presentation`], "The landing is
-    /// exact"). A gap whose place is not found is left out.
+    /// as what it holds room for would be there.
     pub fn gap_frames(&mut self) -> Vec<(usize, Rect)> {
         self.ensure_places();
         self.gap
@@ -188,17 +179,7 @@ impl DocumentLayout {
 
     /// The room `node` takes in the flow where it stands: its frame (its
     /// view's insets included) and the gap it leaves after itself, so the
-    /// distance from its frame's top to where what follows it begins. A
-    /// node-sized gap at the node's own place ([`GapHeight::Node`]) opens
-    /// exactly this much.
-    ///
-    /// For a host that moves a gap of its own ([`GapHeight::Px`]) to or
-    /// from a node's room on its own clock: a node arriving, collapsed while
-    /// its gap opens, or one leaving, its room taken before it is removed
-    /// and closed after. Its blocks are laid out with `shaper` first, so the
-    /// room is measured, never an estimate; what the presentation does to
-    /// the node (collapsed or not) does not change it. `None` when the node
-    /// is not found.
+    /// distance from its frame's top to where what follows it begins.
     pub fn node_room(&mut self, doc: &Document, node: NodeRef, shaper: &dyn Shaper) -> Option<f32> {
         self.sync(doc);
         self.ensure_nodes(doc, shaper);

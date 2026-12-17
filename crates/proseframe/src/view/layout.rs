@@ -294,17 +294,6 @@ pub struct HeaderBox {
 }
 
 /// Which character a caret belongs to where its position has two places.
-///
-/// A position at a soft wrap belongs to two rows: the end of the upper row
-/// and the start of the lower one. `Downstream` (the default) draws it at
-/// the start of the lower row; `Upstream` draws it at the end of the
-/// upper row, which is what clicking past the end of a wrapped row gives,
-/// as CoreText and browsers do. A position where a row changes direction
-/// (an English word, then a Hebrew one) has two places on the row:
-/// `Downstream` draws it at the leading edge of the character after it,
-/// `Upstream` at the trailing edge of the character before it, which is
-/// where the next letter of that character's direction would be typed.
-/// Affinity is view state: the engine only ever sees the position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Affinity {
     /// At the start of the row after the wrap.
@@ -427,15 +416,6 @@ pub struct GlyphRect {
 
 /// One visual row of a range: where the range's text is on it, and the
 /// row's metrics, which is what a drawing placed against the text needs.
-///
-/// A highlight fills [`RangeRow::line`]; an underline, a strikethrough, a
-/// bracket or a badge is placed against [`RangeRow::baseline`] and the
-/// glyph box [`RangeRow::ink`]. Pieces of the range that touch on one row of
-/// one block are merged into one, so a range beside an inline atom or across
-/// a run boundary is still one row; a range across a soft wrap or a block
-/// boundary is one per row, in document order, and a range across a change
-/// of direction can be several on one row, left to right. An empty block
-/// inside the range has no row at all.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RangeRow {
     /// Which row of which block.
@@ -485,11 +465,6 @@ pub struct BlockGeometry {
 /// A quad the view fills for part of a block's text, in coordinates
 /// relative to the block's top-left corner. One per row a run covers, so
 /// a wrapped inline-code run gets one per row.
-///
-/// It is geometry, not color: the view picks the color from the theme
-/// at paint time ([`DecorationKind`] says which). Computed by the layout
-/// from the per-character x positions, so it exists with the monospace
-/// shaper and can be asserted headlessly.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RunDecoration {
     /// The quad, relative to the block's top-left corner.
@@ -504,11 +479,6 @@ pub struct RunDecoration {
 
 /// What a [`RunDecoration`] is for, which is also what color the view
 /// fills it with.
-///
-/// The three rules exist only for a shaper that answers `false` to
-/// [`crate::extension::shaper::Shaper::draws_decorations`]; a shaper whose text
-/// system paints its own lines carries the rules inside them and the
-/// layout emits none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecorationKind {
     /// The background behind an inline code run
@@ -555,25 +525,6 @@ fn run_covering<'a>(text: &str, runs: &'a [StyledRun]) -> impl Fn(usize) -> Styl
 
 /// Maps a byte index in the text a block was *shaped* from back to the
 /// block's real text.
-///
-/// A block holding inline atoms is shaped with each sentinel replaced by
-/// a run of no-break spaces ([`BlockLayout::atoms`]), so a glyph after the
-/// first atom carries a byte index into that substituted string, and the
-/// placeholders are enumerated as characters of their own. A block drawn
-/// in another case ([`crate::view::typography::TextCase`]) is shaped from
-/// its letters in that case, where one letter may become several (`ß` as
-/// `SS`). This is the inverse: the real byte index a shaped one stands for
-/// (every character a letter became stands for that letter), and `None`
-/// for a placeholder, which stands for no character.
-///
-/// Both sides are **absolute offsets in their own string**: the block is
-/// substituted and shaped whole, so a caller holding an index relative to
-/// one paint line shifts it by that line's `start_byte` *before* asking,
-/// and the answer is already an index into [`BlockLayout::text`], never
-/// something to shift again ([`crate::extension::glyphs`]).
-///
-/// Empty for a block shaped from its own text, where the two strings are
-/// the same and [`Self::real_byte`] is the identity.
 #[derive(Clone, Debug, Default)]
 pub struct AtomByteMap {
     entries: Vec<(usize, Option<usize>)>,
@@ -1301,16 +1252,10 @@ pub struct BlockLayout {
     pub generation: u64,
     /// Which block this is, across edits: the number stays with the block
     /// while blocks are added and removed around it, where its index
-    /// moves, and a block a change made gets a new one. What an
-    /// accessibility node naming the block's rows is keyed on
-    /// ([`crate::extension::a11y::TextRunNode::block_key`]), so assistive
-    /// technology's place survives a peer's paragraph above it.
+    /// moves, and a block a change made gets a new one.
     pub key: u64,
     /// What hidden text does to the block ([`crate::engine::hidden`]):
-    /// empty unless some of it is hidden. A block hidden whole has no
-    /// rows and no height, or its band's ([`BlockHiding::band`]); a block
-    /// with hidden text in it was shaped without that text, which has no
-    /// width and stands at the x of the visible character after it.
+    /// empty unless some of it is hidden.
     pub hiding: BlockHiding,
     /// The inline placeholders shaped in the block, in order.
     pub placeholders: Vec<LaidOutPlaceholder>,
@@ -1319,11 +1264,7 @@ pub struct BlockLayout {
     /// ([`crate::extension::inline`]). Empty for a block with none.
     pub tokens: Vec<LaidOutToken>,
     /// The runs drawn in the block ([`crate::engine::drawn`]), in order.
-    /// Empty for a block with none. When it is not, every character offset
-    /// this layout keeps (its fragments, runs, atoms, tokens, hidden spans
-    /// and placeholders) counts the laid-out [`Self::text`], in which the
-    /// runs' characters are characters of their own; convert with
-    /// [`Self::layout_offset`] and [`Self::block_offset`].
+    /// Empty for a block with none.
     pub drawn: Vec<LaidOutDrawn>,
     /// The runs of the block's text under a mark whose look is not plain
     /// ([`DocumentLayout::set_mark_look`]), in order, each with its rows
@@ -1332,17 +1273,12 @@ pub struct BlockLayout {
     pub marked: Vec<MarkedRun>,
     /// The parts the block is drawn as
     /// ([`crate::extension::BlockParts`]), in order. Empty for a
-    /// block drawn as one paragraph. When it is not, rows below a part's
-    /// header are set lower by the room above them: read a row's top with
-    /// [`Self::row_top`].
+    /// block drawn as one paragraph.
     pub parts: Vec<LaidOutPart>,
     /// How far the first row of the paragraph, and of each part, is set
     /// in from [`Self::text_x`]: the style's
     /// [`BlockStyle::first_line_indent`], at most half of
-    /// [`Self::text_width`]. Those rows' fragments count it in their
-    /// `xs`; a front end painting a [`PaintLine`] adds
-    /// [`Self::line_left`]. Zero when the block hangs
-    /// ([`Self::hanging_indent`]).
+    /// [`Self::text_width`].
     pub first_line_indent: f32,
     /// How far every other row is set in from [`Self::text_x`]: the
     /// style's [`BlockStyle::hanging_indent`], at most half of
@@ -1413,14 +1349,7 @@ impl BlockLayout {
     /// first-line indent for the line that starts the paragraph or one of
     /// its parts, the hanging indent for every other line (each 0 unless
     /// the block has one), and how far the block's alignment
-    /// ([`crate::model::Alignment`]) moves the line along its row. The
-    /// glyphs a shaper hands back start at 0, so a front end adds this
-    /// where it paints them.
-    ///
-    /// An aligned block is painted a row at a time, one paint line per
-    /// row, and a justified row one word at a time, each word a paint line
-    /// of its own on the same row, so every line takes its place from
-    /// this one value.
+    /// ([`crate::model::Alignment`]) moves the line along its row.
     pub fn line_left(&self, line: &PaintLine) -> f32 {
         let along = if self.paint_lefts.is_empty() {
             0.0
@@ -1476,8 +1405,7 @@ impl BlockLayout {
     /// The height the view gives the block's text, `gap_before + rows ×
     /// line_height + gap_after`: what a block renderer is told as
     /// [`crate::extension::BlockInfo::default_height`] when it
-    /// measures and when it paints. [`BlockLayout::height`] is what the
-    /// renderer reserved, which may be more.
+    /// measures and when it paints.
     pub fn default_height(&self) -> f32 {
         text_height(&self.style, self.rows()) + parts_room(&self.parts)
     }
@@ -1502,20 +1430,6 @@ impl BlockLayout {
     /// Document-space y of a row's baseline given the block's **text**
     /// top, which is what [`crate::adapter::front_end::paint::Step::Text`]
     /// and [`crate::adapter::front_end::BlockText`] hand a front end.
-    ///
-    /// [`baseline_y`] is the authority for where the ink of a row goes,
-    /// and it wants the block's top; the step list speaks in text
-    /// origins. A front end that places baselines itself — a rasterizer,
-    /// as against a text system that paints the line it shaped — needs
-    /// this end of the same arithmetic, and reimplementing it is how the
-    /// glyphs come to sit somewhere other than where hit testing, the
-    /// caret and the atom boxes say they do.
-    ///
-    /// `row` is the row's index **within the block**, which is what
-    /// [`crate::extension::shaper::PaintLine::row`] plus the row's offset inside
-    /// that paint line comes to.
-    ///
-    /// [`baseline_y`]: BlockLayout::baseline_y
     pub fn baseline_from_text_top(&self, text_top: f32, row: usize) -> f32 {
         let text_top = if self.parts.is_empty() {
             text_top
@@ -1553,10 +1467,6 @@ impl BlockLayout {
     /// The box an inline atom occupies: the row its sentinel is drawn on
     /// and the character's cell `xs[i] .. xs[i + 1]` on it, relative to
     /// the block's text origin.
-    ///
-    /// This is the same arithmetic a selection rectangle over the single
-    /// sentinel does, which is what keeps the drawing and the selection
-    /// in the same place.
     pub fn atom_box(&self, offset: usize) -> Option<(usize, f32, f32)> {
         let (row, x0) = self.caret(offset);
         let frag = self.fragment_at_row(row)?;
@@ -1988,11 +1898,6 @@ impl std::hash::Hash for SameAttrs {
 
 /// Where a block's box sits in document space and how wide it was laid
 /// out.
-///
-/// Blocks outside a table stack at x 0 and the content width. A table
-/// cell's blocks are placed by the grid instead: at the column's left
-/// edge plus the cell's border and padding, at the column's width less
-/// both, and at a y the grid decides rather than document order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place {
     /// Left edge of the block's box in document space.
@@ -2019,10 +1924,6 @@ pub struct BoundaryLine {
 }
 
 /// Where a block sits in its table's grid.
-///
-/// Indices and spans are the **grid's**, zero-based, which is what
-/// AccessKit's `row_index` / `column_index` want; a spoken position adds
-/// one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellPosition {
     /// The table the cell is in.
@@ -2371,11 +2272,7 @@ struct GapState {
 /// One change to what is hidden that was not a change to the document
 /// (a provider added or removed, [`crate::document::Edit::redraw`]), as
 /// the layout took it in: what was hidden before and after, and the
-/// layouts it dropped, with where each block was. The layouts the blocks
-/// get next are the after state, so the two give every visible
-/// character's position before and after, matched by document position:
-/// what a smooth reflow between them needs. Nothing here animates; the
-/// view snaps.
+/// layouts it dropped, with where each block was.
 #[derive(Debug, Clone)]
 pub struct HidingChange {
     /// What was hidden before.
@@ -2480,12 +2377,7 @@ impl DocumentLayout {
         self.scale
     }
 
-    /// Replace the device scale. A shaper that snaps glyphs to whole
-    /// device pixels quantizes its per-character positions to
-    /// `1 / scale`, so a block shaped at one scale is wrong at another
-    /// and every layout is dropped, exactly as for a theme or typography
-    /// change. The view calls this each frame with
-    /// [`crate::adapter::front_end::FrontEnd::scale`].
+    /// Replace the device scale.
     pub fn set_scale(&mut self, scale: f32) {
         let scale = scale.max(f32::MIN_POSITIVE);
         if (scale - self.scale).abs() > f32::EPSILON {
@@ -2497,9 +2389,6 @@ impl DocumentLayout {
     /// The shaper says its earlier lines can no longer be painted:
     /// a different [`crate::extension::shaper::Shaper::generation`] from the one the
     /// blocks in hand were shaped under drops every layout.
-    ///
-    /// Called once per frame. The first call only records: there is
-    /// nothing yet that could be stale.
     pub fn note_shaper_generation(&mut self, generation: u64) {
         if self.shaper_generation.is_some_and(|had| had != generation) {
             self.looks.outline_crossings.clear();
@@ -2543,12 +2432,7 @@ impl DocumentLayout {
     /// Register the node view for a container or block **type name**
     /// ([`crate::extension::node`]): every container of that type, or every
     /// block of it, keeps the room its view asks for and is painted by
-    /// it. Replaces any view already registered for the name (the
-    /// built-in `blockquote`'s is [`QuoteView`]), and lays every block
-    /// out again. Answers the view it replaced.
-    ///
-    /// A block type with a [`BlockRenderer`] keeps it: the renderer draws
-    /// the block's box, the node view its frame around it.
+    /// it.
     pub fn set_node_view(
         &mut self,
         type_name: impl Into<String>,
@@ -2594,18 +2478,7 @@ impl DocumentLayout {
     /// Ask one node's view for its insets again at the next layout pass:
     /// furniture whose size is the host's own business changed
     /// ([`crate::extension::node`], "Asking one node again"). `node` is a node
-    /// a view is registered for, or any position inside it. Answers
-    /// whether the layout has such a node now.
-    ///
-    /// Every other node keeps what its view answered. The node's blocks
-    /// are shaped again only if its side insets moved; a new top or bottom
-    /// inset moves what follows the node without shaping anything. The
-    /// tops of the blocks are placed again as for any change of a block's
-    /// height, a pass of additions over the page that shapes nothing.
-    ///
-    /// A host that cannot reach the layout where it learns the size (in
-    /// the middle of the editor's own frame) asks through
-    /// [`DocumentLayout::insets_invalidator`] instead.
+    /// a view is registered for, or any position inside it.
     pub fn invalidate_node_insets(&mut self, node: &NodeRef) -> bool {
         let known = self.find_node(node).is_some();
         if known {
@@ -2617,9 +2490,7 @@ impl DocumentLayout {
     /// A handle that asks for nodes' insets again from anywhere, while the
     /// editor that owns this layout is borrowed too: what a node's live
     /// element holds to report a new size of its furniture from inside the
-    /// editor's frame. A request made while a front end hosts the nodes'
-    /// elements is taken into the frame being drawn
-    /// ([`crate::extension::node`], "Asking one node again").
+    /// editor's frame.
     pub fn insets_invalidator(&self) -> InsetsInvalidator {
         self.node_cache.insets_requests.clone()
     }
@@ -2651,11 +2522,6 @@ impl DocumentLayout {
     /// that family is measured and painted by it instead of by the view's
     /// default chip. Replaces any renderer already registered for the
     /// name, and re-lays-out every block (the widths are the renderer's).
-    ///
-    /// A compatibility shim over [`InlineNodeView`] for this release
-    /// ([`crate::extension::inline`], "Atoms"): the renderer is measured and
-    /// painted through a view that calls it. A view registered for the
-    /// same family ([`Self::set_inline_view`]) is used instead.
     pub fn set_inline_renderer(
         &mut self,
         family: impl Into<String>,
@@ -2700,8 +2566,7 @@ impl DocumentLayout {
     /// What assistive technology should call the inline container `id`,
     /// as the view registered for its type names it
     /// ([`InlineNodeView::accessible_name`]): `None` for a node whose view
-    /// names nothing, with no view, or not in `doc`. Read from the
-    /// document; its block need not be laid out.
+    /// names nothing, with no view, or not in `doc`.
     pub fn inline_accessible_name(
         &self,
         doc: &Document,
@@ -2738,8 +2603,6 @@ impl DocumentLayout {
     /// have their tokens' room asked of it and are painted by it, or an
     /// inline atom family, whose atoms it measures and paints in place of
     /// the default chip (and of a renderer registered for the family).
-    /// Replaces any view already registered for the name, and re-lays-out
-    /// every block (the rooms are the view's).
     pub fn set_inline_view(
         &mut self,
         type_name: impl Into<String>,
@@ -2767,8 +2630,7 @@ impl DocumentLayout {
     /// Color ranges of text with `colors`, registered under `name`
     /// ([`TextColors`]): replaces what was registered under the name, in
     /// its place, or goes after everything already registered (and wins
-    /// over it where they overlap). Every block is laid out again. Answers
-    /// what it replaced.
+    /// over it where they overlap). Every block is laid out again.
     pub fn set_text_colors(
         &mut self,
         name: impl Into<String>,
@@ -2821,21 +2683,7 @@ impl DocumentLayout {
     /// The colors registered under `name` changed for some blocks only:
     /// ask them again for every block that has a layout, and drop the
     /// layout of just the blocks whose answer differs from the one they
-    /// were laid out with. Answers how many were dropped (none for a name
-    /// nothing is registered under).
-    ///
-    /// [`Self::recolor`] drops every layout, so every block on screen is
-    /// shaped again; this shapes again only the blocks whose colors moved,
-    /// for colors that follow every edit (a review's suggestion inks,
-    /// say). The answer a block was laid out with stays with the block
-    /// across edits elsewhere, so ranges given relative to the block's
-    /// text change nothing in a block that only moved in the document.
-    /// Only `name` is asked, so colors registered under other names that
-    /// are not yet up to date with an edit drop nothing here. It costs one
-    /// [`TextColors::colors`] call per laid-out block, with the block's
-    /// text read from `doc`: cheap for colors looked up from state, while a
-    /// provider that parses on each call is better served by
-    /// [`Self::recolor`] when its answer changes.
+    /// were laid out with.
     pub fn recolor_changed(&mut self, name: &str, doc: &Document) -> usize {
         let Some(which) = self
             .registry
@@ -2888,10 +2736,6 @@ impl DocumentLayout {
     /// it to the extensions ([`crate::extension::Canvas::annotations`]).
     /// A view calls this for the annotation kinds its document's features
     /// paint ([`crate::document::Feature::annotation`]).
-    /// The view draws nothing for an annotation on its own: what one
-    /// looks like is the application's. Unlike registering a renderer
-    /// this lays nothing out again, since an annotation reserves no space
-    /// and moves no glyph.
     pub fn draw_annotations(&mut self, kind: impl Into<String>) {
         self.looks.drawn_annotations.insert(kind.into());
     }
@@ -2909,10 +2753,7 @@ impl DocumentLayout {
     /// Draw every mark named `name` as `look` says
     /// ([`crate::view::look`]): its glyph parts in the runs it is shaped
     /// from, its rows measured with its block and its washes and lines
-    /// drawn by the view. A view calls this for the marks its document's
-    /// features declare with a look that is not plain
-    /// ([`crate::document::Feature::mark`]). A change of look lays every
-    /// block out again, as a change of theme does.
+    /// drawn by the view.
     pub fn set_mark_look(&mut self, name: impl Into<String>, look: Look) {
         self.looks.mark_looks.insert(name.into(), look);
         self.drop_layouts();
@@ -2934,9 +2775,7 @@ impl DocumentLayout {
 
     /// Draw the washes and lines of `look` for every annotation of `kind`
     /// on screen ([`crate::adapter::front_end::paint::Decorations::strokes`]). The kind
-    /// is measured each frame as [`Self::draw_annotations`] says. Its glyph
-    /// parts go into the runs the annotated text is shaped from, as a
-    /// mark's do, so a look with glyph parts lays every block out again.
+    /// is measured each frame as [`Self::draw_annotations`] says.
     pub fn set_annotation_look(&mut self, kind: impl Into<String>, look: Look) {
         let glyphs = look.has_glyphs();
         let had = self
@@ -2982,15 +2821,6 @@ impl DocumentLayout {
 
     /// Every range annotation in the document, derived once per
     /// document change rather than once per frame.
-    ///
-    /// [`Document::annotations`] is a whole derivation — every
-    /// instanced mark, every payload, sorted — and on a document
-    /// carrying thousands of annotations it is milliseconds. A
-    /// frame in which an extension draws a kind wants it every time,
-    /// and between two frames it can only have changed if the document
-    /// did, which is what `document_generation` says. Keyed on the same
-    /// counter the block layouts are, so a document edited behind the
-    /// view's back (without [`Self::sync`]) is as stale here as there.
     pub fn annotations(&mut self, doc: &Document) -> Rc<Vec<Annotated>> {
         if let Some((generation, annotations)) = &self.looks.annotations
             && *generation == self.document_generation
@@ -3004,10 +2834,7 @@ impl DocumentLayout {
 
     /// Share the document's hidden text with the layout: from the next
     /// [`Self::sync`] on, the layout lays the document out as the
-    /// providers answer for it, the same answer the caret moves by. A
-    /// layout made by [`crate::adapter::front_end::Mount::open`] has the
-    /// document's already, and every frame makes sure of it. `None` hides
-    /// nothing again at the next sync.
+    /// providers answer for it, the same answer the caret moves by.
     pub fn set_hiding(&mut self, hiding: Option<Rc<Hiding>>) {
         let same = match (&self.hide.hiding, &hiding) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
@@ -3033,9 +2860,7 @@ impl DocumentLayout {
 
     /// Lay `doc` out with `hidden` hidden, now: for a layout used without
     /// an editor, with a set resolved against `doc` as the layout was last
-    /// synced to it ([`Hidden::resolve`]). A layout with hidden text
-    /// attached ([`Self::set_hiding`]) takes the attached one's answer
-    /// again at its next sync.
+    /// synced to it ([`Hidden::resolve`]).
     pub fn set_hidden(&mut self, doc: &Document, hidden: Rc<Hidden>) {
         self.apply_hidden(doc, hidden);
     }
@@ -3043,8 +2868,7 @@ impl DocumentLayout {
     /// How many changes to what is hidden that were not the document's
     /// have reached the layout: each one a provider added or removed or a
     /// [`crate::document::Edit::redraw`], taken in at one sync, the seam a
-    /// view that animates hiding and showing watches. An edit that moves
-    /// a hidden range with the text does not count.
+    /// view that animates hiding and showing watches.
     pub fn hiding_changes(&self) -> u64 {
         self.hide.changes
     }
@@ -3058,11 +2882,7 @@ impl DocumentLayout {
     /// Record, at every change [`Self::hiding_changes`] counts, where
     /// every block and table was and the layouts of the blocks laid out,
     /// before the change took effect ([`crate::view::reflow::Snapshot`]):
-    /// what a motion of hiding and showing starts from. Off by default,
-    /// and then nothing is recorded or computed. A front end's
-    /// [`crate::view::reflow::Driver`] turns it on with the motion; call
-    /// it yourself only to build [`crate::view::reflow::Reflow`]s of your
-    /// own.
+    /// what a motion of hiding and showing starts from.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_reflow_snapshots(&mut self, on: bool) {
@@ -3078,18 +2898,7 @@ impl DocumentLayout {
     /// what is hidden or of the presentation in that frame: what was on
     /// the page slides and fades to where it is after, text the edit moved
     /// from one block to another included ([`crate::view::reflow`], "After
-    /// an edit"). For a host that edits the document itself (a paragraph
-    /// split or joined, words moved to the next block) and wants the
-    /// motion of hiding and showing for it.
-    ///
-    /// Nothing happens unless the motion is on
-    /// ([`Self::set_reflow_snapshots`], a front end's `set_reflow`). Every
-    /// other change to the document snaps, as it always did: typing,
-    /// commands, merges, a host's edit it did not ask to animate. The
-    /// next frame, a key, a click or the input method ends the request,
-    /// so typing after it never animates. Front ends forward it
-    /// (`animate_next_edit` on GPUI's and egui's views and the front end
-    /// core's [`crate::adapter::front_end::Bound`]).
+    /// an edit").
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animate_next_edit(&mut self) {
@@ -3098,11 +2907,7 @@ impl DocumentLayout {
 
     /// Take in the next change of what is hidden (or of the presentation)
     /// without the motion: it snaps, as typing does, and a motion running
-    /// ends with it. The opposite of [`Self::animate_next_edit`], for a
-    /// host whose hidden text changes for a reason that is not hiding or
-    /// showing text: a placeholder whose room grows as the application
-    /// redraws what it stands for. Taken by the next frame, whether or not
-    /// a change came; nothing with the motion off.
+    /// ends with it.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn snap_next_change(&mut self) {
@@ -3130,9 +2935,7 @@ impl DocumentLayout {
     /// Animate every Undo and Redo the view runs (a key, a command it
     /// executes), as [`Self::animate_next_edit`] does a host's edit: the
     /// text an undo puts back slides and fades in, what it takes out
-    /// fades out. Off by default. A host that keeps its own history and
-    /// edits the document for an undo asks [`Self::animate_next_edit`]
-    /// instead.
+    /// fades out. Off by default.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_animate_undo_redo(&mut self, on: bool) {
@@ -3366,9 +3169,7 @@ impl DocumentLayout {
 
     /// Lay `doc` out with `drawn` drawn, now: for a layout used without an
     /// editor, with a set resolved against `doc` as the layout was last
-    /// synced to it ([`Drawn::resolve`]). A layout with hidden text
-    /// attached ([`Self::set_hiding`]) takes the attached one's drawn text
-    /// again at its next sync.
+    /// synced to it ([`Drawn::resolve`]).
     pub fn set_drawn(&mut self, drawn: Rc<Drawn>) {
         self.apply_drawn(drawn);
     }
@@ -3519,20 +3320,14 @@ impl DocumentLayout {
     /// dropped, so that its
     /// [`block_layout_generation`](Self::block_layout_generation) changed:
     /// a change to a block, a structural change, a width, typography,
-    /// theme or scale change. A sync that names no block (a comment's
-    /// body edited, say) and a setting set to what it already was leave
-    /// it alone. A caller that caches per-block results compares this
-    /// first and only then walks the generations.
+    /// theme or scale change.
     pub fn invalidations(&self) -> u64 {
         self.tally.invalidations
     }
 
     /// A per-block counter that changes whenever that block's layout was
     /// dropped — an edit inside it, a structural change, a width or
-    /// typography change. Laying the block out again does *not* change it:
-    /// the counter tracks the block's *content and metrics*, so a caller
-    /// caching geometry measured from the block knows exactly when that
-    /// geometry can no longer be reused. Out-of-range indexes read as 0.
+    /// typography change.
     pub fn block_layout_generation(&self, index: usize) -> u64 {
         self.slots
             .get(index)
@@ -3552,11 +3347,7 @@ impl DocumentLayout {
 
     /// How many blocks [`DocumentLayout::sync`] has looked at to take in
     /// changes, over the layout's life: each block it read again, numbered
-    /// again or checked for a changed object. It grows with what an edit
-    /// changed and the list items after it whose numbers it moved, never
-    /// with the length of the document, except when the layout starts over
-    /// (a first sync, another document, records it can no longer read) or
-    /// a change does not say which objects it touched.
+    /// again or checked for a changed object.
     pub fn blocks_visited(&self) -> u64 {
         self.tally.blocks_visited
     }
@@ -3571,13 +3362,6 @@ impl DocumentLayout {
 
     /// How many rows the shaper has ended inside a run it was asked to
     /// keep whole, over every block laid out so far.
-    ///
-    /// One count is one inline atom's chip drawn in two pieces on two
-    /// rows. It is a property of the shaper rather than of the document:
-    /// a shaper that honors [`crate::adapter::front_end::shaper::ShapeRequest::no_break`]
-    /// leaves this at zero forever, and a front end whose text stack
-    /// cannot be told where not to break can watch it climb instead of
-    /// discovering the defect in a screenshot.
     pub fn no_break_violations(&self) -> usize {
         self.tally.no_break_violations
     }
@@ -3585,9 +3369,7 @@ impl DocumentLayout {
     /// Boundary tokens laid out as invisible stops over every block shaped
     /// so far: tokens a press crosses that got no room from their node's
     /// view and whose view draws no change while the caret is inside
-    /// ([`crate::extension::inline`], "Invisible stops"). Zero is the contract
-    /// kept. A debug build also says so on standard error, once per type
-    /// and role.
+    /// ([`crate::extension::inline`], "Invisible stops").
     pub fn invisible_stops(&self) -> usize {
         self.tally.invisible_stops
     }
@@ -3605,22 +3387,10 @@ impl DocumentLayout {
     /// layout: every [`DocumentLayout::sync`] that took in change records
     /// counts one. It is what a front end's change notification counts
     /// ([`crate::adapter::front_end::FrontEnd::take_document_changes`]).
-    ///
-    /// A front end syncs after every engine outcome it runs (a command, a
-    /// keystroke, typed or pasted text, an undo, each step of an input
-    /// method's composition), so each of those is one; and once a frame,
-    /// so whatever else changed the document since the last sync (a host's
-    /// edits through the engine or directly, a merge) is one more. Such a
-    /// change not yet taken in when one of the view's own commands runs is
-    /// taken in with it, and the two count as one. A
-    /// selection that moved, focus, scrolling, a theme, typography or
-    /// text-color change change nothing here: they are not the
-    /// document's.
     pub fn document_changes(&self) -> u64 {
         self.document_changes
     }
 
-    /// Number of blocks currently holding a measured layout.
     #[doc(hidden)]
     pub fn measured_count(&self) -> usize {
         self.slots.iter().filter(|s| s.layout.is_some()).count()
@@ -3634,19 +3404,7 @@ impl DocumentLayout {
     /// Bring the slots in line with the document: take in every change
     /// recorded since the last sync, however
     /// it was made — through the engine, directly, by a merge — and
-    /// whoever took the records since. Each record drops exactly the
-    /// blocks it names and, when it added or removed blocks, shifts the
-    /// ones after them, in the order the changes were made; only the
-    /// blocks a record names are read from the document again. With
-    /// nothing new this costs a comparison.
-    ///
-    /// The first sync, a different document, or one so far behind that its
-    /// records are gone, lays every block out again from its estimate.
-    ///
-    /// Then what is hidden ([`DocumentLayout::set_hiding`]) is brought in
-    /// line: asked again when the document or the application's answer
-    /// changed, and only the blocks whose hidden text changed are laid
-    /// out again.
+    /// whoever took the records since.
     pub fn sync(&mut self, doc: &Document) {
         let changes = self.document_generation;
         self.sync_slots(doc);
@@ -4319,10 +4077,6 @@ impl DocumentLayout {
     /// Set the parts blocks are drawn as with `parts`, registered under
     /// `name` ([`BlockParts`]): replaces what was registered under the
     /// name, in its place, or goes after everything already registered.
-    /// Where two answer a part at one offset, the earlier registration's
-    /// is kept. Every block is asked again at the next
-    /// [`Self::sync`]; a block whose parts changed is estimated and laid
-    /// out again. Answers what it replaced.
     pub fn set_block_parts(
         &mut self,
         name: impl Into<String>,
@@ -4561,14 +4315,7 @@ impl DocumentLayout {
     /// type and the list items it is in
     /// ([`Typography::block_style`]), set in by the left and right insets
     /// of the containers around it that have a node view (a quotation's
-    /// is its bar's room, [`QuoteView`]). Inside a table cell only the
-    /// containers inside the cell count; the ones around the table set
-    /// the table in instead.
-    ///
-    /// For a block of the document this is also set in by a view
-    /// registered for the block's own type, which this cannot know of a
-    /// block it is handed: [`BlockLayout::style`] is the style a block was
-    /// laid out in.
+    /// is its bar's room, [`QuoteView`]).
     pub fn block_style(&self, schema: &Schema, block: &Block) -> BlockStyle {
         self.style_of(schema, block, None)
     }
@@ -5311,10 +5058,6 @@ impl DocumentLayout {
     }
 
     /// Where a block sits in its table's grid, if it is a cell's.
-    ///
-    /// The accessibility tree and anything else that has to *say* where
-    /// a cell is reads this rather than the grid, so the answer is one
-    /// lookup and carries the table's size with it.
     pub fn cell_position(&self, block: usize) -> Option<CellPosition> {
         let slot = self.slots.get(block)?.cell?;
         let table = self.tables.get(slot.table)?;
@@ -5350,13 +5093,6 @@ impl DocumentLayout {
     /// document: what a resize drag shows while the button is down.
     /// `None` clears it. One width per column, or the preview is
     /// ignored.
-    ///
-    /// prosemirror-tables' `displayColumnWidth`, which sets the `<col>`
-    /// widths straight on the DOM and only writes the attributes on
-    /// release. It previews the dragged column alone and leaves the rest
-    /// to the browser's table layout; here the drag pins every column,
-    /// because an unsized column shares what is left and would otherwise
-    /// give up its share to the column being widened.
     pub fn set_column_width_preview(&mut self, preview: Option<(TableId, Vec<f32>)>) {
         if self.width_preview != preview {
             self.width_preview = preview;
@@ -5809,13 +5545,7 @@ impl DocumentLayout {
     /// Height of the content: [`Self::total_height`] less the gap the last
     /// block or table leaves after itself, which is the gap *between* two
     /// blocks and not a margin under the last (a table cell's height
-    /// leaves it out the same way). A code block's panel keeps its own
-    /// padding. Blocks and tables hidden whole at the end take no room and
-    /// leave no gap ([`crate::engine::hidden`]), so the gap left out is the
-    /// last visible one's; a band held in their place leaves none. What a
-    /// view fitted to its content is tall between its paddings
-    /// ([`crate::view::fit`]); exact once every block is laid out, an
-    /// estimate otherwise, as the total is.
+    /// leaves it out the same way).
     pub fn content_height(&mut self) -> f32 {
         let total = self.total_height();
         let trailing = self.end_trailing.unwrap_or_else(|| {
@@ -5900,20 +5630,11 @@ impl DocumentLayout {
 
     /// The block containing document-space `y` (clamped to the first /
     /// last block).
-    ///
-    /// Inside a table this can only answer by row: the first cell of the
-    /// row under `y` that holds a block. [`Self::block_at_point`] is the
-    /// one that knows about columns.
     pub fn block_at_y(&mut self, y: f32) -> usize {
         self.block_at_point(f32::NEG_INFINITY, y)
     }
 
     /// The block a document-space point is over, columns included.
-    ///
-    /// A point over a **phantom** slot names no block — nothing is
-    /// stored there — so the nearest cell of the same row that holds one
-    /// answers instead (a tie goes left), and a table row that holds
-    /// none at all falls back to the table's first block.
     pub fn block_at_point(&mut self, x: f32, y: f32) -> usize {
         self.ensure_places();
         if self.walk.stack.is_empty() {
@@ -5974,15 +5695,6 @@ impl DocumentLayout {
     /// **without laying any block out** — the same test
     /// [`glyph_rects_for_range`](Self::glyph_rects_for_range) applies
     /// before it shapes anything, answered from the block index alone.
-    ///
-    /// `None` when the range covers no text at all: an empty or reversed
-    /// span, or one that falls entirely on block marker positions. A
-    /// caller that measures ranges lazily uses this twice — to know
-    /// *whether* a range can produce rectangles (without measuring it) and
-    /// to know *which* blocks it would have to lay out to measure it.
-    ///
-    /// It is a function of the document alone, so it survives a width or
-    /// typography change untouched.
     pub fn text_blocks_for_range(&self, range: crate::model::Range) -> Option<(usize, usize)> {
         let (a, b) = if range.start <= range.end {
             (range.start, range.end)
@@ -6013,13 +5725,6 @@ impl DocumentLayout {
     /// text: the height every paragraph row's glyph box is, taken from the
     /// first paragraph laid out since the typography last changed. `None`
     /// before any paragraph has been laid out.
-    ///
-    /// It depends on the font and its size and **not on the content
-    /// width**, so a re-wrap cannot move it. That is what makes it usable
-    /// as a stable stand-in for a statistic over every row of the
-    /// document: a caller that wants "the typical row height" can have it
-    /// without laying the document out, and gets the same answer before
-    /// and after a resize.
     pub fn body_glyph_box_height(&self) -> Option<f32> {
         self.body_glyph_box_height
     }
@@ -7176,8 +6881,7 @@ impl DocumentLayout {
     /// The placeholders of the blocks already laid out that meet
     /// `viewport` (document-space y), measuring nothing: what a frame
     /// hands the extensions ([`crate::extension::frame::Prepared::placeholders`],
-    /// [`crate::extension::Host::placeholders`]). Room of no width
-    /// is not here.
+    /// [`crate::extension::Host::placeholders`]).
     pub fn placeholders_in(&mut self, viewport: Range<f32>) -> Vec<PlaceholderBox> {
         if self.hide.hidden.is_empty() {
             return Vec::new();
@@ -7316,8 +7020,7 @@ impl DocumentLayout {
     /// The room the boundary token at `pos` was given and the part of it
     /// its chrome takes, in document space, a row tall
     /// ([`crate::extension::inline`]); `None` when no token is laid out there
-    /// (no token at all, or a hidden one). Lays the block out if it has
-    /// no layout.
+    /// (no token at all, or a hidden one).
     pub fn token_room(
         &mut self,
         doc: &Document,
@@ -7350,8 +7053,6 @@ impl DocumentLayout {
     }
 
     /// Hit test a document-space point. See the module docs.
-    ///
-    /// The position [`Self::hit_test`] answers, without the affinity.
     pub fn position_for_point(
         &mut self,
         doc: &Document,
@@ -7374,16 +7075,6 @@ impl DocumentLayout {
 
     /// [`Self::rects_for_range`] over the blocks that are **already
     /// laid out**, measuring none.
-    ///
-    /// What a range decoration is drawn from. A decorator runs at the
-    /// end of a prepaint, after the exposed blocks, the document height
-    /// and the caret have all been computed from the block tops as they
-    /// stood; shaping another block there can change its height, which
-    /// moves every top after it and leaves the frame drawing its text in
-    /// one place and its decoration in another. A block off screen has
-    /// almost always been laid out already (a layout outlives the scroll
-    /// that made it), and one that has not is off screen, so what is
-    /// given up is a row nobody can see.
     pub fn laid_out_rects_for_range(
         &mut self,
         doc: &Document,
@@ -7638,9 +7329,7 @@ impl DocumentLayout {
     /// Glyph-box-tall rectangles for a range, one per row holding at least
     /// one of its characters, with block metadata: what an extension
     /// that draws a shape around a range (an outline, a bracket) measures
-    /// from. Rows are `ascent + descent` tall, centered in the line
-    /// height; a range spanning blocks yields pieces per block, each with
-    /// that block's edges; off-screen blocks are laid out on demand.
+    /// from.
     pub fn glyph_rects_for_range(
         &mut self,
         doc: &Document,
@@ -7767,33 +7456,6 @@ impl DocumentLayout {
 
     /// The row a document-space point is **over**, or `None` when the
     /// point is not over the text at all.
-    ///
-    /// [`hit_test`](Self::hit_test) answers a different question and
-    /// deliberately never fails: it maps every point in the plane to a
-    /// position, clamping to the nearest row and to the nearest position
-    /// on it. That is what a drag wants — a pointer dragged into the
-    /// margin should keep growing the selection along the row's edge —
-    /// and what a *hover* must not have, because it turns the margins
-    /// beside the column into row edges: a point far to the left of the
-    /// text resolves to the row's first character and one far to the
-    /// right to the position after its last.
-    ///
-    /// The text region is, per block:
-    ///
-    /// - horizontally, the block's own text column
-    ///   ([`BlockGeometry::left`] to [`BlockGeometry::right`]) grown by
-    ///   `tolerance` on each side, so a point a hair outside a column
-    ///   edge still counts (the caller picks the tolerance; a few pixels
-    ///   is the usual choice);
-    /// - vertically, the block's whole box (`top .. top + height`, the
-    ///   gap below it included). Blocks tile the document, so the bands
-    ///   tile it too: there is no dead gap between two rows of a block
-    ///   nor between two blocks, and nothing above the first block's top
-    ///   or below the last block's bottom is over text.
-    ///
-    /// Within a block the row is the one `hit_test` would pick, so a
-    /// point in the block's leading gap is its first row and one in its
-    /// trailing gap its last.
     pub fn row_at_point(
         &mut self,
         doc: &Document,
@@ -7891,8 +7553,7 @@ impl DocumentLayout {
     /// What a document-space point is on among the inline nodes
     /// ([`crate::extension::inline::InlineHit`]): the innermost inline container
     /// whose token or content cell holds it and the part of it, and the
-    /// atom under it; an atom standing in no container on its own. `None`
-    /// off every inline node. Lays the block out if it has no layout.
+    /// atom under it; an atom standing in no container on its own.
     pub fn inline_hit(
         &mut self,
         doc: &Document,
@@ -8053,11 +7714,7 @@ impl DocumentLayout {
     /// The block boundary a document-space point is in the **gap** of:
     /// above the first block, below the last, or in the space after one
     /// stacked item (a block's `gap_after`, a table's) and before the
-    /// next. `None` over a block's own box. What a press asks before it
-    /// asks [`Self::leaf_at_point`], so that a gap cursor can be put
-    /// between two rules (prosemirror-gapcursor's
-    /// `handleClick`); a rule's box less the gap after it is still the
-    /// rule's.
+    /// next. `None` over a block's own box.
     pub fn gap_boundary_at_point(&mut self, doc: &Document, _x: f32, y: f32) -> Option<usize> {
         self.ensure_places();
         if self.walk.stack.is_empty() || y.is_nan() {
@@ -8098,32 +7755,6 @@ impl DocumentLayout {
     /// its line is drawn: what a drag of a node shows and drops on
     /// ([`crate::engine::Command::MoveNode`]). `None` for an empty layout
     /// or a NaN point.
-    ///
-    /// The **boundary** is the edge of the block (or table) under `y`
-    /// nearer to `y`: the top half of a block is the boundary before it,
-    /// the bottom half the one after it, and the space between two blocks
-    /// is the boundary between them. So a gap held open between two
-    /// blocks, whatever its height, answers the boundary it stands at.
-    /// Its line is drawn in the middle of the space between the two
-    /// blocks, at the top of the first block and at the bottom of the
-    /// last.
-    ///
-    /// A boundary can have several places, one per depth
-    /// ([`crate::engine::Boundary`]): after an aside, or inside it at its
-    /// end. **`x` chooses**: each place's line starts at the text edge of
-    /// the node beside it in its parent, and the deepest place whose line
-    /// starts at or left of `x` wins, a deeper one only when it starts
-    /// further right than the one outside it (where a container draws no
-    /// inset of its own, the outer place). A place inside a list item is
-    /// past the item's marker. Places inside a table are not offered: a
-    /// table's boundaries are its two edges.
-    ///
-    /// **Under a presentation** ([`Self::set_presentation`]) the answer
-    /// holds still while the page makes room. A point inside a gap's room
-    /// answers that gap's place, whatever `x`, with its line in the middle
-    /// of the room. A collapsed node takes no room: the boundaries around
-    /// it are one, and its two edges in the parent it stands in answer
-    /// the place before it, which moving it there leaves where it is.
     pub fn boundary_at(&mut self, doc: &Document, x: f32, y: f32) -> Option<BoundaryLine> {
         self.ensure_places();
         if self.walk.stack.is_empty() || x.is_nan() || y.is_nan() {
@@ -8257,33 +7888,6 @@ impl DocumentLayout {
 
     /// The document-space top of a gap cursor's line that hangs `rise`
     /// above where the gap stands.
-    ///
-    /// prosemirror-gapcursor's widget is a zero-height block in its
-    /// parent's flow: after the sibling before it, outside every box that
-    /// sibling draws, or at the top of the parent's content when it is the
-    /// parent's first. Its line hangs a little above it. Here:
-    ///
-    /// - with a sibling before the gap, the gap stands at the bottom of
-    ///   that sibling -- of its block (its table, for a table) or of the
-    ///   outermost node view's frame that closes there inside the parent
-    ///   -- and the gap the sibling leaves below when another follows,
-    ///   which is the next sibling's top. The gap a block leaves is
-    ///   between two blocks, never a margin under the last
-    ///   ([`Self::content_height`]), so a gap that ends its parent stands
-    ///   at its last sibling's bottom, inside the parent and above its
-    ///   bottom inset. The rise never takes the line above the sibling's
-    ///   bottom;
-    /// - at the parent's start, the gap stands at the top of what starts
-    ///   there: the frame of the outermost node view that opens there
-    ///   inside the parent, its insets included, else the block (its
-    ///   table);
-    /// - after a sibling the presentation collapses
-    ///   ([`crate::view::presentation`]), which takes no room, the gap
-    ///   stands where it would at the parent's start: at the top of what
-    ///   follows.
-    ///
-    /// So the line is never inside the frame of a node view the gap is
-    /// outside of, which is where that view's chrome is drawn.
     pub fn gap_top(&mut self, gap: &crate::engine::gap_cursor::GapContext, rise: f32) -> f32 {
         self.ensure_places();
         let level = gap.parents.len();
@@ -8371,14 +7975,6 @@ impl DocumentLayout {
     /// position that names it: a block atom's marker (a rule, an image
     /// block), or an inline atom's sentinel. `None` over text, over a
     /// hard break, or outside the page.
-    ///
-    /// prosemirror-view's `posAtCoords(...).inside` as `selectClickedLeaf`
-    /// reads it (`input.ts`): the innermost node under the pointer, kept
-    /// only when it is an atom. A block atom is its whole box, gaps
-    /// included, since a rule is one pixel tall and a press near it
-    /// means it; an inline atom is the cell its sentinel occupies on its
-    /// row ([`BlockLayout::atom_box`]), which is also where its chip is
-    /// drawn.
     pub fn leaf_at_point(
         &mut self,
         doc: &Document,
@@ -8813,10 +8409,7 @@ impl DocumentLayout {
     /// The row a caret on `row` moves to going up or down, by the same
     /// step as [`Self::move_vertical`]: the next row of the block, else
     /// the nearest row of the next block that shows, and inside a table
-    /// the cell above or below in the column under `goal_x`. `None` at
-    /// the top or bottom of the document, or for a row that does not
-    /// exist. For an extension that moves a target of its own a line at
-    /// a time.
+    /// the cell above or below in the column under `goal_x`.
     pub fn adjacent_row(
         &mut self,
         doc: &Document,
@@ -8939,14 +8532,10 @@ impl DocumentLayout {
     }
 }
 
-/// Node views' frames ([`crate::extension::node`]).
 impl DocumentLayout {
     /// The frame of a node a view is registered for, in document space:
     /// its whole frame, insets included, from this layout's placement
-    /// (blocks not laid out stand at their estimates). `None` for a node
-    /// no view is registered for, and for one whose blocks are all hidden
-    /// whole, which has no frame. The twin of
-    /// [`Self::laid_out_rects_for_range`] for a node.
+    /// (blocks not laid out stand at their estimates).
     pub fn node_frame(&mut self, node: &NodeRef) -> Option<Rect> {
         self.ensure_places();
         let n = self.find_node(node)?;
@@ -8956,10 +8545,7 @@ impl DocumentLayout {
     /// The nodes a view is registered for whose frames meet `viewport`
     /// (document-space y), in document order, a node before the nodes
     /// inside it: each with its frame, text frame and insets, and its
-    /// first and last rows when those blocks are laid out. Measures
-    /// nothing. What a frame exposes
-    /// ([`crate::extension::frame::Prepared::nodes`]), which also says which
-    /// are selected; here none is, and each is fully opaque.
+    /// first and last rows when those blocks are laid out.
     pub fn nodes_in(&mut self, viewport: Range<f32>) -> Vec<ExposedNode> {
         self.ensure_places();
         let mut out = Vec::new();
@@ -9071,32 +8657,11 @@ impl DocumentLayout {
     }
 }
 
-/// The empty hint: what an empty document shows in place of its text.
 impl DocumentLayout {
     /// Show `hint` ("Add a note…") while the document is empty, in the
     /// theme's [`Theme::empty_hint`] ink; `None` shows nothing. (HTML and
     /// ARIA call this a field's placeholder; here a placeholder is the
     /// room held for hidden text, [`crate::engine::hidden::Placeholder`].)
-    ///
-    /// Empty is one block of the schema's default type, outside any
-    /// container, with no text: what a new note, a cleared comment field
-    /// or a sent chat message is. The hint is not document text: the
-    /// document, the selection, copying, the input method and assistive
-    /// technology's value all see an empty block, and the caret sits at
-    /// its start. It is laid out at the block's style and width and
-    /// wraps, so the block is as tall as the hint (one line for a short
-    /// one), which is what a view fitted to its content measures
-    /// ([`crate::view::fit`]). A front end announces it to assistive
-    /// technology as the field's placeholder ([`Self::empty_hint`]).
-    ///
-    /// The hint follows the document, not what is visible
-    /// ([`crate::engine::hidden`]): a document whose text is all hidden is
-    /// not empty, so it shows no hint, and with nothing visible it takes
-    /// no room but its padding (a fitted view's minimum, or a band the
-    /// application holds for the hidden range, keeps it open). An empty
-    /// document whose one block the application hides shows no hint
-    /// either: the hint is drawn in that block's place, and a block hidden
-    /// whole has none.
     pub fn set_empty_hint(&mut self, hint: Option<String>) {
         if self.empty_hint == hint {
             return;
@@ -9270,10 +8835,6 @@ impl DocumentLayout {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The scroll offset that keeps `rect` (document space) inside a viewport
-    /// of `viewport_height`, with `margin` pixels of slack. `padding` is the
-    /// page padding folded into the scroll offset (`scroll_y` 0 shows the top
-    /// of the page, whose first block starts `padding` below it).
     pub fn scroll_to_reveal(
         scroll_y: f32,
         padding: f32,

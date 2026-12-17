@@ -2,28 +2,6 @@
 //! annotations, the presentation of blocks and gaps, how a view takes
 //! its height, motion and drag tuning, search highlights, fonts, and the
 //! clock.
-//!
-//! Nothing here names a UI framework: `proseframe::gpui` and
-//! `proseframe::egui` read these settings and draw by them. An app sets
-//! them on its view. The pieces a toolkit's adapter builds on are in
-//! [`crate::adapter::front_end`], and the extension API, with the
-//! layout an extension reads, in [`crate::extension`].
-//!
-//! - [`typography`], [`theme`], [`fonts`]: sizes, colors, what a face is.
-//!   [`theme`] speaks the editor's own [`theme::Color`] and
-//!   [`theme::Appearance`], so a backend converts at its own boundary.
-//! - [`look`]: how a mark or an annotation kind is drawn.
-//! - [`presentation`]: how a block or a gap between blocks is presented.
-//! - [`fit`]: how a view takes its height, filling its host or fitting
-//!   its content at the width it is given.
-//! - `reflow`, behind the `reflow` feature: the motion of text that moves
-//!   when an edit reflows it, and its tuning.
-//! - [`block_drag`]: dragging a block by its handle, and its tuning.
-//! - [`search`]: how search matches are highlighted.
-//! - [`clock`]: the time the view's motion reads.
-//! - `test_host`, behind the `internals` feature, is a front end with no
-//!   window, for testing an extension: events sequenced as a window
-//!   sequences them, frames drawn into a list.
 
 pub(crate) mod a11y;
 pub(crate) mod accessible;

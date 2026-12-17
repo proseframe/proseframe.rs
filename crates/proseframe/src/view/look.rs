@@ -3,15 +3,6 @@
 //! [`crate::document::Feature::annotation`]), so nothing is declared that
 //! draws as nothing by mistake.
 //!
-//! A look the view draws is built from parts: an ink for the glyphs, bold,
-//! italic and letter spacing, a wash behind the text, an underline and a
-//! strikethrough. Each colored part has an [`Ink`]. The layout reads the glyph parts where it
-//! reads the built-in marks, into the [`crate::extension::shaper::StyledRun`]
-//! fields every front end already draws, and measures the rows of a marked
-//! run once, with its block's layout. The washes and lines are drawn by
-//! the shared view through [`crate::extension::Painter`], so GPUI,
-//! egui and an outside front end draw them with no work of their own.
-//!
 //! ```
 //! use proseframe::view::look::{Ink, Line, Look, Wash};
 //! use proseframe::view::Color;
@@ -286,8 +277,6 @@ impl Line {
     /// The line's middle `pixels` below the baseline (negative: above).
     /// Without an offset an underline and a strikethrough sit where the
     /// built-in ones do ([`crate::view::typography::DecorationStyle`]).
-    /// Below the descenders ([`Line::below_descenders`]), the offset
-    /// moves the line from there instead.
     #[must_use]
     pub fn offset(mut self, pixels: f32) -> Line {
         let em = self.offset.map_or(0.0, |(_, em)| em);
@@ -316,10 +305,7 @@ impl Line {
 
     /// An underline that breaks where a letter's descender crosses it,
     /// with a small gap on each side (`text-decoration-skip-ink`). A
-    /// strikethrough ignores it. It takes the `skip-ink` feature, which
-    /// reads glyph outlines; without it, and under a shaper that cannot
-    /// hand over its faces ([`crate::extension::shaper::Shaper::face`]),
-    /// the line is drawn whole.
+    /// strikethrough ignores it.
     #[must_use]
     pub fn skip_ink(mut self) -> Line {
         self.skip_ink = true;
@@ -436,9 +422,7 @@ impl Wash {
     /// Never draw over another wash of the same annotation kind: where two
     /// annotations of the kind overlap on a line, the overlap is drawn once,
     /// by the first in document order, and each later one draws only what
-    /// is left of it. Without it, each draws all of its own and an overlap
-    /// is drawn twice. Two marks of one name never overlap, so a mark's
-    /// wash is drawn as it is.
+    /// is left of it.
     #[must_use]
     pub fn merged(mut self) -> Wash {
         self.merged = true;
@@ -647,16 +631,6 @@ pub struct MarkedRun {
 type When = dyn Fn(&Inked<'_>) -> bool;
 
 /// How one mark or annotation kind is drawn.
-///
-/// [`Look::plain`] draws its text as plain text, on purpose: a mark that
-/// only means something, such as a speaker or a code tag.
-/// [`Look::painted`] is drawn by the feature's own extension, which the
-/// view hands the measured rows of every annotation of the kind
-/// ([`crate::extension::Canvas::annotations_of`]) and of every mark
-/// ([`crate::extension::Canvas::marks_of`]). Any other look is drawn
-/// by the view from its parts ([`Look::drawn`] and the parts after it),
-/// and a painted look may have parts too, which the view draws under and
-/// over what the extension paints.
 #[derive(Clone, Default)]
 pub struct Look {
     painted: bool,
@@ -766,12 +740,7 @@ impl Look {
     }
 
     /// The glyphs set with these OpenType features: tabular figures for
-    /// times that stack, a stylistic set for a kind of text. Each choice
-    /// the look makes replaces the block's
-    /// ([`crate::view::typography::Typography::body_features`]) and the
-    /// rest stay the block's; stylistic sets and character variants add
-    /// to the block's. A higher [`Look::rank`]'s choice wins. Code keeps
-    /// the face's own.
+    /// times that stack, a stylistic set for a kind of text.
     #[must_use]
     pub fn features(mut self, features: FontFeatures) -> Look {
         self.features = Some(features);
@@ -781,8 +750,7 @@ impl Look {
     /// The glyphs drawn in `case` in place of the block's
     /// ([`crate::view::typography::Typography::body_case`]): capitals for a
     /// label kept as ordinary text underneath. [`TextCase::None`] draws the
-    /// run as typed inside a block set in capitals. A higher
-    /// [`Look::rank`]'s case wins. Code keeps the case typed.
+    /// run as typed inside a block set in capitals.
     #[must_use]
     pub fn case(mut self, case: TextCase) -> Look {
         self.case = Some(case);

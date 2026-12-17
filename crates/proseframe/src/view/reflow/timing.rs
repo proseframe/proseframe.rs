@@ -131,10 +131,6 @@ impl Phasing {
 /// Every number of the motion. `ReflowTuning::default()` is Proseframe's
 /// own choice; change any field, during a motion too (the next frame
 /// reads it).
-///
-/// Every field is public and none is hidden, so a look written as a
-/// struct literal names them all and a field added later does not compile
-/// there until it is chosen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReflowTuning {
     /// How long the whole motion takes at real speed, in milliseconds,
@@ -308,26 +304,16 @@ fn latest<'a>(spans: impl Iterator<Item = &'a Span>) -> Option<f32> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Eval {
-    /// The motion's progress, 0..1.
     pub p: f32,
-    /// The movements: vertical, along the rows, leaving a line, entering
-    /// one. 0..1, past either end while a spring overshoots.
     pub vertical: f32,
     pub along: f32,
     pub leave: f32,
     pub enter: f32,
-    /// The fades, 0..1: a piece leaving its line, one entering, the words,
-    /// the blocks.
     pub leave_fade: f32,
     pub enter_fade: f32,
     pub words: f32,
     pub blocks: f32,
-    /// What is left of a motion this one took over mid-flight: a place it
-    /// was drawn at is `δ × carry.0 + v × carry.1` away from where this
-    /// motion has it, and an opacity `δ × carry.2` (see
-    /// [`super::motion::Offset`]).
     pub carry: (f32, f32, f32),
-    /// How far a piece changing lines travels along it.
     pub travel: f32,
 }
 

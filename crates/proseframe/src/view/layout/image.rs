@@ -13,14 +13,6 @@ use super::{BlockLayout, DocumentLayout, Rect, StackItem};
 /// block renderers, and the node views' `paint` and `paint_over` of the
 /// node and of the nodes inside it, at the node's current wrap width, in
 /// **node-local space** (the origin at the top-left of the node's frame).
-/// Never the caret, the selection, an extension's layer or a hosted
-/// element, and nothing the presentation does to the node (it is painted
-/// whole and opaque; the host picks the opacity).
-///
-/// Paint it with [`crate::adapter::front_end::paint::draw_image`], which
-/// draws its steps with [`NodeImage::blocks`] and [`NodeImage::nodes`] and
-/// puts node-local `(0, 0)` where the host wants it: what GPUI's
-/// `NodeImageElement` and egui's `EditorWidget::paint_node_image` do.
 #[derive(Clone, Debug)]
 pub struct NodeImage {
     node: NodeRef,
@@ -71,17 +63,11 @@ impl NodeImage {
     }
 }
 
-/// A node's image ([`NodeImage`]).
 impl DocumentLayout {
     /// The image of `node` ([`NodeImage`]): its blocks laid out where they
     /// are not (the node scrolled off, or collapsed by the presentation),
     /// sharing their layouts with the flow, and its paint steps in
-    /// node-local space at its current wrap width. `None` when the node is
-    /// not found, or every block of it is hidden.
-    ///
-    /// A table inside it is drawn as the page draws it. Laid out off the
-    /// page, a block's height may change from its estimate and move what
-    /// is below it, as any measurement does.
+    /// node-local space at its current wrap width.
     pub fn node_image(
         &mut self,
         doc: &Document,

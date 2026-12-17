@@ -551,10 +551,6 @@ pub(crate) fn run(steps: &[Step], painter: &mut SurfacePainter<'_>, parts: &mut 
 /// Draw one frame's `steps` onto `surface`, in order: what the view owns
 /// through the surface's verbs, and every renderer, node view, inline view
 /// and extension through an [`crate::extension::Painter`] over it.
-/// `blocks` are what the steps' `exposed` indices name
-/// ([`crate::extension::frame::Prepared::blocks`]). Answers whether
-/// anything drawn asked for another frame
-/// ([`crate::extension::Painter::request_animation_frame`]).
 pub fn draw(
     steps: &[Step],
     blocks: &[Exposed],
@@ -589,8 +585,7 @@ pub fn draw_part(
 /// Draw a node's image ([`crate::extension::layout::NodeImage`]) onto
 /// `surface` at `opacity`, node-local `(0, 0)` at the scene's origin: its
 /// steps faded below 1, nothing at 0, with its own blocks and nodes and no
-/// extension. A scale or a rotation is the toolkit's to apply around this
-/// ([`paint::ImageTransform`]).
+/// extension.
 pub fn draw_image(
     image: &NodeImage,
     opacity: f32,

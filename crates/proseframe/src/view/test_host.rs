@@ -1,33 +1,6 @@
 //! [`TestHost`]: a front end with no window, for driving an extension in
 //! a test.
 //!
-//! An extension written against this crate runs on every front end, and
-//! it can be tested without any of them: a `TestHost` owns the engine,
-//! the layout and everything a view carries between events, and drives
-//! them through the same doors a toolkit's adapter calls
-//! ([`crate::adapter::front_end::View`]): its pointer, key, text and wheel
-//! events go through [`crate::adapter::front_end::View::event`]'s
-//! sequence, its input method through
-//! [`crate::adapter::front_end::View::ime`], and each frame is drawn
-//! through [`crate::adapter::front_end::View::frame`], as a still
-//! ([`crate::adapter::front_end::Area::still`]), onto a
-//! [`crate::adapter::front_end::Surface`] that writes a list of what was
-//! drawn ([`Drawn`]) instead of pixels. Text is shaped by the monospace
-//! [`MonoShaper`] (ten pixels a character) unless a test brings its own
-//! shaper, so every rectangle in a failure reads as a number of
-//! characters.
-//!
-//! Document space is window space here: the column's top-left is
-//! `(0, 0)`, so a pointer event's coordinates are the document-space
-//! points an extension measured and drew at.
-//!
-//! The state and the sequencing are [`FrontEnd`]'s, which a `TestHost`
-//! keeps beside its engine and layout and dereferences to
-//! (`host.theme`, `host.focused`, `host.extension::<E>()`); what is its
-//! own is the recording surface, the fixed clock and window, and the
-//! conveniences a test wants. A feature goes on with
-//! [`TestHost::add_feature`], as it goes on a document and its views.
-//!
 //! ```
 //! # #[cfg(feature = "automerge")] {
 //! use proseframe::document::Feature;
@@ -85,12 +58,6 @@ use crate::view::typography::Typography;
 
 /// A front end with no window: one document, its extensions, and a log of
 /// what each frame draws.
-///
-/// Everything a view carries between events beside the engine and the
-/// layout is the [`FrontEnd`] it dereferences to. Its clock is a
-/// [`ManualClock`] at zero, so every event happens at the same instant
-/// unless a test replaces [`FrontEnd::clock`] with a clock it keeps a
-/// handle to.
 #[derive(Debug)]
 pub struct TestHost {
     /// The engine.
@@ -261,11 +228,7 @@ impl TestHost {
         self.door(true, |_, b, kit| Seam::measure(b, width, kit)).0
     }
 
-    /// Animate hiding and showing ([`Bound::set_reflow`]). The host
-    /// paints glyphs one by one into its log ([`Drawn::Glyph`]), so it
-    /// animates; it starts with reduced motion on, which snaps, so a test
-    /// of the motion also turns that off
-    /// (`host.set_reduced_motion(false)`).
+    /// Animate hiding and showing ([`Bound::set_reflow`]).
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_reflow(&mut self, on: bool) {
@@ -313,10 +276,7 @@ impl TestHost {
 
     /// The image of `node` ([`DocumentLayout::node_image`]) drawn where
     /// `transform` puts it, recorded as [`TestHost::draw`] records a frame:
-    /// what a host's lifted card paints. The recording painter only moves
-    /// what it records, so it draws an image at its own scale and unrotated
-    /// and refuses any other ([`crate::adapter::front_end::paint::ImageTransform::check`]).
-    /// `Ok` with nothing drawn for a node not found.
+    /// what a host's lifted card paints.
     ///
     /// # Errors
     ///
@@ -435,9 +395,7 @@ impl TestHost {
     /// The nodes a view is registered for that one frame exposes
     /// ([`Prepared::nodes`], drawing nothing): each one's frame, text
     /// frame and insets in document space (which is this host's window
-    /// space), whether it is selected, its first and last rows. These are
-    /// the nodes a window would host live elements for this frame, and the
-    /// only ones.
+    /// space), whether it is selected, its first and last rows.
     pub fn node_frames(&mut self) -> Vec<crate::view::node::ExposedNode> {
         self.prepare().nodes
     }
@@ -446,7 +404,7 @@ impl TestHost {
     /// ([`crate::adapter::front_end::View::event`]): a move reaches the
     /// extensions wherever it is, and then the view while it is over the
     /// view or drags; a press over the view and a release reach the
-    /// extensions and then the view. Answers what the event came to.
+    /// extensions and then the view.
     pub fn pointer(&mut self, input: PointerInput) -> Delivered {
         let mut pointer = Pointer::new(input.kind, input.window_point);
         pointer.button = match input.kind {
@@ -537,11 +495,7 @@ impl TestHost {
     /// them ([`crate::extension::shaper::StyledRun::ink`] over the runs the
     /// block was shaped from, in the palette it was shaped in):
     /// `(character range in the block's text, ink)`, in order, with
-    /// neighbors of the same ink merged. `None` until the block is laid
-    /// out ([`TestHost::draw`] lays out what is on screen).
-    ///
-    /// The monospace shaper draws no glyphs, so this is where a test sees
-    /// the color an extension gave text ([`extension::TextColors`]).
+    /// neighbors of the same ink merged.
     pub fn text_inks(&self, block: usize) -> Option<Vec<(std::ops::Range<usize>, Color)>> {
         let layout = self.layout.block_layout(block)?;
         Some(text_inks(layout, self.layout.theme()))

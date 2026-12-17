@@ -1,32 +1,5 @@
 //! The time an edit is made at, for undo grouping.
 //!
-//! The engine groups undo as prosemirror-history does: a change joins the
-//! current undo step unless more than the new-group delay (500 ms) passed
-//! since the one before it, or it does not touch what that one changed.
-//! The engine does not read a clock of its own; it is told the time
-//! (the session's clock, [`crate::document::Session`]). In ProseMirror that time is
-//! `tr.time`, which a `Transaction` takes from `Date.now()` when it is
-//! **created** (`prosemirror-state` `src/transaction.ts:62`): when the change
-//! is made, not when it is painted.
-//!
-//! So the view reads its [`Clock`] as it starts one event, and every
-//! handler of the event hands that time to the engine before it does
-//! anything else. An adapter that forgot would leave every change at the
-//! same instant, and a user typing across paragraphs for a minute would
-//! get it all back from one Undo.
-//!
-//! The same clock times the frames: the extensions' [`Frame::dt`] is the
-//! time between two frames' [`Clock::now`]. A host that runs its own
-//! animations on a clock of its own (a test's, which only the test moves)
-//! hands the view a [`Clock`] reading it, and the text's animations keep
-//! time with the host's.
-//!
-//! [`SystemClock`] is a running application's. A test uses a
-//! [`ManualClock`], which stands still until the test moves it, so
-//! nothing depends on how fast the machine is.
-//!
-//! [`Frame::dt`]: crate::extension::Frame::dt
-//!
 //! ```
 //! # use proseframe::view::clock::{Clock, ManualClock};
 //! let clock = ManualClock::new(0);
@@ -64,8 +37,7 @@ fn wall_now() -> Instant {
 /// A stand-in for the wall clock that [`SystemClock`] and the default
 /// [`Clock::now`] read, for a host that draws frames headlessly at
 /// instants it chooses (a frame-by-frame comparison of two builds): every
-/// view's clock then keeps the host's time. Per thread, as GPUI's
-/// foreground is.
+/// view's clock then keeps the host's time.
 #[cfg(feature = "testing")]
 pub mod wall {
     use std::cell::Cell;
@@ -98,9 +70,7 @@ impl std::fmt::Debug for dyn Clock + '_ {
 
 /// Wall-clock time, in the format of `Date.now()` (milliseconds since the
 /// Unix epoch), and monotonic: the epoch is read once, when the clock is
-/// made, and the time since is an [`Instant`]'s. A system clock set back
-/// while the application runs therefore cannot make a later change look
-/// earlier than the one before it.
+/// made, and the time since is an [`Instant`]'s.
 #[derive(Clone, Copy, Debug)]
 pub struct SystemClock {
     epoch_ms: u64,
@@ -141,9 +111,6 @@ impl Clock for SystemClock {
 
 /// A clock that stands still until it is moved: a test's. Clones share
 /// one time, so a test keeps a handle to the clock it gave the view.
-///
-/// Its frames stand still too: a frame drawn after the clock moved `ms`
-/// is `ms` after the last ([`Clock::now`]), however long the machine took.
 #[derive(Clone, Debug)]
 pub struct ManualClock {
     ms: Arc<AtomicU64>,
