@@ -1,82 +1,5 @@
 //! [`EguiShaper`]: `crate::extension::shaper::Shaper` over egui's own text
 //! layout.
-//!
-//! # How the two models line up
-//!
-//! The editor asks for a block's text as **visual rows carrying one x per
-//! code point** (`LineFragment`), plus the shaped lines behind
-//! `ShapedLineData` so glyphs can be enumerated later without re-shaping.
-//!
-//! egui lays out a [`LayoutJob`] — text plus [`LayoutSection`]s, which are
-//! the editor's styled runs — into a [`Galley`]: rows of glyphs, **one
-//! glyph per `char`**, with x relative to the row. egui 0.36 shapes with
-//! harfrust, so ligatures and marks are real; where a cluster has fewer
-//! glyphs than characters it emits zero-width continuation glyphs so that
-//! `row.glyphs.len()` is the row's character count. That invariant is what
-//! makes this mapping cheap:
-//!
-//! | proseframe::view | egui |
-//! |---|---|
-//! | paint line (`PaintLine`) | one [`Galley`]: the text between two `\n` |
-//! | row (`LineFragment`) | one [`egui::epaint::text::PlacedRow`] |
-//! | `ShapedLineData` **run** | one `PlacedRow` as well |
-//! | wrap boundary | `{ run: r, glyph: 0 }` for each row `r` after the first |
-//!
-//! Reading the trait's "run" as "row" costs nothing, exactly as it does
-//! for the cosmic-text shaper: `crate::extension::glyphs::row_glyphs` walks
-//! from `{run: r, glyph: 0}` to `{run: r+1, glyph: 0}`, which is one row,
-//! and `glyph()` builds a `LineGlyph` out of egui's `Glyph` in place. No
-//! glyph is copied at shaping time.
-//!
-//! # What egui cannot answer
-//!
-//! A [`Galley`] is a *rendering* artifact, not a shaping result: its
-//! `Glyph` carries the `char`, the position, the advance and the atlas
-//! rectangle, and **not the glyph id and not the face** the shaper
-//! resolved (both are dropped after tessellation, and `section_index` is
-//! deliberately invalidated). So `LineGlyph::id` is always `GlyphId(0)`
-//! here and `LineGlyph::font` is the face the *request* named rather than
-//! the one that drew it.
-//!
-//! # Right-to-left text
-//!
-//! epaint shapes each run of one face in the direction harfrust guesses
-//! from its script, so a Hebrew or Arabic word comes back drawn right to
-//! left: its glyphs in drawn order, last letter first. Its continuation
-//! glyphs assume clusters ascend, so after every such word it adds
-//! zero-width echoes of the word's later letters, and a letter's points or
-//! dots come as extra zero-width glyphs carrying the letter's `char`. A
-//! line with right-to-left letters is named in `name_by_runs`: each word is
-//! matched from its last letter back, a letter's mark glyphs go with it,
-//! its echoes name nothing, and a row starts at the lowest character it
-//! holds. Each character's advance is then its glyph's.
-//!
-//! What it cannot do: where one face has both the letters and the spaces
-//! between them, epaint shapes the whole line as one right-to-left run and
-//! wraps it in drawn order, last words on the first row. That line is kept
-//! on one row, wider than the column.
-//!
-//! # Where a row may not break
-//!
-//! `ShapeRequest::no_break` names the run of glue an inline atom is
-//! shaped as: **no row may end inside it**, or the chip is drawn in two
-//! pieces on two rows. egui offers no way to say so before the fact — it
-//! picks its own break candidates, preferring whitespace and falling back
-//! to the last character that fit — so this shaper repairs the rows after
-//! the fact, in `join_rows`. A row that starts inside such a run
-//! is appended to the row before it, glyphs and tessellated mesh alike
-//! translated by the width already on that row, and the joined row runs
-//! over the column, which is the one overflow an atom is allowed.
-//!
-//! It is rarely needed, because the placeholder is U+00A0 and epaint
-//! excludes that character by name from the whitespace it would break at:
-//! while the row holds any other candidate, egui breaks there of its own
-//! accord. The repair is for the row that holds none — an atom after a
-//! long unbroken word, or an atom wider than the column. `tests/egui/no_break.rs`
-//! sweeps the column widths and `FrameStats::no_break_violations` is what
-//! the layout counts if a shaper ever stops doing this. The repair can go
-//! once epaint implements UAX #14's rule for glue (LB12: no break inside
-//! a run of U+00A0); those tests hold the behavior either way.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -123,15 +46,10 @@ struct AtlasGeneration {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Families {
-    /// The reading face.
     pub regular: FontFamily,
-    /// The bold cut.
     pub bold: FontFamily,
-    /// The italic cut.
     pub italic: FontFamily,
-    /// The bold italic cut.
     pub bold_italic: FontFamily,
-    /// The face code is set in.
     pub mono: FontFamily,
 }
 
@@ -182,19 +100,9 @@ impl Families {
 }
 
 crate::model::pub_for_internals_item! {
-    /// One shaped paragraph line: egui's galley, kept whole, with the two side
-    /// arrays the neutral side needs and egui does not keep.
-    ///
-    /// This is what a renderer gets back from
-    /// `PaintGlyphs::downcast::<EguiLine>()` — and because it is egui's own
-    /// [`Galley`], the renderer can hand egui's tessellated row meshes
-    /// straight back to egui, which is how the marks, the underlines and the
-    /// strikethroughs draw themselves.
     #[derive(Debug)]
     pub struct EguiLine {
-        /// egui's laid-out line.
         pub galley: Arc<Galley>,
-        /// Font size the line was shaped at.
         pub font_size: f32,
         boundaries: Vec<GlyphIndex>,
         bytes: Vec<Vec<u32>>,
@@ -248,12 +156,6 @@ impl ShapedLineData for EguiLine {
 
 /// A shaper over egui's text layout: a handle on the context that owns the
 /// fonts, and the typography that names which family a run is set in.
-///
-/// [`egui::Context`] is an `Arc` behind a lock, so this is cheap to clone
-/// and cheap to rebuild — which is what lets it be made fresh every frame
-/// with the theme's ink in it, the way `proseframe::gpui`'s shaper is.
-/// `Shaper::shape` taking `&self` therefore costs nothing here: the
-/// context is internally mutable and needs no `RefCell`.
 #[derive(Debug, Clone)]
 pub struct EguiShaper {
     ctx: egui::Context,
@@ -293,14 +195,6 @@ impl EguiShaper {
     /// The egui format one [`StyledRun`] is laid out with: the family,
     /// the size and the ink ([`StyledRun::ink`]: an extension's color,
     /// the link or code ink, or `color`).
-    ///
-    /// Not the underline and not the strikethrough, though egui would
-    /// draw both from a [`Stroke`] on the format: this shaper answers
-    /// `false` to [`Shaper::draws_decorations`], so the view emits the
-    /// rules as quads of its own. egui measures them from the row's
-    /// *font* box, which put the rule somewhere no other front end put
-    /// it; one rule for every front end is worth more than the free
-    /// ride.
     pub fn format(
         &self,
         run: &StyledRun,
@@ -564,66 +458,23 @@ impl Shaper for EguiShaper {
         }
     }
 
-    /// The view draws them. egui would tessellate an underline and a
-    /// strikethrough into the row's mesh from the format, but it
-    /// measures both from the row's *font* box rather than from the
-    /// baseline the editor placed, so the rule landed somewhere no other
-    /// front end put it. The layout emits them instead, from the same
-    /// run, row and positions the inline code background comes from.
     fn draws_decorations(&self) -> bool {
         false
     }
 
-    /// Every glyph of a galley row is four vertices of the row's mesh
-    /// (`Glyph::first_vertex`), so one glyph is copied out of the mesh,
-    /// moved and faded on its own: the widget's hooks do it while hiding
-    /// and showing move the text.
     #[cfg(feature = "reflow")]
     fn paints_glyphs(&self) -> bool {
         true
     }
 
-    /// egui has `Fonts::row_height` and an ascent on every glyph, but
-    /// nothing that reports a face's ascent and descent on their own, so
-    /// a letter is laid out to read them off — once here rather than
-    /// once per empty block. The weight is not part of the question: the
-    /// reading family's faces share their vertical metrics. No cap height:
-    /// epaint reads the face's OS/2 table and keeps it to itself.
     fn line_metrics(&self, font_size: f32, _bold: bool, mono: bool) -> LineMetrics {
         self.face_metrics(font_size, mono)
     }
 
-    /// Positions and nothing else: a [`Galley`] is what egui is about to
-    /// draw, not what it shaped, so the glyph id and the face that drew
-    /// each character are gone by the time this shaper can read them (see
-    /// the module docs). An extension that cuts outlines asks this rather
-    /// than trusting the `GlyphId(0)` it would otherwise get.
     fn glyph_detail(&self) -> crate::view::shaper::GlyphDetail {
         crate::view::shaper::GlyphDetail::PositionsOnly
     }
 
-    /// A number for the memoized probe galley, which is the only thing
-    /// egui offers that changes when the atlas is rebuilt: a new number
-    /// each time the context lays out a new one.
-    ///
-    /// This is the shaper that the default answer of "my lines never go
-    /// stale" is wrong for, and wrong in the loudest way: a galley made
-    /// before a rebuild keeps texture coordinates into an atlas that is
-    /// gone and draws nothing at all, on a page that still has its
-    /// quads, its selection and its caret. egui rebuilds on its second
-    /// pass, where the renderer first reports the real maximum texture
-    /// size, and again whenever the atlas passes 80% full; the galley
-    /// cache is keyed by the scale too, so a scale change also shows up
-    /// here.
-    ///
-    /// The context keeps the galley it last saw and its number
-    /// (`AtlasGeneration`); a different galley takes the next number of
-    /// a process-wide count. So the number only goes up, and none comes
-    /// back: not when egui allocates the new galley where the old one
-    /// was (the old one's allocation is held for exactly that), not for
-    /// a layout moved to another context, and not after the context's
-    /// temporary data is cleared. It costs one memoized layout of `M`
-    /// and one lookup in the context's data.
     fn generation(&self) -> u64 {
         let probe = self.atlas_probe();
         self.ctx.data_mut(|data| {
@@ -974,7 +825,6 @@ fn append_row(into: &mut PlacedRow, row: &PlacedRow) {
 }
 
 crate::model::pub_for_internals_item! {
-    /// An `proseframe::view` color as egui's.
     pub fn color32(color: ViewColor) -> Color32 {
         let [r, g, b, a] = color.to_rgba8();
         Color32::from_rgba_unmultiplied(r, g, b, a)

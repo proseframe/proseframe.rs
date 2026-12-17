@@ -272,9 +272,7 @@ impl MemoryStore {
     /// An empty document, as [`MemoryStore::new`], that also keeps the
     /// sequence's history and so answers [`Store::cursor_at_version`] and
     /// [`Store::position_at_version`] (it reports the `history`
-    /// capability). The history grows with every insertion and deletion
-    /// for the store's life and is copied by `clone_with_new_actor`; for
-    /// tests and hosts that want those reads.
+    /// capability).
     pub fn with_history() -> MemoryStore {
         MemoryStore {
             seq_history: Some(Vec::new()),

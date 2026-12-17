@@ -1,36 +1,5 @@
 //! The conformance cases: what every [`Store`] must do, as functions
 //! over `&mut dyn Store` so an adapter runs the same cases on itself.
-//!
-//! Each case takes a **fresh, empty** store and builds what it needs
-//! through the trait. [`all`] lists them; a harness makes a new store
-//! per case and calls the function, which panics on the first thing it
-//! finds wrong. `tests/store/memory.rs` runs them on
-//! [`MemoryStore`](crate::store::MemoryStore), once as made by `new` and once
-//! by `with_history`.
-//!
-//! A case that needs a capability the store lacks returns early and
-//! passes, as the fork and `_at_version` cases do; what a store without
-//! it must answer instead is pinned by its own case
-//! ([`capabilities_tell_the_truth`],
-//! [`version_reads_answer_only_with_the_history_capability`]).
-//!
-//! Where a store's native behavior is surprising, the case pins what a
-//! model relies on, not the surprise: a cleared mark is absent from every
-//! read and `None` in a patch, whatever the store keeps underneath; a
-//! splice patch carries the marks the text really got. The converse
-//! holds too: what the model does not rely on is left to the store, and
-//! the cases say so where they stop short (patch grouping and order
-//! across objects, a deleted `Before` cursor, which side of a deleted
-//! element later text lands on, the ids of what an `abandon` restores, a
-//! copy made mid-transaction, and typing at a seam between mark calls or
-//! among deleted elements, where the four seam cases accept either
-//! answer the trait allows). Where the in-memory store and Automerge
-//! agree on such an answer, each pins it in its own tests, so neither
-//! drifts unnoticed.
-//!
-//! [`random_scripts`] runs seeded random scripts on a store beside the
-//! in-memory store; the shared case runs a short sweep and an adapter may
-//! run a long one.
 
 #![allow(clippy::missing_panics_doc)]
 
@@ -648,11 +617,6 @@ pub fn a_cleared_sub_range_across_a_marker_is_absent_from_it(store: &mut dyn Sto
 /// Deleting text beside a block marker leaves the marker's own marks
 /// alone, with another mark in force where the deletion starts: the text
 /// before the marker, the text after it, and a run reaching up to it.
-///
-/// A store that keeps marks as formatting boundaries (Yjs does) cleans
-/// up the boundaries a deletion leaves behind, and a cleanup that walks
-/// past a marker takes the marker's marks with it (Yrs 0.28's does, and
-/// silently: every other case here passed on a store with that bug).
 pub fn deleting_text_beside_a_marker_keeps_the_markers_marks(store: &mut dyn Store) {
     let hl = marks(&[("hl", Scalar::from("x"))]);
     let link = |s: &str| marks(&[("link", Scalar::from(s))]);
@@ -732,11 +696,7 @@ pub fn deleting_text_beside_a_marker_keeps_the_markers_marks(store: &mut dyn Sto
 /// A peer's change to a marker's mark, a clearing included, survives
 /// this replica's concurrent delete of the text just before the marker:
 /// the delete never touched the mark, so after both merges both replicas
-/// read the peer's value. It is the delete of
-/// [`deleting_text_beside_a_marker_keeps_the_markers_marks`], where a
-/// store that keeps marks as formatting boundaries could lose the
-/// marker's marks; one that wrote them back as a new change would
-/// outrank the peer's. Only on a store with the merge capability.
+/// read the peer's value.
 pub fn a_peers_mark_on_a_marker_survives_a_delete_beside_it(store: &mut dyn Store) {
     if !store.capabilities().merge {
         return;
@@ -964,10 +924,7 @@ fn probe_every_expansion(
 /// Store-defined case 1 of [`Store::mark`]: two calls with the same
 /// value over abutting ranges, one expansion for the name. Under
 /// `Before`, `After` and `Both` text typed at the seam joins, as the
-/// neighbor rule says, on every store. Under `None` the rule joins and a
-/// store that keeps the calls apart may not: either answer passes. Away
-/// from the seam (inside either call, at the outer edges) the rule is
-/// exact under every expansion.
+/// neighbor rule says, on every store.
 pub fn typing_at_a_seam_between_two_calls_with_the_same_value(store: &mut dyn Store) {
     layout(store);
     probe_every_expansion(
@@ -989,12 +946,7 @@ pub fn typing_at_a_seam_between_two_calls_with_the_same_value(store: &mut dyn St
 /// Store-defined case 2 of [`Store::mark`]: a later call with a different
 /// value, or a clearing, meeting an earlier call's run, one expansion
 /// for the name. Under `Before` and `After` every place follows the
-/// neighbor rule exactly. Under `None`, where the neighbors differ and
-/// an earlier run spans the place, a store may give that run's value
-/// (even one neither neighbor shows) where the rule gives nothing; under
-/// `Both`, where the left neighbor's call is the newer, a store may give
-/// its value where the rule gives the right's. Everywhere else the rule
-/// is exact under every expansion.
+/// neighbor rule exactly.
 pub fn typing_where_a_later_value_or_clearing_meets_an_earlier_run(store: &mut dyn Store) {
     layout(store);
     let table: &[(&str, &str, SeamCalls<'_>, SeamProbes<'_>)] = &[
@@ -1051,13 +1003,7 @@ pub fn typing_where_a_later_value_or_clearing_meets_an_earlier_run(store: &mut d
 }
 
 /// Store-defined case 3 of [`Store::mark`]: one name marked with
-/// different expansions over time. An earlier call's expansion may still
-/// decide at its edges, so text typed there may get a value the name held
-/// before, even one since cleared; and where the two sides' latest calls
-/// passed different expansions, which decides is the store's (per name,
-/// the latest; per element or per call, each side's own). Either answer
-/// passes there. Inside a run, and at edges no earlier call reaches, the
-/// rule is exact.
+/// different expansions over time.
 pub fn typing_where_a_name_changed_expansion_between_calls(store: &mut dyn Store) {
     layout(store);
     let on = || Some(Scalar::Bool(true));
@@ -1124,9 +1070,6 @@ fn typed_after_deleting(
 /// Store-defined case 4 of [`Store::mark`]: text typed where deleted
 /// elements lie between its neighbors may get what the calls reaching
 /// some place among them give, not the rule's answer over the neighbors.
-/// Each probe accepts the rule's answer and what a store placing the text
-/// among the deleted elements gives; the same marks made after the
-/// deletion, with nothing deleted between, pin the rule exactly.
 pub fn typing_where_deleted_elements_lie_between_the_neighbors(store: &mut dyn Store) {
     layout(store);
     let em = || Some(Scalar::Bool(true));
@@ -1688,13 +1631,6 @@ pub fn cursors_name_elements_and_survive_edits(store: &mut dyn Store) {
 /// An `After` cursor on a deleted element resolves to the next
 /// surviving element, through further deletions, to the end when nothing
 /// follows.
-///
-/// `After` only: it is the one side a model makes cursors with. Where a
-/// deleted element's `Before` cursor lands is store-defined (see
-/// [`Cursor`]); the in-memory store pins its own answer in its unit
-/// tests. So is whether text typed later at the deleted run's place
-/// counts before it: both answers pass at the end, and the in-memory
-/// store and Automerge (before) pin theirs in their own tests.
 pub fn a_cursor_on_a_deleted_element_resolves_to_its_neighbor(store: &mut dyn Store) {
     layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -1720,8 +1656,7 @@ pub fn a_cursor_on_a_deleted_element_resolves_to_its_neighbor(store: &mut dyn St
 /// Text inserted at a deleted element's place sits on one side of it,
 /// and which is the store's ([`Cursor`]): the cursor resolves to one end
 /// of the inserted text, the new text (after) or the old neighbor
-/// (before). Nothing else moves it: typing elsewhere, before or after the
-/// place, shifts it as it shifts any position.
+/// (before).
 pub fn text_typed_at_a_deleted_place_sits_on_one_side_of_it(store: &mut dyn Store) {
     layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -1743,8 +1678,7 @@ pub fn text_typed_at_a_deleted_place_sits_on_one_side_of_it(store: &mut dyn Stor
 /// A cursor that names no element of the sequence is `InvalidCursor`,
 /// on either side, whatever its string: not the store's id form at all,
 /// empty, starting with a multi-byte character, or the id of an object
-/// that is not a block marker. Never a panic. At a version too, on a
-/// store with the `history` capability.
+/// that is not a block marker. Never a panic.
 pub fn cursors_that_name_no_element_are_refused(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "abc").unwrap();
@@ -1839,8 +1773,7 @@ pub fn reads_at_the_current_version_match_the_present(store: &mut dyn Store) {
 /// At-version reads at an earlier version see the sequence as it stood
 /// then: its length, the element at each place (one deleted since
 /// included), and where a cursor was. A model's
-/// `cursor_at_version` / `position_at_version` are these. Only on a store
-/// with the `history` capability.
+/// `cursor_at_version` / `position_at_version` are these.
 pub fn reads_at_an_earlier_version_see_the_sequence_as_it_was(store: &mut dyn Store) {
     if !store.capabilities().history {
         return;
@@ -1967,8 +1900,7 @@ pub fn the_version_moves_only_with_a_commit_that_did_something(store: &mut dyn S
 /// A put of the scalar a key already holds is no change: no op, no
 /// patch, and the version stays where it was, so a caller that asks "has
 /// anything happened since" hears no. A different scalar is a change even
-/// when it reads alike (`Uint(1)` over `Int(1)`). `F64` is left out: a
-/// `NaN` or a zero of the other sign is store-defined (trait docs).
+/// when it reads alike (`Uint(1)` over `Int(1)`).
 pub fn a_put_of_the_value_already_there_is_no_change(store: &mut dyn Store) {
     let l = layout(store);
     let held = [
@@ -2023,10 +1955,7 @@ pub fn a_put_of_the_value_already_there_is_no_change(store: &mut dyn Store) {
 /// `abandon` puts everything back as the last commit left it: content,
 /// marks, maps, lists and the version. Identity only where the contract
 /// promises it (see [`Store::abandon`]): what the transaction did not
-/// delete keeps its id, and what it created is gone. The ids of what it
-/// deleted (the `rows` list, two characters) may come back new; the
-/// in-memory store and Automerge keep them, and pin that in their own
-/// tests.
+/// delete keeps its id, and what it created is gone.
 pub fn abandon_rolls_back_everything_since_the_last_commit(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -2085,11 +2014,7 @@ pub fn abandon_rolls_back_everything_since_the_last_commit(store: &mut dyn Store
 /// What `abandon` answers: every element and object the transaction
 /// deleted either kept its id (it is where it was) or is named in the
 /// answer with the copy that now stands in its place, and nothing the
-/// transaction left alone is named. Here the deleted things are
-/// characters on both sides of a block marker, the marker and the
-/// objects in it, a list element, and a map holding a list with an
-/// element. A store that keeps
-/// ids (the in-memory store, Automerge) answers nothing.
+/// transaction left alone is named.
 pub fn abandon_reports_what_it_put_back_under_new_ids(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -2476,14 +2401,6 @@ fn replay_to_truth(store: &dyn Store, before: &Mirror, content: &ObjectId, patch
 
 /// Each object's patches are in running coordinates, and applied in the
 /// order given they leave a reader with exactly what the store reads.
-///
-/// Deliberately loose, so that no store's grouping is pinned: a store
-/// may merge ops into fewer patches (Automerge sends `insert "abc"`,
-/// `insert "xy"` at 2 and `delete 1` as one `SpliceText "xybc"`, across
-/// commits inside one log too) and may give a spliced run the marks it
-/// ended with rather than a `Mark` after it. Do not re-tighten this to
-/// one patch per op: a model applies the patches, it does not count
-/// them.
 pub fn patches_arrive_in_running_coordinates(store: &mut dyn Store) {
     let l = layout(store);
     let before = Mirror::read(store);
@@ -2515,17 +2432,6 @@ pub fn patches_arrive_in_running_coordinates(store: &mut dyn Store) {
 /// Every patch says which object it landed on and how to reach it from
 /// the root, so a reader can route a marker's attribute, a side object's
 /// list and the content apart; applied in order they reproduce the store.
-///
-/// Deliberately loose about grouping, so that no store's is pinned:
-/// Automerge orders one log's patches by object id rather than by op
-/// (the content's marker insert first, then the `objects` root, the
-/// root marker, its `attrs`, the table, the new marker), and sends
-/// nothing for ops that cancel within the log (a list element inserted
-/// and deleted), though it keeps a map put that a later delete undid. A
-/// patch may even arrive before the one that created its object; the
-/// mirror takes that. Do not re-tighten this to op order or to a patch
-/// per op: a model routes each patch by its own `obj` and `path` and
-/// needs nothing else.
 pub fn patches_route_by_object_and_path(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -2619,9 +2525,7 @@ pub fn abandon_drops_the_log_and_stops_logging(store: &mut dyn Store) {
 /// holds and what `merge`, `fork` and `save` do: `merge` exactly on a
 /// [`ReplicatedStore`], `persist` exactly on a
 /// [`PersistentStore`](crate::adapter::store::PersistentStore), and a
-/// delivery only from a replicated store. Without the merge capability
-/// there is no `fork` either, since a replica that cannot be merged back
-/// is not one.
+/// delivery only from a replicated store.
 pub fn capabilities_tell_the_truth(store: &mut dyn Store) {
     let caps = store.capabilities();
     assert_eq!(caps.merge, store.tier().replicated().is_some());
@@ -2796,8 +2700,7 @@ pub fn a_merge_of_another_document_is_refused(store: &mut dyn Store) {
 /// A packet ([`ReplicatedStore::receive`]) is taken whole or not at all:
 /// bytes cut short, and a whole packet with bytes after it that are not
 /// one, are `InvalidData` and change nothing. A packet taken twice changes
-/// nothing the second time and says it was held. A store that keeps no
-/// replicas has no packets to take.
+/// nothing the second time and says it was held.
 pub fn a_packet_is_taken_whole_or_not_at_all(store: &mut dyn Store) {
     let delivery = store.capabilities().delivery;
     if delivery == Delivery::None {
@@ -2846,7 +2749,7 @@ pub fn a_packet_is_taken_whole_or_not_at_all(store: &mut dyn Store) {
 /// maps under it, go through as into ones still there (an undo puts back
 /// a block's attributes after a peer deleted the block), change nothing
 /// anyone reads (the marker stays deleted, with no path), and an abandon
-/// takes them back. Only on a store with the merge capability.
+/// takes them back.
 pub fn writes_into_a_marker_a_merge_deleted_go_through(store: &mut dyn Store) {
     if !store.capabilities().merge {
         return;
@@ -2893,12 +2796,6 @@ pub fn writes_into_a_marker_a_merge_deleted_go_through(store: &mut dyn Store) {
 
 /// A clone, made between transactions, has the same content under its
 /// own actor, and the two edit independently.
-///
-/// Only between transactions: a model copies a document to try an edit
-/// out, never with one open, and Automerge commits an open transaction
-/// (under the old actor) when a copy gets its new actor, so what a copy
-/// made mid-transaction holds is not pinned (see
-/// [`Store::clone_with_new_actor`]).
 pub fn a_clone_is_an_independent_copy_between_transactions(store: &mut dyn Store) {
     layout(store);
     store.insert_text(1, "open").unwrap();
@@ -2929,8 +2826,7 @@ pub fn a_clone_is_an_independent_copy_between_transactions(store: &mut dyn Store
 /// every op: text, markers, deletions across markers, marks over markers,
 /// map puts and deletes, list inserts and deletes, cursors, commits,
 /// abandons and the change feed ([`random_scripts`] says what is compared
-/// and where the contract lets the stores differ). Twelve seeds of 200
-/// ops; an adapter runs a longer sweep with [`random_scripts`] directly.
+/// and where the contract lets the stores differ).
 pub fn random_scripts_read_as_on_the_memory_store(store: &mut dyn Store) {
     random_scripts(store, 1..13, 200);
 }
@@ -2938,9 +2834,7 @@ pub fn random_scripts_read_as_on_the_memory_store(store: &mut dyn Store) {
 /// Random edits on three replicas merged into one another, the change
 /// feed on and off ([`random_merges`] says what is checked): each merge's
 /// patches replay to what the store reads, and what it reads is what a
-/// fresh copy of it reads. Eight seeds of 60 rounds; an adapter runs a
-/// longer sweep with [`random_merges`] directly. Passes at once on a store
-/// without the merge capability.
+/// fresh copy of it reads.
 pub fn random_merges_patch_and_read_as_a_fresh_copy(store: &mut dyn Store) {
     random_merges(store, 1..9, 60);
 }
@@ -2968,8 +2862,7 @@ fn field_ids(store: &dyn Store, text: &ObjectId) -> Vec<ElementId> {
 /// spliced in code points; every character an id, which resolves where
 /// it is, and once deleted to its next survivor; so an undo by identity
 /// puts deleted text back in front of the character that followed it,
-/// and takes inserted text back wherever it now is. It reads through the
-/// ordinary object reads as a text where it sits.
+/// and takes inserted text back wherever it now is.
 pub fn a_field_text_is_read_and_spliced_by_identity(store: &mut dyn Store) {
     let l = layout(store);
     let Some((side, f)) = card_with_label(store, &l) else {
@@ -3343,9 +3236,7 @@ pub fn concurrent_field_splices_both_survive_a_merge(store: &mut dyn Store) {
 /// A cursor on an element deleted here resolves, after a merge, to the
 /// place the element held among a peer's insertions: after what the peer
 /// put right before it, before what the peer put right after it. This
-/// holds in the sequence, in a field text and in a list. A store that
-/// keeps no deleted list elements may refuse the list's cursor
-/// ([`Store::list_position`]). Only on a store with the merge capability.
+/// holds in the sequence, in a field text and in a list.
 pub fn a_deleted_elements_cursor_keeps_its_place_among_a_peers_insertions(store: &mut dyn Store) {
     if !store.capabilities().merge {
         return;

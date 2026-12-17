@@ -48,12 +48,6 @@ use crate::view::frame::FrameStats;
 /// its typography's interval
 /// ([`CaretStyle::blink_interval`](crate::view::typography::CaretStyle::blink_interval)).
 ///
-/// [`CaretBlink::Steady`] holds every caret steady and asks for no blink
-/// frames ([`FrontEnd::set_caret_steady`](crate::adapter::front_end::FrontEnd::set_caret_steady)): a host's "don't blink the
-/// caret" preference, or a headless capture or test that must not depend
-/// on where in the blink its frame lands. A view reads it when it renders,
-/// so set it before the windows open (or notify the views after).
-///
 /// ```ignore
 /// cx.set_global(proseframe::gpui::CaretBlink::Steady);
 /// ```
@@ -81,52 +75,16 @@ impl CaretBlink {
 #[non_exhaustive]
 pub enum EditorEvent {
     /// The document changed: TipTap's `onUpdate`, for an autosave, an
-    /// "unsaved" mark or a word count. Emitted once per transaction that
-    /// changed the document (a command, a keystroke, typed or pasted
-    /// text, an undo, each step of an input method's composition, a
-    /// change an extension made), never for a selection that only moved,
-    /// focus, scrolling or styling
-    /// ([`crate::extension::layout::DocumentLayout::document_changes`]).
-    ///
-    /// A change from the user's input is announced as the event is
-    /// handled; what the host changed through the view
-    /// ([`EditorView::execute`]) when the view next renders, which the
-    /// `cx.notify()` that follows such a change asks for.
-    ///
-    /// On a view over a shared [`crate::Document`] ([`EditorView::new`]) it
-    /// says that this view's text changed: a change made anywhere is
-    /// announced when the view next renders, which it asks for itself, and
-    /// each mounted view of the document announces it. Work that belongs to
-    /// the document (saving it, keeping an index) observes the document
-    /// ([`crate::Document::observe`]), which tells it once.
+    /// "unsaved" mark or a word count.
     Changed,
     /// The user's input met an engine or store error: a keystroke, typed
     /// or pasted text, an input method's step, a pointer gesture or an
-    /// assistive technology's action whose edit failed. The event was
-    /// handled and the view shows the document as the failure left it;
-    /// this is so the host can log it, tell the user or recover. A
-    /// command the engine refuses is not a failure and is not announced,
-    /// as in ProseMirror. Announced as the event is handled, after any
-    /// [`EditorEvent::Changed`] it also caused.
+    /// assistive technology's action whose edit failed.
     Failed(Rc<crate::model::ModelError>),
     /// The view's height changed, while it fits its content
     /// ([`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)): the new height, padding included, so
     /// a host that places what is around the view itself (the rows under
-    /// a note box) can move it. Once per change, after the frame drawn at
-    /// that height, and once for the first frame
-    /// ([`FrontEnd::take_height_change`](crate::adapter::front_end::FrontEnd::take_height_change)). A host whose GPUI layout holds
-    /// the view needs none of this: the view's element already asks for
-    /// that height in the same frame.
-    ///
-    /// Its own event rather than part of [`EditorEvent::Changed`]: most
-    /// document changes leave the height alone, and a new width, a new
-    /// typography or an empty hint change it without changing the
-    /// document.
-    ///
-    /// While a motion of hiding and showing runs (the `reflow` feature,
-    /// [`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow)), the view is drawn at a
-    /// new height every frame and this is announced for each; `SettledHeightChanged` says where it
-    /// ends.
+    /// a note box) can move it.
     HeightChanged(Pixels),
     /// The height the view comes to rest at changed, while it fits its
     /// content and the motion of hiding and showing is on
@@ -134,10 +92,7 @@ pub enum EditorEvent {
     /// when a motion starts, the height it ends at, announced once beside
     /// the [`EditorEvent::HeightChanged`] of every frame it draws on the
     /// way; and a height that changes without a motion (an edit that adds
-    /// a line), once with its [`EditorEvent::HeightChanged`]. A host that
-    /// wants to know at once where a note box ends up listens to this; one
-    /// that follows the box frame by frame listens to the other. Never
-    /// announced with the motion off.
+    /// a line), once with its [`EditorEvent::HeightChanged`].
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     SettledHeightChanged(Pixels),
@@ -146,16 +101,12 @@ pub enum EditorEvent {
     /// (below its maximum height): the caret after an edit or a move, or
     /// a range an extension revealed, grown by the reveal margin, in the
     /// **view's** coordinates, its top-left corner at `(0, 0)`
-    /// ([`crate::extension::frame::Prepared::host_reveal`]). Announced after the
-    /// frame that revealed it; [`EditorView::bounds`] is where the view is
-    /// in the window.
+    /// ([`crate::extension::frame::Prepared::host_reveal`]).
     Reveal(Bounds<Pixels>),
     /// The view had the keyboard and an element hosted in one of its
     /// nodes took it ([`crate::gpui::GpuiNodeView`]: a field nested in a
     /// card, a menu): the view's focus handle is no longer focused, one of
-    /// its descendants is. The selection is kept and drawn as a blurred
-    /// view draws it; a host that wants Escape or a press outside to hand
-    /// the keyboard back listens here and focuses the view again.
+    /// its descendants is.
     FocusLeft,
     /// An element hosted in one of the view's nodes had the keyboard, taken
     /// from the view ([`EditorEvent::FocusLeft`]), and the view has it
@@ -173,16 +124,13 @@ pub enum EditorEvent {
     /// scroll itself, as it can only at its maximum height
     /// ([`crate::extension::Gesture`], [`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)):
     /// announced at each step while the pointer is held near the view's
-    /// visible edge. The gesture's owner hears where the pointer is on
-    /// the page once the host has scrolled.
+    /// visible edge.
     AutoscrollRequested {
         /// How far, positive down.
         dy: Pixels,
     },
 }
 
-/// Two `Changed` are equal, two `Failed` that carry the same error, and
-/// two `HeightChanged` or two `Reveal` that carry the same value.
 impl PartialEq for EditorEvent {
     fn eq(&self, other: &EditorEvent) -> bool {
         match (self, other) {
@@ -208,29 +156,6 @@ impl PartialEq for EditorEvent {
 impl EventEmitter<EditorEvent> for EditorView {}
 
 /// The editor view.
-///
-/// Everything a view carries between events that is not GPUI's is the
-/// [`FrontEnd`](crate::adapter::front_end::FrontEnd) it dereferences to, as every front end over
-/// [`crate::view`] does: `view.editable`, `view.input`, `view.theme`,
-/// `view.extensions`, `view.extension::<E>()`, `view.accepts_input()`.
-/// Handing input to the extensions runs a hand-over
-/// ([`ViewStyleMut::set_input_owner`](crate::gpui::ViewStyleMut::set_input_owner)), so that one is a method here.
-///
-/// A view made with [`EditorView::new`] shows a shared
-/// [`crate::Document`]: any number of views of one document, in one window
-/// or several, share its selection, its Undo and its composition, and the
-/// focused one takes the keys and the input method. A change made anywhere
-/// (another view, a toolbar, code holding the document) repaints every view
-/// of it on its own, after the call that made it returns: the host never
-/// notifies a view for an edit. The view borrows the document for each event
-/// and each frame ([`crate::document::mount::Mount`]); asked for a frame or for geometry from
-/// inside a call on its document (an edit's closure, a command an extension
-/// runs), it panics.
-///
-/// [`EditorEvent::Changed`] says that this view's text changed, so with two
-/// views mounted one edit is announced by each. Work that belongs to the
-/// document, such as saving it, observes the document
-/// ([`crate::Document::observe`]) instead, which is told once.
 #[derive(Debug)]
 pub struct EditorView {
     pub(super) view: View,
@@ -284,24 +209,6 @@ impl EditorView {
     /// A view over an editor, set in the fonts of the GPUI element it is
     /// placed in.
     ///
-    /// The text family is the one the enclosing element's text style
-    /// names (`window.text_style()`: GPUI's default is the platform's UI
-    /// font, and a `div().font_family(..)` around the view changes it,
-    /// as it would for any text inside), read every frame; code is set in
-    /// the platform's monospace ([`fonts::PLATFORM_MONO_FAMILY`]). Sizes,
-    /// spacing and everything else are [`Typography::default`]'s. Nothing
-    /// is loaded first: the GPUI front end uses none of the font files the
-    /// crate ships (those are the egui front end's).
-    ///
-    /// For other sizes, or families named outright, call
-    /// [`ViewStyleMut::set_typography`](crate::gpui::ViewStyleMut::set_typography).
-    ///
-    /// The view subscribes to the document here and repaints itself for
-    /// every change to it, wherever it was made; dropping the view ends the
-    /// subscription. Its clock is the document's session clock
-    /// ([`crate::document::Session::clock`]), which also stamps every change
-    /// made through it.
-    ///
     /// ```ignore
     /// let view = cx.new(|cx| EditorView::new(doc.clone(), cx));
     /// ```
@@ -309,8 +216,6 @@ impl EditorView {
     /// # Panics
     ///
     /// When made from inside a call on the document (an edit's closure).
-    ///
-    /// [`fonts::PLATFORM_MONO_FAMILY`]: crate::gpui::fonts::PLATFORM_MONO_FAMILY
     pub fn new<B: Backend>(doc: crate::Document<B>, cx: &mut Context<EditorView>) -> EditorView {
         let weak = cx.weak_entity();
         let app = cx.to_async();
@@ -396,9 +301,6 @@ impl EditorView {
         cx.notify();
     }
 
-    /// How many frames the view asked for because its document changed,
-    /// over its life: one per change, or per burst of changes made before
-    /// the view could ask, whoever made them.
     #[doc(hidden)]
     pub fn document_wakes(&self) -> u64 {
         self.wakes
@@ -448,8 +350,7 @@ impl EditorView {
     /// of the host's own (a paragraph split or joined, words moved to the
     /// next block) and the page slides and fades from what it was to what
     /// the edit made of it, in one motion with any change of what is
-    /// hidden or of the presentation made with it. Nothing with the motion
-    /// off; typing and the view's own commands never animate.
+    /// hidden or of the presentation made with it.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animate_next_edit(&mut self) {
@@ -505,8 +406,7 @@ impl EditorView {
     /// Deliver an input event ([`Event`]) as the window's own handlers do,
     /// its effects applied: the view takes focus, changes the cursor, asks
     /// for frames and announces its [`EditorEvent`]s as for the platform's
-    /// event. What a story or a test drives the view with in a window that
-    /// gets no real input (a click, a drag, a key, typed text).
+    /// event.
     pub fn deliver(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.is_focused(window);
         if self.view.front_end().is_focused() != focused {
@@ -615,8 +515,7 @@ impl EditorView {
     /// The height the view takes at `width` fitted to its content, with
     /// the given shaper, drawing nothing ([`Bound::measure`](crate::adapter::front_end::Bound::measure); headless use
     /// and tests, the element measures with the window's shaper when GPUI
-    /// asks for its size). Kept between the bounds of
-    /// [`FrontEnd::sizing`](crate::adapter::front_end::FrontEnd::sizing); unbounded while the view fills its host.
+    /// asks for its size).
     #[cfg(feature = "internals")]
     pub fn measure_with(
         &mut self,
@@ -707,20 +606,16 @@ impl EditorView {
         self.bounds
     }
 
-    /// Timing of the last frame.
     #[doc(hidden)]
     pub fn frame_stats(&self) -> FrameStats {
         self.view.front_end().frame_state().stats()
     }
 
-    /// Time the first frame spent laying out the visible region.
     #[doc(hidden)]
     pub fn first_layout_time(&self) -> Option<Duration> {
         self.view.front_end().frame_state().first_layout_time()
     }
 
-    /// Ask the next frame to lay out the entire document from scratch
-    /// (every block is invalidated first) and time it.
     #[doc(hidden)]
     pub fn request_layout_all(&mut self) {
         self.view
@@ -729,22 +624,16 @@ impl EditorView {
             .request_layout_all();
     }
 
-    /// The result of the last [`EditorView::request_layout_all`]: time
-    /// and blocks laid out.
     #[doc(hidden)]
     pub fn layout_all_result(&self) -> Option<(Duration, usize)> {
         self.view.front_end().frame_state().layout_all_result()
     }
 
-    /// Count accessibility runs every frame (costs a little; off by default).
     #[doc(hidden)]
     pub fn set_collect_a11y_stats(&mut self, on: bool) {
         self.collect_a11y_stats = on;
     }
 
-    /// The accessibility runs of the blocks the last frame laid out, with
-    /// their geometry: the runs of every other block, which a screen
-    /// reader also gets, are not among them.
     #[doc(hidden)]
     pub fn exposed_text_runs(&self) -> Vec<TextRunNode> {
         view_a11y::text_runs(&self.last_exposed)
@@ -803,7 +692,6 @@ impl EditorView {
     /// scrolled into view by the next frame, as after the reader's own
     /// edit. For a host whose edit through the document
     /// ([`crate::Document::edit`]) moved the caret on the reader's behalf.
-    /// Call `cx.notify()` after it.
     pub fn reveal_caret(&mut self) {
         let core = self.view.front_end_mut();
         let now = core.clock().now_ms();
@@ -869,8 +757,6 @@ impl EditorView {
         self.deliver(Event::Pointer(pointer), window, cx);
     }
 
-    /// One autoscroll step, as the frame after one that asked for it runs
-    /// it: for a test window, whose platform delivers no frame requests.
     #[doc(hidden)]
     pub fn autoscroll_now(&mut self, _window: &Window, cx: &mut Context<Self>) {
         cx.notify();
@@ -922,12 +808,6 @@ impl EditorView {
     /// One AccessKit action aimed at the view's node: what its action
     /// listeners call, and what a test without a screen reader can call
     /// in their place. Answers whether the view took the action.
-    ///
-    /// A selection moves
-    /// whatever the view is, and an edit (`ReplaceSelectedText`, or
-    /// `SetValue`, which makes the value the whole text) is refused while
-    /// the view does not accept input. A selection naming a run the last
-    /// frame did not expose is not taken.
     #[cfg(feature = "gpui")]
     pub fn a11y_action(
         &mut self,
@@ -941,8 +821,7 @@ impl EditorView {
     /// AccessKit's `ScrollIntoView` aimed at one of the view's run nodes,
     /// which the Windows adapter sends for a text range's `ScrollIntoView`
     /// to the run the range starts or ends in
-    /// ([`crate::view::accessible::A11yRequest::ScrollIntoView`]). Answers whether the node was a
-    /// run of the last frame's.
+    /// ([`crate::view::accessible::A11yRequest::ScrollIntoView`]).
     #[cfg(feature = "gpui")]
     pub fn a11y_scroll_into_view(
         &mut self,
@@ -980,9 +859,7 @@ impl EditorView {
     /// nothing: shaped by the window's text system in the fonts, theme and
     /// scale the view's next frame takes from the window, kept between the
     /// bounds of [`FrontEnd::sizing`](crate::adapter::front_end::FrontEnd::sizing) (unbounded while the view fills its
-    /// host). What a host asks to lay out around a note before it is on
-    /// screen, or to size one it shows read-only; the element asks the
-    /// same of GPUI's layout every frame.
+    /// host).
     pub fn measure(&mut self, width: f32, window: &Window) -> crate::view::fit::Fitted {
         let theme = self.take_window_settings(window);
         self.view.front_end_mut().set_theme(theme);
@@ -1057,13 +934,7 @@ impl EditorView {
     /// One frame drawn headless into a list, in paint order: every
     /// rectangle, line, label and block of text the view, its extensions
     /// and its node and inline views draw, with the clips around them
-    /// ([`crate::view::Drawn`]). It is drawn as a still
-    /// ([`crate::adapter::front_end::Area::still`]) in `theme`, laid out
-    /// by `shaper`, focused or not: the column's top-left at
-    /// `bounds.origin`, unscrolled, with no background and the caret shown
-    /// whatever its blink. For a test that reads what a frame paints
-    /// without a window to paint into; the window's own frames are not
-    /// drawn this way.
+    /// ([`crate::view::Drawn`]).
     #[cfg(feature = "testing")]
     #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
     pub fn draw_with(
@@ -1205,19 +1076,12 @@ impl EntityInputHandler for EditorView {
     }
 }
 
-/// A host's gestures and the presentation ([`crate::view::presentation`]).
 impl EditorView {
     /// Begin a gesture owned by the view's extension of type `E`
     /// ([`crate::extension::Gesture`]): what a hosted element's own
     /// press handler calls (a grip in a node), since the element may be
     /// gone before the drag ends (scrolled off, collapsed) and GPUI's own
-    /// drag listeners with it. Every move and the release then reach `E`'s
-    /// [`crate::extension::Extension::gesture`] wherever the pointer
-    /// is, the view takes no press, Escape cancels it, and the view takes
-    /// focus so Escape arrives. Answers false when the view has no
-    /// extension of type `E`. A host may still paint its image in GPUI's
-    /// own drag layer (`on_drag`): the gesture is what routes the pointer
-    /// and autoscrolls.
+    /// drag listeners with it.
     pub fn begin_gesture<E: crate::view::extension::Extension>(
         &mut self,
         gesture: crate::view::extension::Gesture,

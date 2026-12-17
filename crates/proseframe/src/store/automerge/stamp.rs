@@ -9,15 +9,6 @@ const VERSION: u32 = 1;
 /// document commits: who made it, what kind it is, and why. The change's
 /// own time is Automerge's (`automerge::Change::timestamp`, seconds since
 /// the Unix epoch).
-///
-/// The message is versioned. Its first line is `proseframe-change/1`, and
-/// each line after it is a `key=value` pair (`author`, `kind`, `reason`)
-/// whose value writes a backslash as `\\` and a line break as `\n`. A
-/// later version only adds keys, so a reader decodes the keys it knows
-/// from any version. A message without
-/// the first line was written before the record existed (by Proseframe
-/// 0.2, or by an application through Automerge's own API): it
-/// decodes as a legacy record whose reason is the whole message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ChangeRecord {

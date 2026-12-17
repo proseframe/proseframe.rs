@@ -26,17 +26,6 @@ type MakeExtension = Rc<dyn Fn() -> Box<dyn Extension>>;
 /// and drawn text, its atom codecs and what every view of the document
 /// draws it with.
 ///
-/// An application lists its features once, in a [`Kit`], and the kit
-/// makes the [`Profile`] documents are created and opened under. So a
-/// comment kind is named once, and is in the schema, allowed on the
-/// surface and drawn by the view all together.
-/// [`crate::Document::remove_feature`] takes all of it off again;
-/// [`crate::Document::add_feature`] puts one on later.
-///
-/// A feature can be on many documents at once. What each document needs a
-/// copy of, its plugin and each view's extension, the feature makes from
-/// the function it is given, once per document and once per view.
-///
 /// ```
 /// use proseframe::document::{Feature, Initial, Kit, Memory, Session};
 /// use proseframe::engine::{Command, input_rules::InputRule};
@@ -638,11 +627,6 @@ impl std::error::Error for FeatureError {
 /// the [`Profile`] its documents are created and opened under
 /// ([`Kit::profile`]), and every view of those documents picks up the
 /// features' view parts when it mounts.
-///
-/// [`Kit::with`] refuses a mistake before any document exists: two
-/// features that share a name, a block, a mark, a command, a key, a typing
-/// rule, a plugin or a renderer's type; a [`Look::painted`] in a feature
-/// with no extension; a renderer for a type the schema does not declare.
 ///
 /// ```
 /// use proseframe::document::{Feature, FeatureError, Kit};

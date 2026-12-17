@@ -1,21 +1,4 @@
 //! The boundary between the editor's own neutral types and GPUI's.
-//!
-//! Every conversion is a free function rather than a `From` impl, so
-//! every crossing between the editor's types ([`crate::view`]'s) and
-//! GPUI's is a named call into this one module.
-//!
-//! Color and appearance: [`crate::view::theme::Color`] is straight RGBA
-//! with f32 components, the same shape and the same numbers as
-//! [`gpui::Rgba`], so the conversion is a field copy and the painted
-//! colors are bit-identical to building the GPUI color from the hex
-//! directly. `Hsla` goes through `Rgba`.
-//!
-//! Font identity: the editor's [`FontId`] and [`GlyphId`] carry the same
-//! integers GPUI's do, and [`FontDescriptor`] keeps the three fields of a
-//! `gpui::Font` that anything downstream reads (family, weight, slant).
-//! The conversions are one way on purpose — a descriptor built here was
-//! resolved by GPUI, and turning one back into a `gpui::Font` would have
-//! to invent the features, fallbacks and variable axes it never recorded.
 
 use gpui::{CursorStyle, FontStyle, Hsla, MouseButton, Pixels, Point, Rgba, WindowAppearance};
 

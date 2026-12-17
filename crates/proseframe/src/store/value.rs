@@ -4,9 +4,6 @@ use std::hash::{Hash, Hasher};
 use crate::store::ids::ObjectId;
 
 /// One leaf value.
-///
-/// `F64` compares and hashes by its bit pattern, so a `Scalar` is `Eq`
-/// and can key a map; `NaN` therefore equals itself here.
 #[derive(Clone, Debug)]
 pub enum Scalar {
     /// A string.
@@ -138,9 +135,6 @@ pub enum Value {
     /// A **field text** read whole: a text object of its own under a map
     /// other than the root, which merges character by character
     /// ([`Store::text_object_create`](crate::store::Store::text_object_create)).
-    /// A write of one ([`Store::put_tree`](crate::store::Store::put_tree))
-    /// makes a fresh field text holding the string. The document's
-    /// sequence is never read as one.
     Text(String),
 }
 
@@ -236,7 +230,6 @@ pub enum Kind {
     /// document has one, at a key of the root), or a **field text**, a
     /// text of characters alone under any other map
     /// ([`Store::text_object_create`](crate::store::Store::text_object_create)).
-    /// Where it sits tells the two apart.
     Text,
 }
 
@@ -306,8 +299,7 @@ impl PathKey {
 /// Where in an object a read or a delete goes: a map's key or a list's
 /// index ([`Store::get`](crate::store::Store::get),
 /// [`Store::get_all`](crate::store::Store::get_all),
-/// [`Store::delete_key`](crate::store::Store::delete_key)). A key on a
-/// list, or an index on a map, finds nothing.
+/// [`Store::delete_key`](crate::store::Store::delete_key)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum At<'a> {
     /// A map's key.
@@ -340,11 +332,7 @@ impl From<usize> for At<'_> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Segment {
     /// A block marker (one position): its object, its map read whole,
-    /// and the marks on the marker itself. A marker is an element like
-    /// any character: a mark over a range that holds it covers it, a
-    /// mark can cover a marker alone, and its marks take part in
-    /// expansion (see [`Store::mark`](crate::store::Store::mark)) as a
-    /// character's do. Cleared marks are absent, as on text.
+    /// and the marks on the marker itself.
     Block {
         /// The marker's object.
         id: ObjectId,

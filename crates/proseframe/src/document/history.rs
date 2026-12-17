@@ -15,10 +15,6 @@ use crate::store::{ChangeKind, Store, Version};
 /// A point in a document's history: everything written up to it, on any
 /// replica. Equal revisions hold the same changes. It is read-only: a
 /// revision names a state of the document and never changes it.
-///
-/// On Automerge a revision is a set of change hashes, and
-/// `Revision::heads` turns it into them, for a query Proseframe does not
-/// answer itself.
 pub struct Revision<B> {
     version: Version,
     backend: PhantomData<fn() -> B>,
@@ -106,12 +102,6 @@ impl<B> fmt::Debug for HistoryQuery<B> {
 }
 
 /// One change in a document's history.
-///
-/// A change made through a [`Document`] carries its author (the person id
-/// the [`crate::document::Session`] gave), its kind and its reason. A
-/// change written before Proseframe kept that record has only its actor
-/// and its native message, and a time if its writer set one: what is
-/// missing stays missing.
 pub struct HistoryEntry<B> {
     pub(crate) revision: Revision<B>,
     pub(crate) actor: String,
@@ -224,13 +214,6 @@ impl<B> fmt::Debug for HistoryPage<B> {
 impl<B: RetainedHistory> Document<B> {
     /// The document's revision now.
     ///
-    /// A bench that measures what an edit adds reads the revision before
-    /// it and the store's own bytes after it. On Automerge that is
-    /// `doc.with_native(|am| am.clone().save_after(&before.heads()))`, and
-    /// `am.stats().num_ops` counts the operations. On any store that hands
-    /// changes on, the batch the next [`crate::Document::deliver`] sends
-    /// holds what this replica wrote since the last one.
-    ///
     /// # Errors
     ///
     /// [`Error::Busy`] when called from inside a read or another call.
@@ -238,12 +221,7 @@ impl<B: RetainedHistory> Document<B> {
         self.with_store_mut(|store| Revision::from_version(store.version()))
     }
 
-    /// A page of the document's history, the newest change first. The
-    /// first page fixes the point it reads from, and the pages after it
-    /// ([`HistoryPage::next`]) read from the same point, so writes made
-    /// between pages, here or received from a teammate, neither shift
-    /// nor repeat an entry. It reads each change's record, not its
-    /// content. Nothing reads history unless asked.
+    /// A page of the document's history, the newest change first.
     ///
     /// # Errors
     ///
@@ -347,8 +325,6 @@ impl Document<Automerge> {
     /// Proseframe does not answer itself (which change made an object,
     /// what a key held at a revision). `f` gets it read-only: every write
     /// still goes through the document.
-    /// [`Inspection`](crate::store::automerge::Inspection) reads
-    /// Proseframe's layout from it.
     ///
     /// # Errors
     ///
@@ -373,10 +349,7 @@ impl crate::model::Contents {
     /// provenance query made where [`Document::with_native`] answers
     /// [`Error::Busy`]: inside a read ([`Document::read`]), inside an edit
     /// (with its writes so far), and in a provider the engine hands the
-    /// contents to. `f` gets it read-only: every write still goes through
-    /// the document.
-    ///
-    /// `None` when the contents are not kept on Automerge.
+    /// contents to.
     pub fn with_native<T>(&self, f: impl FnOnce(&AutoCommit) -> T) -> Option<T> {
         let store: &dyn std::any::Any = self.store();
         store

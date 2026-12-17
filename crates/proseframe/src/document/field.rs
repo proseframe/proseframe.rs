@@ -9,26 +9,6 @@ use crate::store::ChangeKind;
 /// attribution, shown in an editor of its own while the text belongs to an
 /// outer document ([`crate::adapter::front_end::binding`]).
 ///
-/// [`Field::new`] binds the document. From then on:
-///
-/// - **It keeps no Undo history.** Undo and Redo answer
-///   [`Outcome::Forward`] (a GPUI view emits `EditorEvent::ForwardUndo`),
-///   for the application to run on the outer document.
-/// - **Its edits are handed over** ([`Field::take_edits`]): the person's
-///   typing, in the field's positions, for the application to write into
-///   the outer document as it keeps the text there.
-/// - **The outer value comes in without resetting the caret**
-///   ([`Field::take_in`]): the smallest change that makes the field show
-///   the value, recorded as no edit of the field's.
-/// - **Formatting commands are refused**
-///   ([`crate::engine::Rejection::FormattingDisabled`]): a field is plain
-///   text, though the application may still mark it from code.
-///
-/// The field's text is its blocks' text, a block boundary read as a line
-/// break, so a field document is meant to hold one block. What it shows need
-/// not be the outer value itself: an application that shows a display of
-/// it takes the display in and maps the edits back.
-///
 /// ```
 /// use proseframe::adapter::front_end::binding::SyncHint;
 /// use proseframe::document::{Field, Initial, Memory, Profile, Session};
@@ -90,11 +70,7 @@ impl<B: Backend> Field<B> {
     /// Make the field show `value`, by the smallest change that does it.
     /// It is not an edit of the field's: [`Self::take_edits`] does not hand
     /// it back, and it is taken in whether or not the document is writable,
-    /// as a teammate's change is. With [`SyncHint::Remote`] the selection
-    /// follows the text it was on, so text put in before the caret keeps
-    /// the caret on its letter; with [`SyncHint::Undo`] the caret goes to
-    /// the end of the range the outer Undo changed. A value the field
-    /// already shows changes nothing.
+    /// as a teammate's change is.
     ///
     /// # Errors
     ///
@@ -107,12 +83,7 @@ impl<B: Backend> Field<B> {
     }
 
     /// The edits made to the field's text since the last call, oldest
-    /// first, in the field's positions (0 before its first letter). Each
-    /// says whether an input method's composition is open now
-    /// ([`FieldEdit::composing`]): the next letters of a composition join
-    /// the outer document's Undo entry for it
-    /// ([`crate::document::EditOptions::joining`]). Call it after each
-    /// change to the field.
+    /// first, in the field's positions (0 before its first letter).
     ///
     /// # Errors
     ///

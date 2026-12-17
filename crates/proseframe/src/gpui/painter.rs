@@ -11,42 +11,9 @@ use crate::view::paint::Quad;
 /// app, the frame and the document-to-window mapping. An extension that
 /// paints with GPUI itself reaches it through [`GpuiPainter::from`].
 ///
-/// # Editing this type
-///
-/// `GpuiPainter::backend` erases this borrow's lifetime to `'static` to get
-/// past `dyn Any`. That is sound only while all of these hold, and none of
-/// them is checked by the compiler:
-///
-/// - **Nothing outside this file gets a `&mut` to the erased painter.**
-///   [`GpuiPainter::from`] wraps it in a [`GpuiTarget`] whose field is
-///   private and which only reborrows the window and the `App` for its
-///   own lifetime. A `&mut GpuiPainter` handed out instead, at any
-///   lifetime, would be unsound: the painter is invariant in its
-///   lifetime, so with two painters lent at once a `mem::swap` of the two
-///   would leave the longer-lived painter holding the shorter one's
-///   window.
-/// - **No accessor returns more than the borrow it was given.** Every
-///   method of [`GpuiTarget`] ties its result to the target's lifetime,
-///   which the painter's real borrow of the window outlives; one that
-///   handed out the erased `&'static mut Window` would outlive the window.
-/// - **No `Clone`, `Copy` or `Default`,** derived or written: any of them
-///   would let a caller take a second painter — and so a second `&mut` to
-///   the same window — out of the one it was lent.
-/// - **The constructor stays `pub(crate)`** and every field stays private,
-///   so the only `GpuiPainter` in existence is the one the view builds
-///   around a live `&mut Window` for the length of one paint call.
-/// - **`Erased` stays private.** It is what `backend` hands out, and a
-///   `dyn Any` can only be downcast by code that can name the type, so
-///   `from` below is the only downcast that can exist. Outside code
-///   cannot reach the `'static` painter at all:
-///
 ///   ```compile_fail,E0603
 ///   use proseframe::gpui::painter::Erased;
 ///   ```
-///
-///   nor, since `backend` does not hand out a `GpuiPainter`, can it get
-///   one by downcasting to `GpuiPainter<'static>`: that downcast compiles
-///   but never matches, and returns `None`.
 pub struct GpuiPainter<'a> {
     window: &'a mut Window,
     cx: &'a mut App,

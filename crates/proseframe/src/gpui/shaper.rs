@@ -1,11 +1,5 @@
 //! The GPUI half of the shaper: the [`Shaper`] implementation that runs on
 //! a window's text system, and the shaped line it hands back.
-//!
-//! Everything that does not need a window --- the trait, the request and
-//! result types, [`MonoShaper`](crate::view::MonoShaper), the UAX #14
-//! helpers, [`wrap_row_starts`](crate::adapter::front_end::shaper::wrap_row_starts) and the neutral half of the row split
-//! ([`line_fragments`]) --- lives in [`crate::extension::shaper`], which names
-//! no GPUI type.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -33,11 +27,7 @@ use crate::view::theme::Color;
 use crate::view::theme::MarkColors;
 use crate::view::typography::Typography;
 
-/// GPUI's shaped, wrapped line: the one thing that paints. The wrapper
-/// exists so the neutral side can enumerate the glyphs and the
-/// [`EditorView`](crate::gpui::EditorView) can take the line back out to
-/// paint it
-/// ([`PaintGlyphs::downcast`](crate::extension::shaper::PaintGlyphs::downcast)).
+/// GPUI's shaped, wrapped line: the one thing that paints.
 #[derive(Debug)]
 pub struct GpuiLine {
     line: WrappedLine,
@@ -142,11 +132,6 @@ impl ShapedLineData for GpuiLine {
 }
 
 /// The real shaper: GPUI's text system with the configured typography.
-///
-/// It holds no ink. The base text color arrives with the text
-/// ([`ShapeRequest::ink`]) and a label's with the label
-/// ([`Shaper::shape_label`]), because the theme is the frame's and this
-/// struct is rebuilt from the window every frame anyway.
 pub struct GpuiShaper<'a> {
     /// The window whose text system shapes the text.
     pub window: &'a Window,
@@ -431,10 +416,7 @@ impl GpuiShaper<'_> {
     /// One [`StyledRun`] as a GPUI [`TextRun`]: the family (mono for code,
     /// else the reading family at the requested weight and slant) and the
     /// ink ([`StyledRun::ink`]: an extension's color, the link or code
-    /// ink, or `color`). What [`Shaper::shape`] hands GPUI for each run. No underline and no
-    /// strikethrough: the view draws those ([`Shaper::draws_decorations`]
-    /// is `false` here), so they are placed by the typography's
-    /// `DecorationStyle` as they are under every other front end.
+    /// ink, or `color`). What [`Shaper::shape`] hands GPUI for each run.
     pub fn styled_text_run(
         &self,
         run: &StyledRun,
@@ -564,14 +546,10 @@ impl<S: TextSource> Shaper for S {
         )
     }
 
-    /// GPUI shapes and rasterizes through the same text system, so a
-    /// glyph keeps the id it was shaped as and the face it was resolved
-    /// to, and an extension can cut its outline.
     fn glyph_detail(&self) -> GlyphDetail {
         GlyphDetail::Identified
     }
 
-    /// The faces handed to [`crate::gpui::fonts::register_fonts`].
     fn face(
         &self,
         font: &crate::view::fonts::FontDescriptor,
@@ -579,26 +557,15 @@ impl<S: TextSource> Shaper for S {
         crate::gpui::fonts::registered_face(font)
     }
 
-    /// The view draws the underline and the strikethrough, from the
-    /// typography's `DecorationStyle`, as it does for every other front
-    /// end: GPUI's own rules would sit where GPUI's text system puts them
-    /// and could not be styled.
     fn draws_decorations(&self) -> bool {
         false
     }
 
-    /// GPUI paints a single glyph from the font and glyph ids it shaped
-    /// (`Window::paint_glyph`), at any place and in any color: the view's
-    /// hooks do it while hiding and showing move the text.
     #[cfg(feature = "reflow")]
     fn paints_glyphs(&self) -> bool {
         true
     }
 
-    /// GPUI's text system answers this directly, so no letter is shaped
-    /// to find out. Bold is not asked for: the reading family's faces
-    /// share their vertical metrics, so its regular face is asked, as the
-    /// text is set (its weight and axes).
     fn line_metrics(&self, font_size: f32, _bold: bool, mono: bool) -> LineMetrics {
         let text_system = self.text_system();
         let font_id = text_system.resolve_font(&text_font(self.typography(), mono, false, false));

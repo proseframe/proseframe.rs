@@ -114,13 +114,7 @@ impl ViewStyleMut<'_> {
         self.editor.tab_stop = tab_stop;
     }
 
-    /// Make the view interactive or only drawn: on by default. A view that
-    /// is not takes no pointer and no focus: presses, moves and the wheel
-    /// reach the elements around it as if the text were not there, the
-    /// pointer shown is the host's, and neither a press nor Tab focuses
-    /// it, so it starts no selection and takes no keys. Assistive
-    /// technology still reads it. For text a host draws inside its own
-    /// control, such as a quotation in a card that is chosen by a click.
+    /// Make the view interactive or only drawn: on by default.
     pub fn set_interactive(&mut self, on: bool) {
         self.editor.interactive = on;
     }
@@ -136,8 +130,7 @@ impl ViewStyleMut<'_> {
     /// Hand input to the extensions or take it back. Handing it over
     /// ends any drag and cancels any composition in progress; the
     /// engine's selection is left as it is (an extension sets or clears
-    /// it). Taking it back resets the interaction state and reveals the
-    /// caret. Every extension is told afterwards.
+    /// it).
     pub fn set_input_owner(&mut self, input: InputOwner) {
         self.editor
             .view
@@ -154,20 +147,12 @@ impl ViewStyleMut<'_> {
     /// Keep the caret drawn, steady, while the view does not hold focus,
     /// or stop. For a host whose own field takes the keyboard for a moment
     /// on the document's behalf, where the document's caret still says
-    /// where the result goes: a search popover opened at the caret. Off
-    /// by default; with focus back the caret blinks as before.
+    /// where the result goes: a search popover opened at the caret.
     pub fn set_caret_kept(&mut self, kept: bool) {
         self.editor.view.front_end_mut().set_caret_kept(kept);
     }
 
-    /// Make the view a text input or stop: on by default. A view that is
-    /// none takes no typing, keys or input method, and is drawn and named
-    /// to assistive technology as a view of a read-only document, while
-    /// the document stays writable: the application's own edits
-    /// ([`crate::Document::edit`]) and its other views still write. It
-    /// still selects, navigates and copies. This is how a host shows a
-    /// document it edits itself but its reader may not type in;
-    /// [`crate::document::Access::ReadOnly`] refuses the host's edits too.
+    /// Make the view a text input or stop: on by default.
     pub fn set_text_input(&mut self, on: bool) {
         self.editor.view.front_end_mut().set_text_input(on);
     }
@@ -191,12 +176,7 @@ impl ViewStyleMut<'_> {
     /// hidden on, the text slides and fades to its new place rather than
     /// snapping, the caret and the selection are hidden while it does,
     /// and a key, a click, a scroll or the input method finishes the
-    /// motion before it is handled. Off by default; the platform's
-    /// reduced motion snaps. The numbers, the clock and where the motion
-    /// is now are the view's [`ViewStyle::reflow`] and
-    /// [`ViewStyleMut::reflow_mut`]; a fitted view's height in between is
-    /// announced frame by frame ([`crate::gpui::EditorEvent::HeightChanged`]) and the
-    /// height it ends at once ([`crate::gpui::EditorEvent::SettledHeightChanged`]).
+    /// motion before it is handled.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_reflow(&mut self, on: bool) {
@@ -225,10 +205,7 @@ impl ViewStyleMut<'_> {
 
     /// Let an application draw a block **kind** itself, keyed by the
     /// block type's *name* (`Block::type_name`) so a
-    /// type this crate has never heard of can be claimed. The renderer
-    /// gives the block its height and paints its box; see
-    /// [`BlockRenderer`]. Every block is re-laid-out. Returns the
-    /// renderer this one replaced.
+    /// type this crate has never heard of can be claimed.
     pub fn set_block_renderer(
         &mut self,
         type_name: impl Into<String>,
@@ -279,18 +256,7 @@ impl ViewStyleMut<'_> {
     /// own drawing (the glyphs, the selection, the blocks' boxes) when
     /// nothing the view draws it from changed, and an extension slot when
     /// every extension painting it answers
-    /// [`crate::extension::Extension::repaints`] with `false`. A
-    /// frame where only one extension's slot moves, then, paints that slot
-    /// and draws the rest again. Off by default.
-    ///
-    /// Each unchanged part is a GPUI view of its own drawn cached, so
-    /// GPUI's rules for cached views hold. A cached view that GPUI draws
-    /// afresh draws every cached view inside it afresh: inside an ancestor
-    /// drawn cached, the parts are drawn again only in frames that ancestor
-    /// is drawn again whole. A host that draws the view through a cached
-    /// ancestor in some frames and outside one in others calls
-    /// [`ViewStyleMut::forget_replays`] in each frame it goes from the
-    /// first to the second.
+    /// [`crate::extension::Extension::repaints`] with `false`.
     pub fn set_replay_unchanged(&mut self, on: bool) {
         if self.editor.replay_on != on {
             self.editor.replay_on = on;
@@ -300,11 +266,7 @@ impl ViewStyleMut<'_> {
     }
 
     /// Paint every part of the next frame afresh, with nothing drawn again
-    /// from the frame before ([`ViewStyleMut::set_replay_unchanged`]). Call
-    /// it in the frame a host goes from drawing the view through a cached
-    /// ancestor (`.cached(..)`) to drawing it outside one: what GPUI kept of
-    /// each part names places in a frame the ancestor drew again, not the
-    /// one before.
+    /// from the frame before ([`ViewStyleMut::set_replay_unchanged`]).
     pub fn forget_replays(&mut self) {
         self.editor.view.seam.replay.forget = true;
     }
@@ -321,10 +283,7 @@ impl ViewNodes<'_> {
     /// Register the node view for a container or block **type name**
     /// ([`GpuiNodeView`], [`crate::extension::node`]): its nodes
     /// keep the room it asks for, are painted by it, and host the element
-    /// it builds. Replaces the view registered for the name (the built-in
-    /// `blockquote`'s is [`crate::extension::node::QuoteView`]) and lays every
-    /// block out again. Answers the GPUI view it replaced, if one was
-    /// registered here.
+    /// it builds.
     pub fn set_node_view(
         &mut self,
         type_name: impl Into<String>,
@@ -349,10 +308,7 @@ impl ViewNodes<'_> {
     /// Ask one node's view for its insets again at the next layout
     /// ([`crate::extension::layout::DocumentLayout::invalidate_node_insets`]):
     /// its furniture changed size for a reason of the host's own. Answers
-    /// whether the layout has such a node. Call `cx.notify()` after it, as
-    /// after any change to the view; from inside the editor's frame, where
-    /// the view is borrowed, ask through [`ViewGeometry::insets_invalidator`](crate::extension::ViewGeometry::insets_invalidator)
-    /// instead.
+    /// whether the layout has such a node.
     pub fn invalidate_node_insets(&mut self, node: &crate::view::node::NodeRef) -> bool {
         self.editor.view.layout_mut().invalidate_node_insets(node)
     }
@@ -361,9 +317,7 @@ impl ViewNodes<'_> {
     /// the column's place as of the last frame
     /// ([`crate::extension::layout::DocumentLayout::node_frame`]): what a host
     /// pins an overlay to, the twin of
-    /// [`ViewGeometry::laid_out_bounds_for_range`](crate::extension::ViewGeometry::laid_out_bounds_for_range) for a node. `None` before
-    /// the first frame, for a node no view is registered for, and for one
-    /// hidden whole.
+    /// [`ViewGeometry::laid_out_bounds_for_range`](crate::extension::ViewGeometry::laid_out_bounds_for_range) for a node.
     pub fn node_frame(&mut self, node: &crate::view::node::NodeRef) -> Option<Bounds<Pixels>> {
         let frame = self.editor.view.layout_mut().node_frame(node)?;
         self.editor.to_window(frame)
@@ -372,8 +326,7 @@ impl ViewNodes<'_> {
     /// The image of `node` ([`crate::extension::layout::NodeImage`]) as the
     /// layout has it now, shaped by the window's text system: its size, its
     /// blocks and its steps, for a host that sizes its own chrome around a
-    /// lifted node. [`NodeImageElement`](super::NodeImageElement) paints
-    /// one. `None` when the node is not found.
+    /// lifted node.
     pub fn node_image(
         &mut self,
         node: crate::engine::NodeRef,
@@ -386,9 +339,6 @@ impl ViewNodes<'_> {
     /// The room `node` takes in the flow where it stands, its blocks laid
     /// out by the window's text system: its frame and the gap it leaves
     /// after itself ([`crate::extension::layout::DocumentLayout::node_room`]).
-    /// What a host that opens or closes a gap of its own for a node
-    /// arriving or leaving moves it to or from. `None` when the node is not
-    /// found.
     pub fn node_room(&mut self, node: crate::engine::NodeRef, window: &Window) -> Option<f32> {
         let shaper = self.editor.shaper(window);
         self.editor.view.node_room(node, &shaper)
@@ -420,8 +370,7 @@ pub trait ViewGeometry {
     /// Where document `(0, 0)` lies in the window as of the last frame:
     /// the column's left edge and the top padding less the scroll. A host
     /// placing an overlay in document space (handles on an extension's
-    /// shapes) adds it to document coordinates. `None` before the first
-    /// frame.
+    /// shapes) adds it to document coordinates.
     fn document_origin(&self) -> Option<Point<Pixels>>;
 
     /// The range's box from the current layout, without shaping more text
@@ -486,23 +435,6 @@ pub trait ViewGeometry {
     /// ([`crate::extension::node::InsetsInvalidator`]), the view borrowed or
     /// not: what a node's element holds to report its furniture's new size
     /// from where it learns it, as it is laid out or prepainted.
-    ///
-    /// A request made while the editor's element hosts the nodes' elements
-    /// is taken into the same frame: the element lays the page out again
-    /// with the new room and hosts the elements again, before anything is
-    /// painted (one more pass at most per frame; a request the second pass
-    /// makes waits for the next frame, which the element asks for). The
-    /// first pass's hitboxes, dispatch nodes and text layouts are taken
-    /// back (`Window::transact`); the work of building the elements and of
-    /// the extensions' `prepaint` is done twice that frame.
-    ///
-    /// While assistive technology is connected the request is taken in the
-    /// next frame instead, so that frame draws once with the old room:
-    /// GPUI cannot take back the accessibility nodes the first pass's
-    /// elements added. A view fitted to its content
-    /// ([`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)) takes the new room in the same frame,
-    /// but GPUI fixed the element's own height before the frame was laid
-    /// out, so the height follows in the next frame.
     fn insets_invalidator(&self) -> crate::view::node::InsetsInvalidator;
 
     /// The row a caret on `row` moves to going up or down, keeping
@@ -652,10 +584,7 @@ impl ViewGeometry for EditorView {
 }
 
 /// The front end a view keeps, reached whole ([`FrontEnd`]): what a test
-/// reads and drives beside the view's own calls. A host reaches an extension through
-/// [`EditorView::extension`] and [`EditorView::extension_mut`], and the
-/// view's settings through [`EditorView::style`] and
-/// [`EditorView::style_mut`].
+/// reads and drives beside the view's own calls.
 #[cfg_attr(
     not(feature = "internals"),
     allow(dead_code, unreachable_pub, reason = "a reach-in for tests")

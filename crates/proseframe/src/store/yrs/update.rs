@@ -22,7 +22,6 @@ pub(super) struct Item {
     pub origin: Option<ID>,
     pub right_origin: Option<ID>,
     pub parent: Parent,
-    /// The key, for an entry of a map-like type.
     pub parent_sub: Option<Arc<str>>,
     pub content: ItemContent,
 }
@@ -30,9 +29,7 @@ pub(super) struct Item {
 pub(super) struct Block {
     pub client: ClientID,
     pub start: u32,
-    /// Clock units, as Yrs counts them (UTF-16 units for text).
     pub len: u32,
-    /// `None` for a garbage-collected run or a skip.
     pub item: Option<Item>,
 }
 

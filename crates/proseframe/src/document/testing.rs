@@ -4,9 +4,7 @@
 //! a typed handle; and the doors the layer suites drive with no view: a
 //! key through the keymap ([`crate::Document::press`]), an input method's
 //! composition ([`crate::Document::compose`]), and, with `internals`, a
-//! feature on an editor with no handle (`Editor::add_feature`). Also a chosen
-//! Automerge actor for the documents a closure opens
-//! ([`with_store_actor`]).
+//! feature on an editor with no handle (`Editor::add_feature`).
 
 use std::cell::RefCell;
 
@@ -18,13 +16,6 @@ thread_local! {
     static STORE_ACTOR: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
 }
 
-/// Runs `f`, giving every Automerge store a document creates, opens,
-/// adopts or forks on this thread meanwhile the actor `actor` instead of
-/// a fresh one, for a test that replays edits made at once. Automerge
-/// breaks a tie between concurrent writes by actor, so replicas whose
-/// actors are chosen settle every tie the same way on every run. Two
-/// replicas must never write under one actor: open each in its own call.
-/// The memory and Yrs stores ignore it.
 pub fn with_store_actor<T>(actor: impl Into<Vec<u8>>, f: impl FnOnce() -> T) -> T {
     struct Restore(Option<Vec<u8>>);
     impl Drop for Restore {
@@ -49,10 +40,6 @@ pub(crate) fn pin_store_actor(store: &mut dyn Store) {
     });
 }
 
-/// The store this run's documents live on, as a backend. It claims every
-/// capability; a call its store lacks answers as that store does, so a
-/// test asks [`crate::model::testing::skip_unless_merge`] and the others
-/// first.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Chosen;
 
@@ -77,47 +64,20 @@ impl BackgroundMerge for Chosen {}
 
 impl RetainedHistory for Chosen {}
 
-/// What an input method does next, delivered with [`crate::Document::compose`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compose<'a> {
-    /// Start a composition at the selection.
     Begin,
-    /// Show `text` as the composition so far, with the input method's
-    /// caret `caret` characters into it.
-    Update {
-        /// The composed text so far.
-        text: &'a str,
-        /// Where the input method's caret is in it, in characters.
-        caret: usize,
-    },
-    /// Keep the composed text.
+    Update { text: &'a str, caret: usize },
     End,
-    /// Take the composed text back out.
     Cancel,
 }
 
 impl<B: Backend> crate::Document<B> {
-    /// Deliver `key` through the keymap, as a view's key handler does: the
-    /// command it is bound to runs at the selection, recorded as typing.
-    /// For the handle's own suites, which have no view.
-    ///
-    /// # Errors
-    ///
-    /// As [`crate::Document::execute`]; a key bound to nothing is
-    /// `Ok(Outcome::Rejected(..))`.
     pub fn press(&self, key: &Keystroke) -> Result<Outcome, Error> {
         let reason = self.shared.profile.typing_reason();
         Ok(self.run(ChangeKind::Input, reason, |editor| editor.handle_key(key))??)
     }
 
-    /// Deliver one step of an input method's composition, as a view's
-    /// input method does, recorded as typing. For the handle's own suites,
-    /// which have no view.
-    ///
-    /// # Errors
-    ///
-    /// As [`crate::Document::execute`]; a step with no composition to
-    /// apply to is `Ok(Outcome::Rejected(..))`.
     pub fn compose(&self, step: Compose<'_>) -> Result<Outcome, Error> {
         let reason = self.shared.profile.typing_reason();
         Ok(self.run(ChangeKind::Input, reason, |editor| match step {
@@ -138,25 +98,12 @@ mod bare_editor {
     use crate::engine::Editor;
 
     impl Editor {
-        /// Put `feature` on this editor, as [`crate::Document::add_feature`]
-        /// puts it on a handle's: its plugins, commands, rules, codecs and
-        /// providers. For the engine's suites, which drive an editor with no
-        /// handle, in the order they are put on. It cannot be taken off again,
-        /// and it is not checked against the features put on before it.
-        ///
-        /// # Errors
-        ///
-        /// A feature whose schema items this editor's schema lacks, or that
-        /// does not fit its platform's keymap, as
-        /// [`crate::Document::add_feature`] refuses it.
         pub fn add_feature(&mut self, feature: impl Into<Feature>) -> Result<(), FeatureError> {
             let feature = Rc::new(feature.into());
             Placed::check_new(&feature, &[], self)?;
             Placed::place(self, feature, 0).map(drop)
         }
 
-        /// Edit as `author` from now on: the id [`crate::document::Read::author`]
-        /// answers, which a [`crate::Document`] takes from its session.
         pub fn set_author(&mut self, author: impl Into<String>) {
             self.author = author.into();
         }

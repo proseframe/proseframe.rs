@@ -1,18 +1,4 @@
 //! The Automerge adapter for the document store socket.
-//!
-//! [`AutomergeStore`] implements [`crate::store::Store`] over an
-//! [`automerge::AutoCommit`] whose text is counted in Unicode code
-//! points, so a position on the socket's ruler is a position in
-//! Automerge's text. Block markers are the map objects Automerge's
-//! `split_block` inserts into the text, one position each; the sequence
-//! is the one text object under the root (a document built by the model
-//! keeps it at `content`).
-//!
-//! Everything the socket speaks is translated at this edge: identities
-//! are Automerge's own `ctr@actor` strings, values are the socket's
-//! `Scalar`/`Value`, patches are the socket's `Patch`. See `convert.rs`
-//! and `patches.rs` for the exact mapping, and `seek.rs` for how an
-//! element is found by its id.
 
 #![forbid(unsafe_code)]
 
@@ -114,11 +100,7 @@ fn nested_too_deep(doc: &AutoCommit) -> bool {
 
 /// The heads a [`Version`] of this store stands for: its bytes are the
 /// heads' hashes, 32 bytes each, in the order Automerge reports them.
-/// `None` for bytes that are not that shape. For a host that keeps the
-/// document's changes somewhere else too and asks it, in Automerge's
-/// terms, what a document on this store lacks
-/// ([`crate::store::Store::version`], then the other side's
-/// `get_changes`).
+/// `None` for bytes that are not that shape.
 pub fn heads_of_version(version: &Version) -> Option<Vec<ChangeHash>> {
     let bytes = version.as_bytes();
     if !bytes.len().is_multiple_of(32) {
@@ -143,28 +125,6 @@ fn version_of_heads(heads: &[ChangeHash]) -> Version {
 /// this crate finds elements by id with Automerge's fast lookups, as a
 /// release build does. Off by default.
 ///
-/// Automerge 0.12, compiled with debug assertions, checks its fast lookup
-/// of an element against a slow one and panics when they disagree, which
-/// they do for an element deleted with nothing visible after it. So by
-/// default a debug build of this crate takes it that Automerge has them
-/// too (Cargo's dev profile gives them to every package) and reads
-/// positions and block paths through Automerge's slow lookups only: one
-/// walk of the text for each cursor an undo or a merge resolves, about
-/// what Automerge's own check costs in such a build.
-///
-/// Turn it on when Automerge is compiled with debug assertions off while
-/// this crate has them, as in a workspace whose manifest says
-///
-/// ```toml
-/// [profile.dev.package.automerge]
-/// debug-assertions = false
-/// ```
-///
-/// There the slow lookups are pure cost. The setting is process-wide,
-/// because it states how the binary was compiled: set it once at startup,
-/// before opening a document. It does not affect release builds, which
-/// use the fast lookups either way.
-///
 /// # Panics
 ///
 /// This function does not panic. Set wrongly, where Automerge does have
@@ -175,28 +135,16 @@ pub fn set_built_without_debug_assertions(on: bool) {
     seek::set_automerge_unchecked(on);
 }
 
-/// What this thread's lookups by id cost since the last
-/// [`take_lookup_passes`]: each count is a pass over the whole document,
-/// so a test holds them to the size of an edit rather than timing it.
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LookupPasses {
-    /// Walks of the text for the index of a block marker.
     pub walks: usize,
-    /// Reads scoped to a clock, each Automerge's slow path: a walk of
-    /// the text inside Automerge.
     pub slow_reads: usize,
-    /// Changes read to see what an op made, each a scan of the
-    /// document's ops inside Automerge.
     pub changes_read: usize,
-    /// Reads of the marks on one element, each a walk of the text
-    /// inside Automerge from its start.
     pub marks_read: usize,
 }
 
-/// This thread's [`LookupPasses`] since the last call, each count set
-/// back to zero.
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 pub fn take_lookup_passes() -> LookupPasses {
@@ -225,15 +173,6 @@ impl AutomergeStore {
     /// A document saved with [`PersistentStore::save`] (Automerge's binary format),
     /// read with code point text encoding. Bytes that are not one are
     /// [`StoreError::InvalidData`].
-    ///
-    /// Automerge checks each chunk's checksum, so damaged bytes are
-    /// refused; but crafted bytes with a valid checksum can make Automerge
-    /// 0.12 (and its column decoder, hexane) panic while loading rather
-    /// than answer an error. Such a panic is caught here and answered as
-    /// `InvalidData`; nothing of the half-read document is kept. That
-    /// stops a hostile file or peer from taking an app down only where a
-    /// panic unwinds: an app built with `panic = "abort"` still aborts,
-    /// and the panic hook still reports the panic before it is caught.
     ///
     /// # Errors
     ///
@@ -290,17 +229,7 @@ impl AutomergeStore {
 
     /// Mutable access to the document inside, for the same purposes:
     /// Automerge's sync protocol receives a peer's sync message through
-    /// it. A caller that changes the root's keys through it must not rely
-    /// on the store noticing a new sequence; one that writes through it
-    /// mid-transaction leaves an `abandon` only what Automerge's own
-    /// rollback takes back.
-    ///
-    /// On Automerge 0.12.0, a replica whose actor has made no change yet
-    /// must not commit with nothing pending, or roll back, through it:
-    /// either leaves Automerge's mark index renumbered, and a mark a
-    /// teammate makes later can then be read under another mark's name
-    /// until the document is loaded again. The store's own commits and
-    /// `abandon` avoid both.
+    /// it.
     pub fn as_autocommit_mut(&mut self) -> &mut AutoCommit {
         self.undo_point = None;
         self.actor_wrote = None;
@@ -1099,8 +1028,6 @@ impl PersistentStore for AutomergeStore {
         Ok(bytes)
     }
 
-    /// Automerge's `save_after` the heads `version` names: each change
-    /// since, as Automerge's change chunks.
     fn save_since(&mut self, version: &Version) -> Result<Vec<u8>> {
         let heads = heads_of_version(version).ok_or_else(|| {
             StoreError::InvalidData("a version this store did not hand out".into())
@@ -1144,12 +1071,6 @@ impl ReplicatedStore for AutomergeStore {
         )))
     }
 
-    /// Automerge's `load_incremental`. Automerge parses every chunk
-    /// before it applies any, and keeps the chunks before the first it
-    /// cannot read (logging a warning), so bytes that are no changes at all
-    /// change nothing. Crafted bytes that make Automerge panic while it
-    /// parses them are answered as `InvalidData`, as
-    /// [`AutomergeStore::load`] answers them, and nothing of them is kept.
     fn merge_saved(&mut self, bytes: &[u8]) -> Result<()> {
         self.commit();
         let loaded = load_incremental(&mut self.doc, bytes);
@@ -1159,11 +1080,6 @@ impl ReplicatedStore for AutomergeStore {
         loaded
     }
 
-    /// Every chunk is read, and every change in it checked against its
-    /// checksum, before any is applied; a whole save's document chunk is
-    /// loaded on its own and must hold the change that made this replica's
-    /// text sequence (or this replica the one that made its). The counts
-    /// are of changes, each counted once.
     fn receive(&mut self, bytes: &[u8]) -> Result<Receipt> {
         let pieces = read_packet(bytes)?;
         check_lineage(&self.doc, self.seq.as_ref(), &pieces)?;
@@ -1181,9 +1097,6 @@ impl ReplicatedStore for AutomergeStore {
 }
 
 impl BackgroundMergeStore for AutomergeStore {
-    /// A clone of the Automerge document (cheap: Automerge shares what it
-    /// can), its diff cursor at its heads, so what [`Detached::merge_saved`]
-    /// adds is read as patches once it is attached.
     fn detach(&mut self) -> Result<Box<dyn Detached>> {
         self.commit();
         let mut doc = self.doc.clone();
@@ -1197,14 +1110,6 @@ impl BackgroundMergeStore for AutomergeStore {
         }))
     }
 
-    /// The merged clone becomes this store's document, with this replica's
-    /// actor (the clone's own), and its diff cursor where the copy was
-    /// made: the patch log open across the call reads the merge's changes,
-    /// as it reads [`ReplicatedStore::merge_saved`]'s. Changes this store took in
-    /// after the copy was made that still wait for their dependencies are
-    /// taken into the clone first, so none is lost. Changes the copy took in
-    /// that still wait are kept the same way, so another copy made before
-    /// this one was put back takes them in as it is put back.
     fn attach(&mut self, detached: Box<dyn Detached>) -> Result<()> {
         let Ok(detached) = (detached as Box<dyn Any>).downcast::<DetachedDoc>() else {
             return Err(StoreError::Mismatch(

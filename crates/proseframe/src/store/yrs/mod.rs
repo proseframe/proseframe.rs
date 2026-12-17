@@ -1,107 +1,5 @@
 //! A document store on Yrs, the Rust port of Yjs: [`YrsStore`], behind
 //! the `yrs` feature (off by default).
-//!
-//! **The Yrs store is experimental.** We built it to prove Proseframe
-//! really works with a document store it was not shaped around, as the
-//! store socket ([`crate::store::Store`]) promises, but the core team
-//! doesn't actively develop it. Contributors are welcome to take it on.
-//! It passes the store conformance kit (`store::testing`) and
-//! the model, engine and view test suites run on it
-//! (`PROSEFRAME_STORE=yrs`).
-//!
-//! It keeps Proseframe's own document layout in Yrs (below); it does not
-//! read or write the `XmlFragment` documents y-prosemirror makes. What it
-//! costs next to Automerge: a save is several times larger (deleted
-//! content is kept for the history reads, and each mark is a format item
-//! holding a map); a merge made while patches are logged reads the whole
-//! document before and after, and patches what differs; typing costs a
-//! Yrs position lookup that walks the text from its start; and the first
-//! write of each transaction encodes the whole document, for `abandon`
-//! to load back (see Transactions). Yrs 0.28's text removal drops the marks of a block marker when text
-//! before it is deleted with a format in force, so the store deletes
-//! text by its items' ids instead.
-//!
-//! The rest of this header says how the store is built.
-//!
-//! # Layout in Yrs
-//!
-//! The socket's root map is a Yrs root map named `root`. Maps and lists
-//! under it are nested `Y.Map` / `Y.Array` types; the one sequence is a
-//! nested `Y.Text` (at `content` in a model's layout). A block marker is
-//! a `Y.Map` embedded in the text (one position, as in Yjs). Scalars are
-//! Yjs `Any` values, with the ones Yjs cannot carry faithfully (big
-//! `Int`, `Uint`, `Counter`, `Timestamp`) tagged (`convert`).
-//!
-//! # Ids
-//!
-//! A Yjs item id is `(client, clock)`, one clock per UTF-16 unit of text
-//! (and per format item). A character's id is the id of its first UTF-16
-//! unit, written `clock@client`; a marker's and every object's id is the
-//! id of the item that holds its type. The actor is the client id. Yrs
-//! keeps its items private, so ids are read the only public way that
-//! gives them per item: `diff_range` against an empty snapshot, which
-//! reports every visible item as "added" with its id.
-//!
-//! # Positions
-//!
-//! Yrs counts text in UTF-16 units (`OffsetKind::Utf16`; it has no code
-//! point mode). The adapter keeps a cache of the sequence (element id,
-//! character or marker, marks, UTF-16 widths; `seq`) and converts
-//! every position through it. The adapter's own writes update the cache
-//! in place: an insert learns its item's id from the transaction (the
-//! client's clock before it, or one Yrs position lookup when Yrs also
-//! wrote format items) and splices; a delete removes a range; a format
-//! sets one mark name over a range. A merge, a load and an abandon that
-//! had something to undo read the whole cache again (one with
-//! nothing written since the last commit reads nothing).
-//! In test builds (`cfg(test)` or the `testing` feature),
-//! `set_cache_check` (or `YRS_CHECK_CACHE=1`) compares the cache with a
-//! full read after every write.
-//!
-//! A list's element ids are read when asked for: an object's from its
-//! type, a scalar's with one Yrs position lookup.
-//!
-//! # Marks
-//!
-//! A mark is a Yjs format attribute whose value carries the mark's value
-//! (or a clearing) *and* the expansion of the call that set it. Yjs
-//! formatting has neither expansion nor a clearing distinct from absence,
-//! so text inserted is given its marks explicitly
-//! (`insert_with_attributes`) by the socket's neighbor rule, computed
-//! here from the cache, as the in-memory store computes it.
-//!
-//! # Transactions
-//!
-//! A Yrs `TransactionMut` borrows the document, so every socket call is
-//! its own Yrs transaction; the socket's transaction is the adapter's:
-//! the document's state encoded at its first write, and a dirty flag for
-//! the version. Yjs cannot roll back, so `abandon` loads that state into
-//! a new Yrs document under the same client id: every id is kept, and
-//! the clocks the abandoned ops took are written again. That is sound
-//! because the ops of an open transaction never leave the store: `merge`,
-//! `fork` and `save` commit first, and a copy made mid-transaction is
-//! store-defined ([`Store::clone_with_new_actor`]). A version is a
-//! 16-byte handle made at each commit that did something
-//! (`versions`), so an abandoned transaction does not move it even
-//! though Yjs saw ops; the snapshot it names (state vector plus the
-//! deletes made up to it) stays inside the store.
-//!
-//! # Field texts
-//!
-//! A field text ([`Store::text_object_create`]) is a `Y.Text` nested in a
-//! side object's `Y.Map`, as another Yjs client would keep a caption. Its
-//! characters' ids are read as the sequence's are, from `diff_range`
-//! against an empty snapshot (one walk of the field, which is short); its
-//! positions are code points, converted against its string, and a cursor
-//! resolves through Yjs's relative positions, refused unless it lands in
-//! the field's own branch. A merge patches a field text, as it does the
-//! sequence, with what differs between its characters before and after.
-//!
-//! # History
-//!
-//! The document is made with `skip_gc`, so deleted items keep their
-//! content and a version (a snapshot) can be read back: the `history`
-//! capability is claimed.
 
 #![forbid(unsafe_code)]
 
@@ -154,8 +52,7 @@ static CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// Turn on (or off) the check that compares the incremental caches (the
 /// sequence and the parent index) with a full read after every write, and
 /// panics on the first difference. Slow: O(document) per write. Setting
-/// `YRS_CHECK_CACHE` in the environment turns it on too. Test builds
-/// only (`cfg(test)` or the `testing` feature).
+/// `YRS_CHECK_CACHE` in the environment turns it on too.
 #[cfg(any(test, feature = "testing"))]
 pub fn set_cache_check(on: bool) {
     CHECK.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -372,15 +269,6 @@ impl YrsStore {
     /// A document saved with [`PersistentStore::save`], as a new replica; or a bare
     /// Yjs v1 update from the empty state, as another Yjs writer makes
     /// one.
-    ///
-    /// Bytes from outside are checked before Yrs reads them, and
-    /// `InvalidData` answers bytes that are not such a document: a save
-    /// whose checksum does not match (damaged since it was written),
-    /// bytes that do not decode, an update whose items do not fit the
-    /// types they sit in, or a text holding a string embedded as an
-    /// object, which reads the same as typed text. An embed of any other
-    /// kind in the text (what other Yjs editors write for an image) reads
-    /// as one U+FFFC character.
     ///
     /// # Errors
     ///
@@ -1646,12 +1534,6 @@ impl ReplicatedStore for YrsStore {
         Ok(Box::new(self.replica()))
     }
 
-    /// A packet is a whole replica ([`PersistentStore::save`]): it is read in full as
-    /// [`YrsStore::load`] reads one, checked to be this document's as
-    /// [`ReplicatedStore::merge`] checks a replica, and merged. Its one unit is
-    /// applied when it changed this replica and held otherwise; it waits
-    /// when Yrs keeps part of it back. Yrs cannot say whether both sides
-    /// wrote, so the receipt has no concurrency facts.
     fn receive(&mut self, bytes: &[u8]) -> Result<Receipt> {
         let mut replica = YrsStore::load(bytes)?;
         let before = self.version();

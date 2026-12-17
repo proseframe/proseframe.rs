@@ -48,22 +48,13 @@ mod gpui_front_end {
     pub(crate) use crate::gpui::doors::ViewFrontEnd;
 }
 
-/// The document, its writes and reads, sync, plugins and features
-/// ([`document`]).
 pub use document::{
     Changed, Checkpoint, Delivered, Document, Edit, EditOptions, Feature, Initial, Kit, Look,
     Notice, Packet, Plugin, PluginKey, Profile, Read, Received, Session, Watch, Where,
 };
-/// Commands, their outcomes, the selection and the surface configuration
-/// ([`engine`]).
 pub use engine::{Command, Outcome, Selection, SurfaceConfig};
-/// Places, ranges, blocks, fragments, the schema, marks and annotations
-/// ([`model`]).
 pub use model::{
     Annotation, Block, BlockId, BlockRef, BlockType, Fragment, Mark, Place, Schema, TextRange,
 };
-/// The shipped backends: `Memory`, and `Automerge` and `Yrs` behind their
-/// features ([`document::Backend`]).
 pub use store::backend::markers::*;
-/// The view's theme, typography, colors and rectangles ([`view`]).
 pub use view::{Color, Rect, Theme, Typography};

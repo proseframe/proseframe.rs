@@ -46,38 +46,6 @@ struct Pass {
 }
 
 /// An egui widget over the editor.
-///
-/// Everything a view carries between events beside the engine and the
-/// layout is the `FrontEnd` it dereferences to (`widget.set_theme(..)`,
-/// `widget.frame_state()`, `widget.input_owner()`,
-/// `widget.is_editable()`, `widget.set_clock(..)`,
-/// `widget.extension::<E>()`). Three of its settings are kept by the pass:
-///
-/// - `scale` is egui's `pixels_per_point`, read from the context every
-///   pass. A change re-shapes every block, because egui lays a glyph out
-///   at a whole **physical** pixel and a galley is only correct at the
-///   scale it was made at.
-/// - `focused` is egui's own focus, read every pass; setting it is
-///   only useful in a headless test that draws without running a pass.
-/// - `clock` is the document's session clock ([`crate::document::Session`]),
-///   read as each event is handled and as each frame is drawn. A headless test puts a
-///   [`crate::view::clock::ManualClock`] there.
-///
-/// A widget made with [`EditorWidget::new`] shows a shared document: any
-/// number of widgets of one document, in one window or several, share its
-/// selection, its Undo and its composition, and the focused one takes the
-/// keys and the input method. A change made anywhere (another widget, a
-/// button, code holding the document) asks egui to repaint the widget's
-/// context, even before its first pass. The response is
-/// [`egui::Response::changed`] on the pass after a change to the content,
-/// whoever made it, so with two widgets of one document one edit is
-/// announced by each; work that belongs to the document observes it
-/// instead ([`crate::Document::observe`]).
-///
-/// The widget is Proseframe's egui adapter on the front-end seam
-/// ([`crate::adapter::front_end::View`]): each pass hands the view its
-/// input events first, then measures a fitted view and allocates its
-/// space, then draws one frame.
 #[derive(Debug)]
 pub struct EditorWidget {
     pub(super) view: View,
@@ -115,18 +83,12 @@ fn kit<'a>(pass: &'a mut Pass, clipboard: &'a mut EguiClipboard) -> Toolkit<'a> 
 impl EditorWidget {
     /// A widget over a shared document, set in the faces this crate ships
     /// ([`fonts::typography`]; [`WidgetStyleMut::set_typography`](crate::egui::WidgetStyleMut::set_typography) for other
-    /// sizes): one view of `doc` among any number. It keeps `ctx`, the
-    /// context it is shown in, and asks it for a repaint for every change to
-    /// the document made outside its own pass, even before the first one.
-    /// Dropping the widget ends its subscription.
+    /// sizes): one view of `doc` among any number.
     ///
     /// ```ignore
     /// let mut widget = EditorWidget::new(doc.clone(), ui.ctx());
     /// widget.ui(ui);
     /// ```
-    ///
-    /// The faces are added to the context on the first pass
-    /// ([`crate::egui::fonts`]); there is no font step.
     ///
     /// # Panics
     ///
@@ -193,8 +155,6 @@ impl EditorWidget {
             .with_bound(|bound| f(bound.layout, Read::new(bound.editor)))
     }
 
-    /// How many repaints the widget asked egui for because its document
-    /// changed outside its own pass, over its life.
     #[doc(hidden)]
     pub fn document_wakes(&self) -> u64 {
         self.wakes.get()
@@ -202,13 +162,6 @@ impl EditorWidget {
 
     /// Make the widget's egui id from `salt` within the `Ui` it is shown
     /// in, as `TextEdit::id_salt` does.
-    ///
-    /// Without one the widget takes the `Ui`'s next automatic id, so two
-    /// widgets in one `Ui` never share an id (and with it egui's focus,
-    /// and every key typed into either). An automatic id belongs to the
-    /// widget's place among the `Ui`'s widgets, so a host whose widgets
-    /// can change order between passes gives each its own salt; focus
-    /// then stays with the same document.
     #[must_use]
     pub fn id_salt(mut self, salt: impl egui::AsIdSalt) -> EditorWidget {
         self.id_salt = Some(egui::Id::new(salt));
@@ -231,8 +184,7 @@ impl EditorWidget {
     /// of the host's own (a paragraph split or joined, words moved to the
     /// next block) and the page slides and fades from what it was to what
     /// the edit made of it, in one motion with any change of what is
-    /// hidden or of the presentation made with it. Nothing with the motion
-    /// off; typing and the view's own commands never animate.
+    /// hidden or of the presentation made with it.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animate_next_edit(&mut self) {
@@ -253,9 +205,6 @@ impl EditorWidget {
         replayed
     }
 
-    /// How many HTML flavors the seam offered that egui had nowhere to
-    /// put, over the widget's life: the measure of what this clipboard
-    /// cannot carry, for the tests.
     #[doc(hidden)]
     pub fn dropped_html(&self) -> usize {
         self.clipboard.dropped_html
@@ -277,14 +226,7 @@ impl EditorWidget {
     /// Run a command, as a toolbar button does: the change records go to
     /// the layout, so only the blocks the model reports as changed lose
     /// their layout, and then the caret is revealed, the blink restarts
-    /// and the goal column is dropped as after a keystroke. The engine is told the
-    /// widget's clock first, for undo grouping. GPUI's
-    /// `EditorView::execute` is the same call.
-    ///
-    /// A command that changed the document makes the next pass's
-    /// response [`egui::Response::changed`], and egui is asked for that
-    /// pass: a button drawn after the widget would otherwise leave the
-    /// change on screen only when something else wakes the window.
+    /// and the goal column is dropped as after a keystroke.
     ///
     /// # Errors
     ///
@@ -303,8 +245,7 @@ impl EditorWidget {
     /// The engine or store errors the passes met since the last call
     /// (`FrontEnd::take_failures`): an edit a keystroke, typed, pasted
     /// or composed text, a pointer gesture or an assistive technology's
-    /// action asked for that failed. A command the engine refuses is not a
-    /// failure.
+    /// action asked for that failed.
     pub fn take_failures(&mut self) -> Vec<ModelError> {
         let mut failures = std::mem::take(&mut self.taken.failed);
         failures.extend(self.view.front_end_mut().take_failures());
@@ -398,30 +339,7 @@ impl EditorWidget {
     }
 
     /// Show the document in the space the `Ui` has left, and take its
-    /// input. The response is [`egui::Response::changed`] on a pass in
-    /// which the document changed (one or more transactions: a keystroke,
-    /// typed or pasted text, an undo, a change the host or an extension
-    /// made since the last pass), and not for a selection that only
-    /// moved ([`crate::extension::layout::DocumentLayout::document_changes`]).
-    ///
-    /// Fitted to its content (`FrontEnd::set_sizing`), the widget takes
-    /// the `Ui`'s available width and the height its content takes at it
-    /// once the pass's events are handled, so an edit that adds or removes
-    /// a line takes its new height in the pass of the edit, and the
-    /// widgets after it are laid out below that height in the same pass.
-    /// The pass's pointer events are resolved against the rectangle the
-    /// last pass drew in, which is where they landed. The response's
-    /// rectangle is the new size, a change of height is also
-    /// [`EditorWidget::take_height_change`]'s to announce, and what it
-    /// reveals (the caret, below the maximum height) goes to the enclosing
-    /// `ScrollArea` through [`egui::Ui::scroll_to_rect`].
-    ///
-    /// An engine or store error one of the pass's events met (a keystroke,
-    /// typed, pasted or composed text, a pointer gesture, an assistive
-    /// technology's action whose edit failed) does not stop the pass: it
-    /// is kept for [`EditorWidget::take_failures`], which a host asks
-    /// after the pass to log or report it. A command the engine refuses is
-    /// not a failure.
+    /// input.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> egui::Response {
         if self.view.front_end().sizing().fit().is_none() {
             let (_, rect) = ui.allocate_space(ui.available_size());
@@ -831,14 +749,7 @@ impl EditorWidget {
     /// Begin a gesture owned by the installed extension of type `E`
     /// ([`crate::extension::Gesture`]): what a widget shown in a node
     /// calls from its own press (a grip), since it may stop being shown
-    /// before the drag ends (scrolled off, collapsed). The editor widget
-    /// takes egui's drag (`Context::set_dragged_id`) and holds it until the
-    /// release, so the drag outlives the widget it started on; every move
-    /// and the release reach `E`'s
-    /// [`crate::extension::Extension::gesture`] wherever the pointer
-    /// is, the editor takes no press, and Escape cancels it (the editor
-    /// takes focus). Answers false when no extension of type `E` is
-    /// installed, or before the widget's first pass.
+    /// before the drag ends (scrolled off, collapsed).
     #[cfg(feature = "internals")]
     pub fn begin_gesture<E: crate::view::extension::Extension>(
         &mut self,
@@ -866,11 +777,7 @@ impl EditorWidget {
     /// `painter`, any layer the host picks (a `Foreground` or `Tooltip`
     /// order layer that follows the pointer while it drags the node), its
     /// node-local `(0, 0)` and its scale where `transform` puts them, at
-    /// `opacity`: what a host's lifted card draws. Its text, marks, atoms,
-    /// tables, renderers and node views' drawing at the node's current wrap
-    /// width; never the caret, the selection, an extension's layer or a
-    /// node's widgets. Clipped only by `painter`. Nothing is drawn for a
-    /// node not found.
+    /// `opacity`: what a host's lifted card draws.
     ///
     /// # Errors
     ///
@@ -923,8 +830,7 @@ impl EditorWidget {
     /// The gap cursor's line as the pass draws it
     /// ([`crate::adapter::front_end::editing::EditState::gap_cursor_rect`]), on the
     /// **screen**: `None` when the selection is not a valid gap cursor or
-    /// the widget takes no input (the pass draws none then). From the
-    /// current layout and the column's place as of the last pass.
+    /// the widget takes no input (the pass draws none then).
     #[cfg(feature = "internals")]
     pub fn gap_cursor_frame(&mut self) -> Option<egui::Rect> {
         let rect = self.view.gap_cursor_rect()?;

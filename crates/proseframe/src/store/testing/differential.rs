@@ -935,8 +935,7 @@ pub fn random_scripts(store: &mut dyn Store, seeds: Range<u64>, steps: usize) {
 /// the neighbor rule of [`Store::mark`] beside deleted elements too, as
 /// the in-memory store does: the text's marks are compared exactly
 /// wherever it is typed, where the contract (case 4) would allow a store
-/// that places text among deleted elements to differ. For an adapter's
-/// own tests, not the shared cases.
+/// that places text among deleted elements to differ.
 pub fn random_scripts_by_the_rule(store: &mut dyn Store, seeds: Range<u64>, steps: usize) {
     run_scripts(store, seeds, steps, true);
 }

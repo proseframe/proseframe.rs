@@ -1,13 +1,5 @@
 //! What a host's GPUI text runs carry beyond upstream GPUI's
 //! ([`set_run_fields`]).
-//!
-//! Upstream GPUI shapes a line at one size, with no letter spacing, and
-//! wraps it where its own wrapper says. A program built on a GPUI whose
-//! text runs take a size and a baseline shift of their own, letter
-//! spacing, or whose wrapper names its break opportunities, says how to
-//! reach those fields once, here. With nothing installed the front end
-//! draws what upstream GPUI can: superscript and subscript and small
-//! capitals only where the face has the glyphs, and no letter spacing.
 
 use std::sync::RwLock;
 
@@ -54,11 +46,6 @@ static RUN_FIELDS: RwLock<Option<&'static dyn RunFields>> = RwLock::new(None);
 /// Install the host's [`RunFields`], which every editor's GPUI front end
 /// uses to reach text-run fields upstream GPUI lacks; `None` takes them
 /// away. Answers the fields it replaced.
-///
-/// It is one for the process because the fields are a fact of the GPUI the
-/// program links, not of an editor. Install it before the first frame:
-/// text an editor already shaped keeps its runs until it is laid out
-/// again.
 pub fn set_run_fields(fields: Option<&'static dyn RunFields>) -> Option<&'static dyn RunFields> {
     let mut slot = RUN_FIELDS
         .write()

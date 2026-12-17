@@ -280,10 +280,7 @@ fn inline_key(inline: &InlineA11yNode) -> u64 {
 impl View {
     /// The last snapshot's accessibility tree, as AccessKit nodes: the
     /// editor's node labeled `label`, and a node below it per run and per
-    /// named inline, each with the id `id` gives its key. Bounds are
-    /// multiplied by `scale` (physical pixels, for a toolkit whose tree
-    /// is in them). `None` before a frame took a snapshot. With `egui` or
-    /// `gpui-crates`, whose AccessKit it builds in.
+    /// named inline, each with the id `id` gives its key.
     pub fn accessibility(
         &self,
         label: &str,

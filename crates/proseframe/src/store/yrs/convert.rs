@@ -87,7 +87,6 @@ pub(super) fn any_to_scalar(a: &Any) -> Scalar {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MarkVal {
-    /// `None` for a clearing.
     pub value: Option<Scalar>,
     pub expand: Expand,
 }

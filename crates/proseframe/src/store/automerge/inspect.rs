@@ -16,15 +16,6 @@ const LAYOUT: [&str; 4] = ["id", CONTENT, META, OBJECTS];
 /// A read of a Proseframe document straight from an Automerge document,
 /// with no store, model or editor around it: for an index or a search
 /// that keeps documents as Automerge bytes and reads many of them.
-///
-/// It borrows the document and reads the layout a Proseframe document
-/// writes: the text under `content`, its block markers, the `meta` map and
-/// the side objects under `objects`. Where two replicas each created an
-/// `objects` map before they merged, every one of them is read, the
-/// winner first, as the model reads them.
-///
-/// [`Self::touched`] says what a batch of changes touched, so a reader can
-/// refresh only that.
 #[derive(Debug)]
 pub struct Inspection<'a> {
     doc: &'a AutoCommit,

@@ -31,7 +31,6 @@ struct Crates;
 #[cfg(not(feature = "gpui"))]
 struct Zed;
 
-/// `Window::focus(&mut self, handle)` in 0.2.2.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F> Call<Crates, (&'a mut Window, &'a FocusHandle, &'a mut App)> for F
 where
@@ -43,7 +42,6 @@ where
     }
 }
 
-/// `Window::focus(&mut self, handle, cx)` in Zed's repository.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F> Call<Zed, (&'a mut Window, &'a FocusHandle, &'a mut App)> for F
 where
@@ -151,7 +149,6 @@ type PaintArgs<'a> = (
     &'a mut App,
 );
 
-/// `ShapedLine::paint(&self, origin, line_height, window, cx)` in 0.2.2.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F, R> Call<Crates, PaintArgs<'a>> for F
 where
@@ -163,8 +160,6 @@ where
     }
 }
 
-/// `ShapedLine::paint(&self, origin, line_height, align, align_width,
-/// window, cx)` in Zed's repository, left-aligned.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F, R> Call<Zed, PaintArgs<'a>> for F
 where

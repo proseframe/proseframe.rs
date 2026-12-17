@@ -46,13 +46,7 @@ impl EditOptions {
     }
 
     /// An edit that belongs to the newest Undo entry: its writes join that
-    /// entry, so one Undo takes back both. This is for a step that finishes
-    /// what the person just did, such as settling a citation after the
-    /// keystroke that emptied it, or the next letters of a composition
-    /// typed in a field another editor shows. With no Undo entry to join,
-    /// it is an entry of its own, as [`Self::undoable`] makes. A
-    /// composition in progress is finished first, so the entry it joins is
-    /// the composition's.
+    /// entry, so one Undo takes back both.
     pub fn joining(reason: impl Into<String>) -> EditOptions {
         EditOptions {
             door: Door::Joining,
@@ -63,13 +57,6 @@ impl EditOptions {
     /// An edit the person never made and must not take back, such as a
     /// value the application derives from the text: no Undo entry. The
     /// person's Undo and Redo apply over it, as over a teammate's change.
-    /// It runs at once, even during a composition, whose letters and Undo
-    /// entry it leaves alone. To wait for a composition to finish, use
-    /// [`crate::Document::after_composition`].
-    ///
-    /// A maintenance edit that fails is rolled back whole, as an undoable
-    /// one is: a repair that cannot finish leaves the document as it
-    /// found it.
     pub fn maintenance(reason: impl Into<String>) -> EditOptions {
         EditOptions {
             door: Door::Maintenance,
@@ -79,15 +66,7 @@ impl EditOptions {
 
     /// An edit the person made that Undo must skip, such as a mark the
     /// application puts on text for them: it is recorded as their edit,
-    /// with their authorship, but makes no Undo entry. The person's Undo
-    /// and Redo apply over it, as over a teammate's change, and typing
-    /// before and after it undoes as typing. It runs at once, even during
-    /// a composition, whose letters and Undo entry it leaves alone. To
-    /// wait for a composition to finish, use
-    /// [`crate::Document::after_composition`].
-    ///
-    /// An outside-Undo edit that fails is rolled back whole, as an
-    /// undoable one is.
+    /// with their authorship, but makes no Undo entry.
     pub fn outside_undo(reason: impl Into<String>) -> EditOptions {
         EditOptions {
             door: Door::OutsideUndo,
@@ -159,36 +138,7 @@ struct Moves {
 
 /// The writer an edit from code gets ([`crate::Document::edit`]): writes
 /// that take [`Place`]s and [`TextRange`]s and answer where their text
-/// went, and every read of the document as its writes so far left it. It
-/// has no store, save, merge or Undo controls; its borrow ends with the
-/// closure.
-///
-/// **A place read before a write moves through it.** Inside one edit, a
-/// place or range read beforehand (from the document, or answered by an
-/// earlier write) is carried through this edit's own earlier writes, so
-/// several writes from one reading land where they were meant in any
-/// order: deleting every match of a word works front to back as well as
-/// back to front. A place at the spot where text went in moves after it;
-/// a place at the spot where a paragraph is split stays at the end of the
-/// first half. A place inside text this edit removed, or in a paragraph
-/// it removed, is refused.
-///
-/// **A stale place is refused.** A place whose paragraph changed in some
-/// other way since it was read (a teammate's change, typing, an earlier
-/// edit) is refused with [`PlaceError::Changed`]; nothing is written
-/// somewhere else. Read again. Reads ([`Self::read`]) take places as the
-/// document is now; [`Self::moved`] carries an older place forward first.
-///
-/// **Content is checked.** A fragment or block type the document's schema
-/// or surface does not take is refused ([`model::ModelError::Schema`],
-/// [`model::ModelError::DoesNotFit`] and their kin), where a paste of the same
-/// content would be made to fit. Blocks the application puts in itself,
-/// which the surface does not let the person write, go in as
-/// [`SchemaOnly`], checked against the schema alone.
-///
-/// **A plugin's follow-up.** [`crate::document::Plugin::after_edit`] gets
-/// this writer inside the command's Undo entry, with what the command was,
-/// the range a composition wrote and what changed ([`Self::followed`]).
+/// went, and every read of the document as its writes so far left it.
 pub struct Edit<'a> {
     editor: &'a mut Editor,
     moves: Moves,
@@ -231,8 +181,7 @@ impl<'a> Edit<'a> {
     /// What this edit follows, for a plugin's
     /// [`crate::document::Plugin::after_edit`]: the command or composition
     /// it was asked for, the command that ran, the text a composition
-    /// left, and what changed since. In an edit from code only
-    /// [`FollowUp::changes`] says anything.
+    /// left, and what changed since.
     pub fn followed(&self) -> FollowUp<'_> {
         let committed = self
             .followed
@@ -253,22 +202,7 @@ impl<'a> Edit<'a> {
     }
 
     /// Run `command` at the selection, inside this edit: its writes belong
-    /// to the edit's Undo entry, its reason and its change record. This is
-    /// how code runs an engine command with a reason of its own, or as part
-    /// of a step the person already took ([`EditOptions::joining`]), on
-    /// every path that writes: an edit from code ([`crate::Document::edit`]),
-    /// a plugin's [`crate::document::Plugin::after_edit`] and a feature's
-    /// command ([`crate::document::Feature::command`]).
-    ///
-    /// To run it somewhere else, move the selection first with a command
-    /// that moves: [`crate::engine::Placed::MoveTo`] takes a [`Place`], and
-    /// a second one with `extend` selects up to another.
-    ///
-    /// In an edit from code it is asked of the plugins as a key is. In a
-    /// plugin's `after_edit` and in a feature's command it is a command run
-    /// inside another, and no plugin is asked again. Places are not carried
-    /// through it: a place read before it is good while its paragraph is
-    /// unchanged. Undo and Redo fail here, as they do inside any command.
+    /// to the edit's Undo entry, its reason and its change record.
     ///
     /// ```
     /// use proseframe::document::{EditOptions, Initial, Memory, Profile, Session};
@@ -316,11 +250,7 @@ impl<'a> Edit<'a> {
     /// Put the selection at `selection`, in the document as this edit's
     /// writes so far left it: the selection [`super::Read::selection`]
     /// reads, with each end's offset into a drawn run
-    /// ([`crate::engine::drawn::TextEnd`]). It is taken as it is given,
-    /// resolved only to the nearest selection the document can hold (an
-    /// end inside a block atom or past the end comes back to text), where
-    /// [`crate::engine::Placed::MoveTo`] through [`Self::execute`] moves
-    /// the head the way a press does, onto the nearest caret stop.
+    /// ([`crate::engine::drawn::TextEnd`]).
     ///
     /// # Errors
     ///
@@ -334,10 +264,7 @@ impl<'a> Edit<'a> {
     /// answers changed for a reason of the application's own inside this
     /// edit: what the providers draw from (a library entry, a style) was
     /// changed beside the document, a setting beside it switched, or a
-    /// section was folded. A selection now inside hidden text moves to its
-    /// edge. Reads in this edit and after it see the new answers, and a
-    /// view takes them in at its next sync. A change to the document needs
-    /// no call: the providers are asked again after every one.
+    /// section was folded.
     pub fn redraw(&mut self) {
         self.editor.rehide();
         self.editor.redraw();
@@ -346,24 +273,14 @@ impl<'a> Edit<'a> {
     /// Draw `preview` where it says, in place of the preview there was, or
     /// take it away with `None` ([`crate::engine::drawn`], "A preview"): what
     /// a command would put in at the caret, such as the reference a search
-    /// has highlighted. It is not text and this call writes nothing: the
-    /// document, its Undo, the selection and every provider's answer stay as
-    /// they are, and it is not stored or sent. There is one preview per
-    /// document, drawn in every view of it, and an edit or a merge before it
-    /// moves it. Replacing it lays out again only the blocks it left and
-    /// entered, at each view's next sync, so a host replaces it on every
-    /// keystroke. A place that is no caret position of a textblock's text,
-    /// or is inside hidden text, draws nothing. [`super::Read::drawn`] reads
-    /// it back.
+    /// has highlighted.
     pub fn preview(&mut self, preview: Option<crate::engine::drawn::DrawnPreview>) {
         self.editor.set_drawn_preview(preview);
     }
 
     /// Keep this edit's writes out of the Undo entry before it: however
     /// soon after that entry they come, and however near its text, they
-    /// start an entry of their own. For a feature's command whose writes
-    /// must go back on their own, as when they go back with a change the
-    /// application made beside the document.
+    /// start an entry of their own.
     pub fn start_undo_entry(&mut self) {
         self.editor.doc.close_history();
     }
@@ -454,9 +371,7 @@ pub trait WholeBlocks: whole_blocks::Sealed {}
 
 /// A fragment of blocks the application puts in itself, which the person
 /// could not type or paste there: a label the surface does not let them
-/// write, for one. [`Edit::insert_blocks`] checks it against the schema
-/// only, as [`Edit::split`] and [`Edit::set_block`] check a block type,
-/// and never against the profile's surface.
+/// write, for one.
 #[derive(Clone, Copy, Debug)]
 pub struct SchemaOnly<'a>(pub &'a Fragment);
 
@@ -701,8 +616,7 @@ macro_rules! place_reads {
             /// Where the inline container `id` stands: from its open token
             /// to just past its close token, each token one character of
             /// its paragraph. Its content is the range one character in
-            /// from each end. `None` when the document has no such
-            /// container.
+            /// from each end.
             pub fn inline_range(&self, id: &InstanceId) -> Option<TextRange> {
                 let doc = self.places();
                 doc.inline(id).map(|node| doc.range_at(node.range()))
@@ -711,8 +625,7 @@ macro_rules! place_reads {
             /// The place a selection end stands at
             /// ([`super::Read::selection`]): where code writes at the
             /// caret, or at an end it kept from an earlier read of the
-            /// selection. An end's offset into a drawn run is no part of a
-            /// place: the place is where the run is drawn.
+            /// selection.
             pub fn place_of_end(&self, end: &TextEnd) -> Place {
                 self.places().place_at(end.pos)
             }
@@ -1057,8 +970,7 @@ impl<'a> Edit<'a> {
     /// Insert `content` at `at`, as a paste puts it there, and answer the
     /// range of what went in. A [`Fragment`]'s paragraph is split at `at`:
     /// its first block's text joins the text before `at` and its last
-    /// block's the text after it. An [`InlineFragment`] goes into `at`'s
-    /// paragraph.
+    /// block's the text after it.
     ///
     /// # Errors
     ///
@@ -1076,10 +988,7 @@ impl<'a> Edit<'a> {
     }
 
     /// Insert `content`'s blocks whole, with their own types, between two
-    /// blocks, and answer their ids. A [`Fragment`] is checked against the
-    /// schema and the surface, as [`Self::insert_fragment`] checks it; a
-    /// block the application puts in itself, which the surface does not
-    /// let the person write, goes in as [`SchemaOnly`].
+    /// blocks, and answer their ids.
     ///
     /// # Errors
     ///
@@ -1126,9 +1035,7 @@ impl<'a> Edit<'a> {
 
     /// Edit the field `attr` by `splices`, applied in order, each in the
     /// positions the one before left: one Undo step, grouped as typing in
-    /// the field is. A container's field is checked against the
-    /// attribute's spec as it ends up (one line, a length) before anything
-    /// is written.
+    /// the field is.
     ///
     /// # Errors
     ///
@@ -1203,11 +1110,7 @@ impl<'a> Edit<'a> {
 
     /// Save `range` inside the document under `name`, so it can be found
     /// again on every replica and after a reload
-    /// ([`super::Read::saved_range`]). An [`AnchorRange`] is saved at the
-    /// characters its anchors stand on, deleted ones included: a range
-    /// saved where letters were taken out reads empty there, and text a
-    /// teammate typed beside those letters merges on the side of them it
-    /// was typed.
+    /// ([`super::Read::saved_range`]).
     ///
     /// # Errors
     ///
