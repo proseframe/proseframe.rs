@@ -10,7 +10,7 @@ use proseframe::adapter::front_end::row_glyphs;
 use proseframe::extension::layout::{Affinity, DocumentLayout};
 use proseframe::extension::node::{Insets, NodeInfo, NodeRef, NodeView};
 use proseframe::extension::{BlockParts, MeasureText, Part, PartsBlock};
-use proseframe::model::{Block, Document, Range, Schema, builtin};
+use proseframe::model::{Block, Document, Schema, builtin};
 use proseframe::view::typography::Typography;
 
 const SLACK: f32 = 0.01;
@@ -205,17 +205,17 @@ fn only_paragraphs_of_running_text_take_the_indent() {
         .map(|block| layout.block_layout(block).unwrap().fragments[0].xs[0])
         .collect();
     assert_eq!(starts, [25.0, 0.0, 0.0, 25.0, 0.0, 0.0]);
-}
 
-#[test]
-fn a_paragraph_in_a_table_cell_takes_no_indent() {
     let (doc, _) = table_doc_then(1, 1, "after the table");
     let layout = laid(&doc, 400.0, 25.0);
     for block in 0..doc.block_count() {
         let laid = layout.block_layout(block).unwrap();
         let in_table = laid.block.parents.iter().any(|p| p == builtin::TABLE);
         let expected = if in_table { 0.0 } else { 25.0 };
-        assert_eq!(laid.fragments[0].xs[0], expected, "block {block}");
+        assert_eq!(
+            laid.fragments[0].xs[0], expected,
+            "a table cell, block {block}"
+        );
     }
 }
 
@@ -231,21 +231,16 @@ fn an_indent_that_is_not_a_positive_length_sets_nothing_in() {
 }
 
 #[test]
-fn the_selection_of_the_first_row_starts_at_the_indent() {
-    let doc = paragraphs(&["one two three four five six seven"]);
+fn the_first_rows_selection_and_glyphs_start_at_the_indent() {
+    let doc = paragraphs(&["one two three four five six seven", "x\ny"]);
     let mut layout = laid(&doc, 100.0, 25.0);
-    let rects = layout.rects_for_range(&doc, Range::new(1, doc.len()), &SHAPER);
+    let first = doc.block(0).unwrap().text_range();
+    let rects = layout.rects_for_range(&doc, first, &SHAPER);
     assert_eq!(rects[0].x, 25.0);
     assert!(rects[1..].iter().all(|rect| rect.x == 0.0));
-    let pieces = layout.glyph_rects_for_range(&doc, Range::new(1, doc.len()), &SHAPER);
+    let pieces = layout.glyph_rects_for_range(&doc, first, &SHAPER);
     assert!(pieces.iter().all(|piece| piece.starts_block));
     assert!(pieces.iter().all(|piece| piece.first_line_left == 25.0));
-}
-
-#[test]
-fn the_first_row_s_glyphs_are_painted_at_the_indent() {
-    let doc = paragraphs(&["one two three four five six seven", "x\ny"]);
-    let layout = laid(&doc, 100.0, 25.0);
     for block in 0..doc.block_count() {
         let laid = layout.block_layout(block).unwrap();
         for row in 0..laid.rows() {

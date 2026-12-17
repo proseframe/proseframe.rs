@@ -1,4 +1,5 @@
 use crate::view::proptest_config as props;
+use crate::view::spacing::spacing;
 use crate::view::view_rig::docs::paragraphs;
 use crate::view::view_rig::{SHAPER, typography};
 
@@ -134,11 +135,17 @@ proptest! {
         texts in prop::collection::vec(text(), 1..4),
         width in 20.0f32..400.0,
         all in any::<bool>(),
+        spaced in prop::option::of(spacing()),
     ) {
         let alignment = if all { Alignment::JustifyAll } else { Alignment::Justify };
+        let body = spaced.unwrap_or_default();
+        let mut spread = spreading_anything();
+        spread.body_spacing = body;
+        let mut flush = typography();
+        flush.body_spacing = body;
         let doc = aligned(&texts, alignment);
-        let layout = laid_in(&doc, width, spreading_anything());
-        let start = laid_in(&aligned(&texts, Alignment::Start), width, typography());
+        let layout = laid_in(&doc, width, spread);
+        let start = laid_in(&aligned(&texts, Alignment::Start), width, flush);
         for block in 0..doc.block_count() {
             let text_width = layout.block_layout(block).unwrap().text_width;
             for (k, (row, flush)) in rows_of(&layout, block).iter().zip(&rows_of(&start, block)).enumerate() {

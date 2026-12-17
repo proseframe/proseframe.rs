@@ -46,6 +46,10 @@ fn a_clamp_shows_its_first_lines_and_says_it_cut_the_rest() {
     assert_eq!(host.frame_state().max_scroll(), 0.0);
     let last = fitted.last_line.unwrap();
     assert_eq!((last.top, last.height), (PADDING + ROW, ROW));
+
+    assert_eq!(LineClamp::new(0).lines, 1, "a zero-line clamp is one line");
+    let mut host = clamped(&[FOUR_ROWS], 250.0, Some(LineClamp::new(0)));
+    assert_eq!(host.measure(250.0).height, PADDING + ROW + PADDING);
 }
 
 #[test]
@@ -220,13 +224,6 @@ fn lifting_the_clamp_moves_nothing_drawn_before_the_cut() {
         clamped_text.iter().all(|t| *t == whole_text[0]),
         "{clamped_text:?}"
     );
-}
-
-#[test]
-fn a_zero_line_clamp_is_one_line() {
-    assert_eq!(LineClamp::new(0).lines, 1);
-    let mut host = clamped(&[FOUR_ROWS], 250.0, Some(LineClamp::new(0)));
-    assert_eq!(host.measure(250.0).height, PADDING + ROW + PADDING);
 }
 
 fn clips(steps: &[Step]) -> Vec<Rect> {
