@@ -141,10 +141,6 @@ fn a_token_gets_the_smallest_whole_room_at_least_as_wide_as_asked() {
         let room = expect as f32 * advance;
         assert!(close(frag.width(), 13.0 * advance + 2.0 * room));
     }
-}
-
-#[test]
-fn an_exact_multiple_is_not_rounded_up_past_itself() {
     let (doc, _) = footnote_doc();
     let mut layout = layout_with(
         &doc,
@@ -152,8 +148,11 @@ fn an_exact_multiple_is_not_rounded_up_past_itself() {
         &[("footnote", Fixed::new(20.0, 3.0 * 3.3).rc())],
     );
     let block = layout.ensure_block(&doc, 0, &MonoShaper { advance: 3.3 });
-    assert_eq!(block.tokens[0].placeholders, 7);
-    assert_eq!(block.tokens[1].placeholders, 3);
+    assert_eq!(
+        (block.tokens[0].placeholders, block.tokens[1].placeholders),
+        (7, 3),
+        "an exact multiple is not rounded up past itself"
+    );
 }
 
 #[test]
