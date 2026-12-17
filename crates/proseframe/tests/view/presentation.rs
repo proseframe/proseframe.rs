@@ -161,6 +161,7 @@ fn a_collapsed_node_takes_no_room_and_what_follows_moves_up_by_its_height_and_sp
         text_of(&before, 2).unwrap().1 - text_of(&before, 1).unwrap().1,
         30.0
     );
+    assert!((0..3).all(|block| !host.layout.block_collapsed(block)));
     let node = block_node(&host, 1);
     host.set_presentation(Presentation::new().with_node(node, NodeLook::collapsed()));
     let after = host.draw();
@@ -171,20 +172,8 @@ fn a_collapsed_node_takes_no_room_and_what_follows_moves_up_by_its_height_and_sp
         "the block after it moves up by 30"
     );
     assert_eq!(host.layout.total_height(), 60.0);
-}
-
-#[test]
-fn the_layout_says_which_blocks_are_collapsed() {
-    let mut host = host(&[(&[], "one"), (&[], "two"), (&[], "three")]);
-    host.draw();
-    assert!((0..3).all(|block| !host.layout.block_collapsed(block)));
-    let node = block_node(&host, 1);
-    host.set_presentation(Presentation::new().with_node(node, NodeLook::collapsed()));
-    host.draw();
-    assert!(host.layout.block_collapsed(1));
-    assert!(!host.layout.block_collapsed(0));
-    assert!(!host.layout.block_collapsed(2));
-    assert!(!host.layout.block_collapsed(3), "past the end");
+    let collapsed: Vec<bool> = (0..4).map(|b| host.layout.block_collapsed(b)).collect();
+    assert_eq!(collapsed, [false, true, false, false], "past the end too");
     host.set_presentation(Presentation::new());
     host.draw();
     assert!(!host.layout.block_collapsed(1), "expanded again");
@@ -586,79 +575,116 @@ fn land(
     (node_drawn, gap)
 }
 
+type Chain<'a> = (&'a [&'a str], &'a str);
+type Landing<'a> = (
+    &'a [Chain<'a>],
+    &'a [(&'a str, Insets)],
+    (usize, Option<usize>, usize),
+    Boundary,
+    Option<bool>,
+);
+
 #[test]
-fn a_paragraph_moved_down_the_top_level_lands_exactly_in_its_gap() {
+fn a_moved_node_lands_exactly_in_its_gap() {
     let long = "a paragraph long enough to wrap onto a second row here";
-    let mut host = host(&[(&[], "one"), (&[], long), (&[], "three"), (&[], "four")]);
-    let node = block_node(&host, 1);
-    let (drawn, gap) = land(&mut host, node, (1, 1), Boundary::new(3, 0), Some(true));
-    let text = drawn.iter().find_map(|d| match d {
-        Drawn::Text { origin, .. } => Some(*origin),
-        _ => None,
-    });
-    assert_eq!(text, Some((gap.x, gap.y)));
-}
-
-#[test]
-fn a_paragraph_moved_up_lands_exactly_in_its_gap() {
-    let mut host = host(&[(&[], "one"), (&[], "two"), (&[], "three"), (&[], "four")]);
-    let node = block_node(&host, 3);
-    land(&mut host, node, (3, 1), Boundary::new(0, 0), Some(true));
-}
-
-#[test]
-fn a_container_moved_into_a_narrower_container_lands_exactly_in_its_gap() {
-    let long = "abcdefghij abcdefghij abcdefghij abcdefghij abcdefg";
-    let mut host = host(&[
-        (&[], "before"),
-        (&["aside:a1"], long),
-        (&["aside:a1"], "second"),
-        (&[], "between"),
-        (&["callout"], "first"),
-        (&["callout"], "last"),
-        (&[], "after"),
-    ]);
-    host.layout
-        .set_node_view("aside", Rc::new(Card(Insets::new(8.0, 8.0, 6.0, 12.0))));
-    host.layout
-        .set_node_view("callout", Rc::new(Card(Insets::new(60.0, 60.0, 4.0, 4.0))));
-    host.prepare();
-    let node = container_node(&host, 1, 0);
-    land(&mut host, node, (1, 2), Boundary::new(5, 1), Some(false));
-}
-
-#[test]
-fn a_container_moved_up_to_the_end_of_another_lands_exactly_in_its_gap() {
-    let mut host = host(&[
-        (&["callout"], "first"),
-        (&["callout"], "last"),
-        (&[], "between"),
-        (&["aside:a1"], "card"),
-        (&[], "after"),
-    ]);
-    host.layout
-        .set_node_view("aside", Rc::new(Card(Insets::new(8.0, 8.0, 6.0, 12.0))));
-    host.layout
-        .set_node_view("callout", Rc::new(Card(Insets::new(20.0, 20.0, 4.0, 9.0))));
-    host.prepare();
-    let node = container_node(&host, 3, 0);
-    land(&mut host, node, (3, 1), Boundary::new(2, 1), None);
-}
-
-#[test]
-fn a_node_landing_at_the_start_of_a_container_lands_exactly_in_its_gap() {
-    let mut host = host(&[
-        (&[], "before"),
-        (&["callout"], "first"),
-        (&["callout"], "last"),
-        (&[], "moved"),
-    ]);
-    host.layout
-        .set_node_view("callout", Rc::new(Card(Insets::new(20.0, 20.0, 7.0, 9.0))));
-    host.prepare();
-    let node = block_node(&host, 3);
-    let to = Boundary::in_next(1, 1);
-    land(&mut host, node, (3, 1), to, None);
+    let wraps = "abcdefghij abcdefghij abcdefghij abcdefghij abcdefg";
+    let aside = Insets::new(8.0, 8.0, 6.0, 12.0);
+    let cases: [(&str, Landing<'_>); 5] = [
+        (
+            "a paragraph down the top level",
+            (
+                &[(&[], "one"), (&[], long), (&[], "three"), (&[], "four")],
+                &[],
+                (1, None, 1),
+                Boundary::new(3, 0),
+                Some(true),
+            ),
+        ),
+        (
+            "a paragraph up",
+            (
+                &[(&[], "one"), (&[], "two"), (&[], "three"), (&[], "four")],
+                &[],
+                (3, None, 1),
+                Boundary::new(0, 0),
+                Some(true),
+            ),
+        ),
+        (
+            "a container into a narrower container",
+            (
+                &[
+                    (&[], "before"),
+                    (&["aside:a1"], wraps),
+                    (&["aside:a1"], "second"),
+                    (&[], "between"),
+                    (&["callout"], "first"),
+                    (&["callout"], "last"),
+                    (&[], "after"),
+                ],
+                &[
+                    ("aside", aside),
+                    ("callout", Insets::new(60.0, 60.0, 4.0, 4.0)),
+                ],
+                (1, Some(0), 2),
+                Boundary::new(5, 1),
+                Some(false),
+            ),
+        ),
+        (
+            "a container up to the end of another",
+            (
+                &[
+                    (&["callout"], "first"),
+                    (&["callout"], "last"),
+                    (&[], "between"),
+                    (&["aside:a1"], "card"),
+                    (&[], "after"),
+                ],
+                &[
+                    ("aside", aside),
+                    ("callout", Insets::new(20.0, 20.0, 4.0, 9.0)),
+                ],
+                (3, Some(0), 1),
+                Boundary::new(2, 1),
+                None,
+            ),
+        ),
+        (
+            "a paragraph at the start of a container",
+            (
+                &[
+                    (&[], "before"),
+                    (&["callout"], "first"),
+                    (&["callout"], "last"),
+                    (&[], "moved"),
+                ],
+                &[("callout", Insets::new(20.0, 20.0, 7.0, 9.0))],
+                (3, None, 1),
+                Boundary::in_next(1, 1),
+                None,
+            ),
+        ),
+    ];
+    for (name, (blocks, views, (index, level, span), to, image_lands)) in cases {
+        let mut host = host(blocks);
+        for (type_name, insets) in views {
+            host.layout.set_node_view(*type_name, Rc::new(Card(*insets)));
+        }
+        host.prepare();
+        let node = NodeRef {
+            pos: marker(&host, index),
+            level,
+        };
+        let (drawn, gap) = land(&mut host, node, (index, span), to, image_lands);
+        if image_lands == Some(true) {
+            let text = drawn.iter().find_map(|d| match d {
+                Drawn::Text { origin, .. } => Some(*origin),
+                _ => None,
+            });
+            assert_eq!(text, Some((gap.x, gap.y)), "{name}");
+        }
+    }
 }
 
 #[test]
