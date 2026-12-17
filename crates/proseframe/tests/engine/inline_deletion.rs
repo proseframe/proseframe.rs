@@ -116,6 +116,8 @@ enum At {
 type Spec = fn(InlineSpec) -> InlineSpec;
 type Key = fn(&mut Editor) -> Outcome;
 
+type Deletion<'a> = (Spec, usize, Key, &'a [(&'a str, At)]);
+
 #[test]
 fn deleting_at_a_footnotes_edges_follows_its_spec() {
     use At::{Caret, Node};
@@ -125,7 +127,7 @@ fn deleting_at_a_footnotes_edges_follows_its_spec() {
     let inner_select: Spec = |spec| spec.delete_at_inner_edge(InnerEdge::SelectNode);
     let unwrap: Spec = |spec| spec.delete_at_inner_edge(InnerEdge::Unwrap);
     let gone = ("See .", Caret(5));
-    let cases: [(Spec, usize, Key, &[(&str, At)]); 12] = [
+    let cases: [Deletion; 12] = [
         (plain, 11, backspace, &[gone]),
         (plain, 5, delete, &[gone]),
         (select, 11, backspace, &[(FOOTNOTE, Node), gone]),

@@ -18,12 +18,14 @@ fn commenting() -> Document {
     testing::without_history(&mut doc)
 }
 
+type PeerEdit = (fn(&mut Document), (usize, usize), usize);
+
 #[test]
 fn an_annotation_made_while_a_peer_deletes_or_splits_inside_it_covers_what_is_left() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let cases: [(fn(&mut Document), (usize, usize), usize); 2] = [
+    let cases: [PeerEdit; 2] = [
         (|b| b.delete(6..9).unwrap(), (1, 9), 1),
         (
             |b| b.split_block(6, BlockType::Paragraph).unwrap(),

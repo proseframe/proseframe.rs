@@ -182,13 +182,23 @@ fn merge(d: &mut Document, id: &TableId, from: (usize, usize), to: (usize, usize
     d.merge_cells(id, &from, &to).unwrap();
 }
 
+type AtOnce = (
+    usize,
+    usize,
+    Op,
+    Op,
+    Op,
+    (usize, usize),
+    &'static [&'static str],
+);
+
 #[test]
 fn merges_splits_and_removals_at_once_keep_every_slot_and_the_text_they_hold() {
     if !testing::skip_unless_merge() {
         return;
     }
     let nothing: Op = |_, _| {};
-    let cases: [(usize, usize, Op, Op, Op, (usize, usize), &[&str]); 3] = [
+    let cases: [AtOnce; 3] = [
         (
             3,
             3,

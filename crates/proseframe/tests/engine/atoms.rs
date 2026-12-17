@@ -359,6 +359,14 @@ fn an_atom_round_trips_through_html_with_the_metadata_it_had_and_no_more() {
     assert_eq!(read.meta.str("year"), Some("2021"), "a string stays one");
 }
 
+type HtmlRead<'a> = (
+    &'a str,
+    &'a Schema,
+    &'a AtomCodecs,
+    &'a str,
+    Option<(&'a str, &'a str)>,
+);
+
 #[test]
 fn html_for_an_atom_is_read_whole_and_as_text_where_nothing_claims_it() {
     let mut mention = AtomCodecs::none();
@@ -366,7 +374,7 @@ fn html_for_an_atom_is_read_whole_and_as_text_where_nothing_claims_it() {
     let mut picky = AtomCodecs::none();
     picky.set("citation", Rc::new(PickyCiteCodec));
     let none = AtomCodecs::none();
-    let cases: [(&str, &Schema, &AtomCodecs, &str, Option<(&str, &str)>); 7] = [
+    let cases: [HtmlRead; 7] = [
         (
             r#"<p><span data-atom="citation" data-attr-key="k">a<hr>b</span>tail</p>"#,
             &schema(),

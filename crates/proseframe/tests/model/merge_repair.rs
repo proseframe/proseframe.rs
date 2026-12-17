@@ -335,12 +335,14 @@ fn a_block_typed_after_a_table_a_peer_added_to() -> (Document, Document) {
     (here, peer)
 }
 
+type Scenario = fn() -> (Document, Document);
+
 #[test]
 fn a_merge_repairs_what_the_two_edits_left_into_a_valid_layout() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let cases: [(fn() -> (Document, Document), &str); 4] = [
+    let cases: [(Scenario, &str); 4] = [
         (a_block_made_under_an_item_a_peer_unlisted, "p:a p:x p:y"),
         (text_typed_into_a_block_a_peer_made_a_rule, "p:ab hr: p:Z"),
         (
