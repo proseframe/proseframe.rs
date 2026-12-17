@@ -98,6 +98,28 @@ fn a_teammates_change<B: Persistent + Replicated + Clone>(doc: &Document<B>) {
         text_of(doc, &late),
         Err(PlaceError::Changed { .. })
     ));
+    let refused = doc
+        .edit(EditOptions::undoable("Stress"), |w| {
+            w.insert(late.end(), "!")
+        })
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            proseframe::document::Error::Model(proseframe::model::ModelError::Place(
+                PlaceError::Changed { .. }
+            ))
+        ),
+        "a write at the changed paragraph is refused: {refused:?}"
+    );
+    doc.edit(EditOptions::undoable("Stress"), |w| {
+        w.insert(line.end(), "!")
+    })
+    .unwrap();
+    let texts = doc
+        .read(|r| r.blocks().map(|b| b.text().to_owned()).collect::<Vec<_>>())
+        .unwrap();
+    assert_eq!(texts, ["frost line!", "very late planting"]);
 }
 
 #[test]
