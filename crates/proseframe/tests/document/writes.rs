@@ -516,7 +516,8 @@ fn content_the_surface_does_not_let_the_person_write_is_refused_from_code_unless
     let label = Fragment::build(|f| {
         f.heading(1, "Ana");
     });
-    let cases: [(&str, Narrow, Fragment, fn(BlockId) -> Where); 2] = [
+    type Place = fn(BlockId) -> Where;
+    let cases: [(&str, Narrow, Fragment, Place); 2] = [
         (
             "a heading",
             |c| c.blocks([builtin::PARAGRAPH]),

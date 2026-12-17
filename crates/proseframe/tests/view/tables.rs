@@ -82,7 +82,8 @@ fn a_table_lays_its_cells_out_on_the_grid_not_in_document_order() {
 
 #[test]
 fn stored_column_widths_win_and_the_rest_share_what_is_left() {
-    let cases: [(&str, &[Option<i64>], &[f32]); 3] = [
+    type Widths<'a> = (&'a str, &'a [Option<i64>], &'a [f32]);
+    let cases: [Widths<'_>; 3] = [
         (
             "one stored",
             &[Some(160), None, None],
@@ -817,13 +818,14 @@ fn a_column_resize_previews_while_dragging_and_writes_once_on_release() {
 fn up_and_down_move_by_cell_in_the_column_and_leave_the_table_structurally() {
     type Fill = fn(usize, usize) -> Option<String>;
     type Moves<'a> = &'a [(isize, Option<(usize, usize)>)];
-    let cases: [(
-        &str,
+    type Arrows<'a> = (
+        &'a str,
         (usize, usize, bool),
         Fill,
         (usize, usize, usize),
-        Moves<'_>,
-    ); 3] = [
+        Moves<'a>,
+    );
+    let cases: [Arrows<'_>; 3] = [
         (
             "the cell below, not the one to the right, and back",
             (3, 3, false),
