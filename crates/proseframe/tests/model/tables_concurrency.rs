@@ -1,19 +1,59 @@
 use crate::model::common;
 
-use common::tables::{cell, grid, shape, texts, type_in, with_table, with_table_in_history};
+use common::tables::{cell, shape, texts, type_in, with_table, with_table_in_history};
 use common::{check_cache, sync};
 use proseframe::model::tablemap::CellRef;
 use proseframe::model::testing;
 use proseframe::model::{Document, TableId};
+
+fn numbered(rows: usize, cols: usize) -> (Document, TableId) {
+    let (mut doc, id) = with_table(rows, cols);
+    for r in 0..rows {
+        for c in 0..cols {
+            type_in(&mut doc, &id, r, c, &format!("{r}{c}"));
+        }
+    }
+    (testing::without_history(&mut doc), id)
+}
+
+fn replicas_of_numbered(rows: usize, cols: usize) -> (Document, Document, TableId) {
+    let (mut a, id) = numbered(rows, cols);
+    let b = a.fork().unwrap();
+    (a, b, id)
+}
+
+fn settled(a: &Document, b: &Document, id: &TableId) {
+    for d in [a, b] {
+        if let Some(map) = d.table(id) {
+            for row in 0..map.height() {
+                for col in 0..map.width() {
+                    assert!(map.cell_at(row, col).is_some(), "slot {row},{col}");
+                }
+            }
+        }
+        check_cache(d);
+    }
+    assert_eq!(spans(a, id), spans(b, id), "the replicas derive one grid");
+    assert_eq!(texts(a), texts(b), "and hold the same text");
+}
+
+fn clean(a: &Document, id: &TableId) {
+    let map = a.table(id).expect("a table");
+    assert!(map.problems().is_empty(), "{:?}", map.problems());
+    assert!(map.orphans().is_empty(), "{:?}", map.orphans());
+}
+
+fn size(d: &Document, id: &TableId) -> (usize, usize) {
+    let map = d.table(id).expect("a table");
+    (map.height(), map.width())
+}
 
 #[test]
 fn concurrent_row_or_column_inserts_keep_both() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let mut wrong = Vec::new();
     for rows in [true, false] {
-        let what = if rows { "rows" } else { "columns" };
         let (mut a, id) = with_table(2, 2);
         let mut b = a.fork().unwrap();
         let insert = |d: &mut Document| {
@@ -25,45 +65,24 @@ fn concurrent_row_or_column_inserts_keep_both() {
         };
         let (mine, theirs) = (insert(&mut a), insert(&mut b));
         sync(&mut a, &mut b);
-        for (name, d) in [("a", &a), ("b", &b)] {
-            let map = d.table(&id).expect("a table");
-            let (lines, across) = if rows {
-                (map.rows(), map.width())
-            } else {
-                (map.cols(), map.height())
-            };
-            let size = (map.height(), map.width());
-            if size != if rows { (4, 2) } else { (2, 4) } {
-                wrong.push(format!("{what}, {name}: the table is {size:?}"));
-            }
-            if !(lines.contains(&mine) && lines.contains(&theirs)) {
-                wrong.push(format!("{what}, {name}: not both new {what}: {lines:?}"));
-            }
-            if !map.problems().is_empty() || !map.orphans().is_empty() {
-                wrong.push(format!("{what}, {name}: {:?}", map.problems()));
-            }
-            for new in [&mine, &theirs] {
-                let index = if rows {
-                    map.row_index(new)
-                } else {
-                    map.col_index(new)
-                };
-                let Some(index) = index else { continue };
-                for other in 0..across {
-                    let (r, c) = if rows { (index, other) } else { (other, index) };
-                    if !matches!(map.cell_at(r, c), Some(cell) if !cell.phantom) {
-                        wrong.push(format!("{what}, {name}: no real cell at ({r}, {c})"));
-                    }
-                }
-            }
-        }
-        if spans(&a, &id) != spans(&b, &id) || texts(&a) != texts(&b) {
-            wrong.push(format!("{what}: the replicas derive different grids"));
-        }
-        check_cache(&a);
-        check_cache(&b);
+        settled(&a, &b, &id);
+        clean(&a, &id);
+        let map = a.table(&id).unwrap();
+        let (lines, grown) = if rows {
+            (map.rows(), (4, 2))
+        } else {
+            (map.cols(), (2, 4))
+        };
+        assert_eq!(size(&a, &id), grown, "rows: {rows}");
+        assert!(
+            lines.contains(&mine) && lines.contains(&theirs),
+            "{lines:?}"
+        );
+        assert!(
+            map.grid_cells().iter().all(|c| !c.phantom),
+            "every slot a real cell"
+        );
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -73,110 +92,65 @@ fn a_column_inserted_while_a_peer_merges_across_it() {
     }
     let (mut a, id) = with_table(2, 3);
     let mut b = a.fork().unwrap();
-
     a.insert_column(&id, 1).unwrap();
     let left = cell(&b, &id, 0, 0);
     let right = cell(&b, &id, 0, 2);
     b.merge_cells(&id, &left, &right).unwrap();
     sync(&mut a, &mut b);
+    settled(&a, &b, &id);
+    assert_eq!(size(&a, &id), (2, 4), "the column is there");
+    let map = a.table(&id).unwrap();
+    let survivor = map.cell(&left).expect("the survivor");
+    assert_eq!(
+        survivor.stored_colspan, 3,
+        "what the merge wrote stays written"
+    );
+    assert_eq!(
+        survivor.colspan(),
+        1,
+        "what it gets is what the new column left free"
+    );
+}
 
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert_eq!((map.height(), map.width()), (2, 4), "the column is there");
-        let survivor = map.cell(&left).expect("the survivor");
-        assert_eq!(
-            survivor.stored_colspan, 3,
-            "what the merge wrote is still what it wrote"
-        );
-        assert_eq!(
-            survivor.colspan(),
-            1,
-            "and what it gets is what the new column left free"
-        );
-        for row in 0..2 {
-            for col in 0..4 {
-                assert!(map.cell_at(row, col).is_some(), "slot {row},{col}");
-            }
+#[test]
+fn a_row_deleted_while_a_peer_types_in_it_or_adds_a_block_to_one_of_its_cells() {
+    if !testing::skip_unless_merge() {
+        return;
+    }
+    for add_a_block in [false, true] {
+        let (mut a, id) = with_table(3, 2);
+        let mut b = a.fork().unwrap();
+        let rows = a.table(&id).unwrap().rows().to_vec();
+        let doomed = cell(&a, &id, 1, 0);
+        let above = cell(&a, &id, 0, 1);
+        if add_a_block {
+            let index = b.table(&id).unwrap().cell_at(1, 0).unwrap().blocks[0];
+            let info = b.block(index).unwrap();
+            let at = info.text_range().end;
+            b.split_block(at, info.block.clone()).unwrap();
+            b.insert(at + 1, "kept").unwrap();
+        } else {
+            type_in(&mut b, &id, 1, 0, "kept");
         }
-        check_cache(d);
-    }
-    assert_eq!(grid(&a, &id), grid(&b, &id));
-}
-
-#[test]
-fn a_row_deleted_while_a_peer_types_in_it() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    let (mut a, id) = with_table(3, 2);
-    let mut b = a.fork().unwrap();
-
-    let rows = a.table(&id).expect("a table").rows().to_vec();
-    let doomed = cell(&a, &id, 1, 0);
-    a.remove_row(&id, &rows[1]).unwrap();
-    type_in(&mut b, &id, 1, 0, "typed while it went");
-    sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert_eq!(map.height(), 2, "the row is gone from the order list");
-        assert!(map.find_cell(&doomed).is_none(), "and so is its cell");
-        assert!(
-            d.text().contains("typed while it went"),
-            "and what was typed is still in the document"
-        );
-        assert!(map.problems().is_empty(), "{:?}", map.problems());
-        check_cache(d);
-    }
-    assert_eq!(grid(&a, &id), grid(&b, &id));
-    assert_eq!(texts(&a), texts(&b));
-}
-
-#[test]
-fn a_row_deleted_while_a_peer_adds_a_block_to_one_of_its_cells() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    let (mut a, id) = with_table(3, 2);
-    let mut b = a.fork().unwrap();
-
-    let rows = a.table(&id).expect("a table").rows().to_vec();
-    let doomed = cell(&a, &id, 1, 0);
-    let above = cell(&a, &id, 0, 1);
-    let index = b
-        .table(&id)
-        .expect("a table")
-        .cell_at(1, 0)
-        .expect("in the grid")
-        .blocks[0];
-    let info = b.block(index).expect("a block");
-    let at = info.text_range().end;
-    let same = info.block.clone();
-    b.split_block(at, same).unwrap();
-    b.insert(at + 1, "survives the row").unwrap();
-
-    a.remove_row(&id, &rows[1]).unwrap();
-    sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
+        a.remove_row(&id, &rows[1]).unwrap();
+        sync(&mut a, &mut b);
+        settled(&a, &b, &id);
+        clean(&a, &id);
+        let map = a.table(&id).unwrap();
         assert_eq!(map.height(), 2, "the row is gone");
-        assert!(
-            map.find_cell(&doomed).is_none(),
-            "so the cell is not in the grid"
-        );
-        assert!(map.problems().is_empty(), "{:?}", map.problems());
-        assert!(
-            map.cell(&above)
-                .expect("the cell above")
-                .blocks
-                .iter()
-                .any(|&i| d.block_text(i).as_deref() == Some("survives the row")),
-            "the block the delete never saw joined the cell before it"
-        );
-        check_cache(d);
+        assert!(map.find_cell(&doomed).is_none(), "and so is its cell");
+        assert!(a.text().contains("kept"), "what the peer wrote stays");
+        if add_a_block {
+            let above = map.cell(&above).expect("the cell above");
+            assert!(
+                above
+                    .blocks
+                    .iter()
+                    .any(|&i| a.block_text(i).as_deref() == Some("kept")),
+                "the block the delete never saw joined the cell before it"
+            );
+        }
     }
-    assert_eq!(grid(&a, &id), grid(&b, &id));
 }
 
 #[test]
@@ -189,28 +163,79 @@ fn a_merge_and_a_split_of_the_same_cells() {
     let right = cell(&a, &id, 0, 1);
     a.merge_cells(&id, &left, &right).unwrap();
     let mut b = a.fork().unwrap();
-
     b.split_cell(&id, &left).unwrap();
     let below = cell(&a, &id, 1, 0);
     a.merge_cells(&id, &left, &below).unwrap();
     sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert_eq!((map.height(), map.width()), (2, 2));
-        assert!(map.find_cell(&left).is_some(), "the survivor kept its slot");
-        for row in 0..2 {
-            for col in 0..2 {
-                assert!(map.cell_at(row, col).is_some(), "slot {row},{col}");
-            }
-        }
-        check_cache(d);
-    }
-    assert_eq!(
-        grid(&a, &id),
-        grid(&b, &id),
-        "the derivation is a function of the merged document"
+    settled(&a, &b, &id);
+    assert_eq!(size(&a, &id), (2, 2));
+    assert!(
+        a.table(&id).unwrap().find_cell(&left).is_some(),
+        "the survivor kept its slot"
     );
+}
+
+type Op = fn(&mut Document, &TableId);
+
+fn merge(d: &mut Document, id: &TableId, from: (usize, usize), to: (usize, usize)) {
+    let (from, to) = (cell(d, id, from.0, from.1), cell(d, id, to.0, to.1));
+    d.merge_cells(id, &from, &to).unwrap();
+}
+
+#[test]
+fn merges_splits_and_removals_at_once_keep_every_slot_and_the_text_they_hold() {
+    if !testing::skip_unless_merge() {
+        return;
+    }
+    let nothing: Op = |_, _| {};
+    let cases: [(usize, usize, Op, Op, Op, (usize, usize), &[&str]); 3] = [
+        (
+            3,
+            3,
+            nothing,
+            |d, id| merge(d, id, (0, 0), (1, 1)),
+            |d, id| merge(d, id, (1, 1), (2, 2)),
+            (3, 3),
+            &["00", "01", "02", "10", "11", "12", "20", "21", "22"],
+        ),
+        (
+            3,
+            2,
+            nothing,
+            |d, id| merge(d, id, (0, 0), (1, 1)),
+            |d, id| {
+                let row = d.table(id).unwrap().rows()[1].clone();
+                d.remove_row(id, &row).unwrap();
+            },
+            (2, 2),
+            &["00", "01"],
+        ),
+        (
+            2,
+            3,
+            |d, id| merge(d, id, (0, 0), (0, 1)),
+            |d, id| {
+                let left = cell(d, id, 0, 0);
+                d.split_cell(id, &left).unwrap();
+            },
+            |d, id| merge(d, id, (0, 0), (0, 2)),
+            (2, 3),
+            &["00", "01", "02", "10", "11", "12"],
+        ),
+    ];
+    for (rows, cols, base, mine, theirs, grown, kept) in cases {
+        let (mut a, id) = numbered(rows, cols);
+        base(&mut a, &id);
+        let mut b = a.fork().unwrap();
+        mine(&mut a, &id);
+        theirs(&mut b, &id);
+        sync(&mut a, &mut b);
+        settled(&a, &b, &id);
+        assert_eq!(size(&a, &id), grown);
+        for text in kept {
+            assert!(a.text().contains(text), "the text of {text}");
+        }
+    }
 }
 
 #[test]
@@ -218,31 +243,23 @@ fn both_replicas_insert_a_table_at_the_same_position() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let mut doc = testing::fresh();
-    doc.insert(1, "here").unwrap();
-    let mut a = doc.fork().unwrap();
+    let mut a = testing::fresh();
+    a.insert(1, "here").unwrap();
     let mut b = a.fork().unwrap();
-
     let at = a.len();
     let one = a.insert_table(at, 2, 2).unwrap();
     let two = b.insert_table(at, 1, 3).unwrap();
     sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let mut ids = d.tables();
-        ids.sort();
-        let mut want = vec![one.clone(), two.clone()];
-        want.sort();
-        assert_eq!(ids, want, "both tables, both named");
-        let first = d.table(&one).expect("a table");
-        let second = d.table(&two).expect("a table");
-        assert_eq!((first.height(), first.width()), (2, 2));
-        assert_eq!((second.height(), second.width()), (1, 3));
-        assert!(first.problems().is_empty(), "{:?}", first.problems());
-        assert!(second.problems().is_empty(), "{:?}", second.problems());
-        assert!(first.orphans().is_empty() && second.orphans().is_empty());
-        check_cache(d);
+    let mut ids = a.tables();
+    ids.sort();
+    let mut want = vec![one.clone(), two.clone()];
+    want.sort();
+    assert_eq!(ids, want, "both tables, both named");
+    for id in [&one, &two] {
+        settled(&a, &b, id);
+        clean(&a, id);
     }
+    assert_eq!((size(&a, &one), size(&a, &two)), ((2, 2), (1, 3)));
 }
 
 #[test]
@@ -252,27 +269,19 @@ fn undo_of_an_own_row_insert_after_a_merge() {
     }
     let (mut a, id) = with_table(2, 2);
     let mut b = a.fork().unwrap();
-
     let mine = a.insert_row(&id, 1).unwrap();
     let theirs = b.insert_row(&id, 2).unwrap();
     sync(&mut a, &mut b);
-    assert_eq!(a.table(&id).expect("a table").height(), 4);
-
+    assert_eq!(size(&a, &id).0, 4);
     a.undo().unwrap();
-    let map = a.table(&id).expect("a table");
+    let map = a.table(&id).unwrap();
     assert_eq!(map.height(), 3, "mine went, theirs stayed");
-    assert!(!map.rows().contains(&mine));
-    assert!(map.rows().contains(&theirs));
-    assert!(map.problems().is_empty(), "{:?}", map.problems());
+    assert!(!map.rows().contains(&mine) && map.rows().contains(&theirs));
     assert!(map.orphans().is_empty(), "my row's cells went with it");
-    check_cache(&a);
-
     sync(&mut a, &mut b);
-    for d in [&a, &b] {
-        assert_eq!(d.table(&id).expect("a table").height(), 3);
-        check_cache(d);
-    }
-    assert_eq!(grid(&a, &id), grid(&b, &id));
+    settled(&a, &b, &id);
+    clean(&a, &id);
+    assert_eq!(size(&b, &id).0, 3);
 }
 
 #[test]
@@ -282,20 +291,12 @@ fn typing_in_two_cells_at_once_is_two_block_edits() {
     }
     let (mut a, id) = with_table(2, 2);
     let mut b = a.fork().unwrap();
-
     type_in(&mut a, &id, 0, 0, "left");
     type_in(&mut b, &id, 0, 1, "right");
     sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert!(map.problems().is_empty(), "{:?}", map.problems());
-        check_cache(d);
-    }
-    let mut got = texts(&a);
-    got.sort();
-    assert_eq!(got, ["before", "left", "right"]);
-    assert_eq!(texts(&a), texts(&b));
+    settled(&a, &b, &id);
+    clean(&a, &id);
+    assert_eq!(sorted_texts(&a), ["before", "left", "right"]);
 }
 
 #[test]
@@ -305,18 +306,12 @@ fn a_table_removed_while_a_peer_types_in_it() {
     }
     let (mut a, id) = with_table(2, 2);
     let mut b = a.fork().unwrap();
-
     type_in(&mut b, &id, 1, 1, "still here");
     a.remove_table(&id).unwrap();
     sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        assert!(!d.tables().contains(&id));
-        assert!(d.table(&id).is_none());
-        assert!(d.text().contains("still here"));
-        check_cache(d);
-    }
-    assert_eq!(texts(&a), texts(&b));
+    settled(&a, &b, &id);
+    assert!(!a.tables().contains(&id) && a.table(&id).is_none());
+    assert!(a.text().contains("still here"));
 }
 
 #[test]
@@ -360,7 +355,7 @@ fn inserts_and_splits_after_a_merge_only_add_empty_cells() {
     let mut failures: Vec<String> = Vec::new();
     for seed in 0..200u64 {
         let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xAB_CDEF);
-        let (mut a, id) = filled(3, 3);
+        let (mut a, id) = numbered(3, 3);
         let mut b = a.fork().unwrap();
         let mut token = 0;
         let mut log = Vec::new();
@@ -439,18 +434,6 @@ impl Lcg {
             (self.0 >> 33) as usize % n
         }
     }
-}
-
-fn filled(rows: usize, cols: usize) -> (Document, TableId) {
-    let mut doc = testing::fresh();
-    doc.insert(1, "before").unwrap();
-    let id = doc.insert_table(doc.len(), rows, cols).unwrap();
-    for r in 0..rows {
-        for c in 0..cols {
-            type_in(&mut doc, &id, r, c, &format!("r{r}c{c}"));
-        }
-    }
-    (testing::without_history(&mut doc), id)
 }
 
 fn random_op(doc: &mut Document, id: &TableId, rng: &mut Lcg, token: &mut usize) -> String {
@@ -544,135 +527,6 @@ fn spans(doc: &Document, id: &TableId) -> Vec<String> {
         .collect()
 }
 
-fn agree(a: &Document, b: &Document, id: &TableId) {
-    assert_eq!(spans(a, id), spans(b, id), "the replicas derive one grid");
-    assert_eq!(texts(a), texts(b), "and hold the same text");
-    check_cache(a);
-    check_cache(b);
-}
-
-#[test]
-fn two_overlapping_merges_at_once() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    let (mut a, id) = with_table(3, 3);
-    for row in 0..3 {
-        for col in 0..3 {
-            type_in(&mut a, &id, row, col, &format!("{row}{col}"));
-        }
-    }
-    let mut b = a.fork().unwrap();
-
-    let a0 = cell(&a, &id, 0, 0);
-    let a1 = cell(&a, &id, 1, 1);
-    a.merge_cells(&id, &a0, &a1).unwrap();
-
-    let b0 = cell(&b, &id, 1, 1);
-    let b1 = cell(&b, &id, 2, 2);
-    b.merge_cells(&id, &b0, &b1).unwrap();
-
-    sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert_eq!((map.height(), map.width()), (3, 3));
-        for row in 0..3 {
-            for col in 0..3 {
-                assert!(map.cell_at(row, col).is_some(), "slot {row},{col}");
-            }
-        }
-        for row in 0..3 {
-            for col in 0..3 {
-                assert!(
-                    d.text().contains(&format!("{row}{col}")),
-                    "the text of {row},{col}"
-                );
-            }
-        }
-    }
-    agree(&a, &b, &id);
-}
-
-#[test]
-fn a_merge_while_a_peer_deletes_a_row_inside_the_rectangle() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    let (mut a, id) = with_table(3, 2);
-    for row in 0..3 {
-        for col in 0..2 {
-            type_in(&mut a, &id, row, col, &format!("{row}{col}"));
-        }
-    }
-    let mut b = a.fork().unwrap();
-
-    let top = cell(&a, &id, 0, 0);
-    let bottom = cell(&a, &id, 1, 1);
-    a.merge_cells(&id, &top, &bottom).unwrap();
-
-    let rows = b.table(&id).expect("a table").rows().to_vec();
-    b.remove_row(&id, &rows[1]).unwrap();
-
-    sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert_eq!(map.height(), 2, "the row went");
-        for row in 0..map.height() {
-            for col in 0..map.width() {
-                assert!(map.cell_at(row, col).is_some(), "slot {row},{col}");
-            }
-        }
-        assert!(d.text().contains("00"), "the survivor's own text");
-        assert!(d.text().contains("01"));
-    }
-    agree(&a, &b, &id);
-}
-
-#[test]
-fn a_split_while_a_peer_merges_the_same_cell_with_its_neighbor() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    let (mut base, id) = with_table(2, 3);
-    for row in 0..2 {
-        for col in 0..3 {
-            type_in(&mut base, &id, row, col, &format!("{row}{col}"));
-        }
-    }
-    let left = cell(&base, &id, 0, 0);
-    let mid = cell(&base, &id, 0, 1);
-    let right = cell(&base, &id, 0, 2);
-    base.merge_cells(&id, &left, &mid).unwrap();
-    let mut a = base.fork().unwrap();
-    let mut b = a.fork().unwrap();
-
-    a.split_cell(&id, &left).unwrap();
-    b.merge_cells(&id, &left, &right).unwrap();
-
-    sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert_eq!((map.height(), map.width()), (2, 3));
-        for row in 0..2 {
-            for col in 0..3 {
-                assert!(map.cell_at(row, col).is_some(), "slot {row},{col}");
-            }
-        }
-        for row in 0..2 {
-            for col in 0..3 {
-                assert!(
-                    d.text().contains(&format!("{row}{col}")),
-                    "the text of {row},{col}"
-                );
-            }
-        }
-    }
-    agree(&a, &b, &id);
-}
-
 #[test]
 fn undo_of_remove_table_brings_back_the_merged_shape() {
     let (mut doc, id) = with_table(2, 2);
@@ -703,45 +557,25 @@ fn undo_of_a_merge_after_a_peer_typed_in_the_absorbed_cell() {
     type_in(&mut a, &id, 0, 0, "left");
     type_in(&mut a, &id, 0, 1, "right");
     let mut b = a.fork().unwrap();
-
     let left = cell(&a, &id, 0, 0);
     let right = cell(&a, &id, 0, 1);
     a.close_history();
     a.merge_cells(&id, &left, &right).unwrap();
     type_in(&mut b, &id, 0, 1, " more");
     sync(&mut a, &mut b);
-
     assert!(a.text().contains("right more"), "the peer's text landed");
-
     a.undo().unwrap();
     sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let map = d.table(&id).expect("a table");
-        assert_eq!((map.height(), map.width()), (2, 2));
-        assert!(
-            !map.cell(&left).expect("the cell").is_merged(),
-            "the merge is undone"
-        );
-        assert!(
-            d.text().contains("right more"),
-            "and the peer's text survived the undo"
-        );
-        check_cache(d);
-    }
-    agree(&a, &b, &id);
-}
-
-fn two_replicas_of_a_filled_table() -> (Document, Document, TableId) {
-    let (mut a, id) = with_table(3, 2);
-    for row in 0..3 {
-        for col in 0..2 {
-            type_in(&mut a, &id, row, col, &format!("{row}{col}"));
-        }
-    }
-    let mut a = testing::without_history(&mut a);
-    let b = a.fork().unwrap();
-    (a, b, id)
+    settled(&a, &b, &id);
+    assert_eq!(size(&a, &id), (2, 2));
+    assert!(
+        !a.table(&id).unwrap().cell(&left).unwrap().is_merged(),
+        "the merge is undone"
+    );
+    assert!(
+        a.text().contains("right more"),
+        "and the peer's text survived the undo"
+    );
 }
 
 #[test]
@@ -749,7 +583,7 @@ fn two_replicas_undoing_the_same_row_removal_get_two_rows_back() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let (mut a, mut b, id) = two_replicas_of_a_filled_table();
+    let (mut a, mut b, id) = replicas_of_numbered(3, 2);
     let row = a.table(&id).unwrap().rows()[1].clone();
     a.remove_row(&id, &row).unwrap();
     b.remove_row(&id, &row).unwrap();
@@ -783,7 +617,7 @@ fn undoing_a_row_removal_a_merge_already_undid_gives_a_second_row() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let (mut a, mut b, id) = two_replicas_of_a_filled_table();
+    let (mut a, mut b, id) = replicas_of_numbered(3, 2);
     let row = a.table(&id).unwrap().rows()[1].clone();
     a.remove_row(&id, &row).unwrap();
     b.remove_row(&id, &row).unwrap();
@@ -804,7 +638,7 @@ fn two_replicas_undoing_the_same_column_removal_get_two_columns_back() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let (mut a, _, id) = two_replicas_of_a_filled_table();
+    let (mut a, _, id) = replicas_of_numbered(3, 2);
     let col = a.table(&id).unwrap().cols()[0].clone();
     a.set_column_width(&id, &col, Some(140)).unwrap();
     let mut a = testing::without_history(&mut a);
@@ -830,21 +664,40 @@ fn two_replicas_undoing_the_same_column_removal_get_two_columns_back() {
     check_cache(&b);
 }
 
+fn new_row_at(b: &mut Document, id: &TableId, at: usize) {
+    b.insert_row(id, at).unwrap();
+    type_in(b, id, at, 0, "t");
+}
+
 #[test]
-fn undo_of_a_row_removal_keeps_the_rows_order_beside_a_teammates_new_row() {
+fn undo_of_a_row_removal_keeps_the_rows_order_beside_what_a_teammate_did_to_the_rows() {
     if !testing::skip_unless_merge() {
         return;
     }
+    type Theirs = fn(&mut Document, &TableId, &[String]);
+    let cases: [(Theirs, &[&str]); 3] = [
+        (
+            |b, id, _| new_row_at(b, id, 2),
+            &["00 01", "10 11", "t .", "20 21"],
+        ),
+        (
+            |b, id, _| new_row_at(b, id, 1),
+            &["00 01", "t .", "10 11", "20 21"],
+        ),
+        (
+            |b, id, rows| {
+                new_row_at(b, id, 2);
+                b.remove_row(id, &rows[0]).unwrap();
+            },
+            &["10 11", "t .", "20 21"],
+        ),
+    ];
     for mine_first in [true, false] {
-        for (at, expected) in [
-            (2, ["00 01", "10 11", "t .", "20 21"]),
-            (1, ["00 01", "t .", "10 11", "20 21"]),
-        ] {
-            let (mut a, mut b, id) = two_replicas_of_a_filled_table();
-            let row = a.table(&id).unwrap().rows()[1].clone();
-            a.remove_row(&id, &row).unwrap();
-            b.insert_row(&id, at).unwrap();
-            type_in(&mut b, &id, at, 0, "t");
+        for (theirs, expected) in cases {
+            let (mut a, mut b, id) = replicas_of_numbered(3, 2);
+            let rows = a.table(&id).unwrap().rows().to_vec();
+            a.remove_row(&id, &rows[1]).unwrap();
+            theirs(&mut b, &id, &rows);
             if mine_first {
                 sync(&mut a, &mut b);
             } else {
@@ -855,34 +708,6 @@ fn undo_of_a_row_removal_keeps_the_rows_order_beside_a_teammates_new_row() {
             assert!(a.validate().is_empty(), "{:?}", a.validate());
             check_cache(&a);
         }
-    }
-}
-
-#[test]
-fn undo_of_a_row_removal_keeps_the_rows_order_when_a_teammate_removed_the_row_before_it() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    for mine_first in [true, false] {
-        let (mut a, mut b, id) = two_replicas_of_a_filled_table();
-        let rows = a.table(&id).unwrap().rows().to_vec();
-        a.remove_row(&id, &rows[1]).unwrap();
-        b.insert_row(&id, 2).unwrap();
-        type_in(&mut b, &id, 2, 0, "t");
-        b.remove_row(&id, &rows[0]).unwrap();
-        if mine_first {
-            sync(&mut a, &mut b);
-        } else {
-            sync(&mut b, &mut a);
-        }
-        assert!(a.undo().unwrap());
-        assert_eq!(
-            shape(&a, &id),
-            ["10 11", "t .", "20 21"],
-            "mine merged first: {mine_first}"
-        );
-        assert!(a.validate().is_empty(), "{:?}", a.validate());
-        check_cache(&a);
     }
 }
 
