@@ -110,6 +110,27 @@ pub fn show_atoms(d: &Document) -> String {
     out
 }
 
+pub fn layout(doc: &Document) -> String {
+    let short = |name: &str| match name {
+        builtin::PARAGRAPH => "p",
+        builtin::HORIZONTAL_RULE => "hr",
+        builtin::BULLET_ITEM => "ul",
+        builtin::HEADING => "h",
+        builtin::TABLE => "t",
+        other => panic!("no short name for {other}"),
+    };
+    let block = |b: proseframe::model::PositionedBlock| {
+        let mut path: Vec<&str> = b.block.parents.iter().map(|p| short(p)).collect();
+        path.push(short(&b.block.type_name));
+        format!(
+            "{}:{}",
+            path.join("/"),
+            doc.block_text(b.index).unwrap_or_default()
+        )
+    };
+    doc.blocks().map(block).collect::<Vec<_>>().join(" ")
+}
+
 pub fn check_cache(d: &Document) {
     assert_eq!(
         d.spans(),

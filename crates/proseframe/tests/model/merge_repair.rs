@@ -3,7 +3,7 @@ use crate::model::common;
 use std::ops::Range;
 
 use common::failing::FailingStore;
-use common::{check_cache, show};
+use common::{check_cache, layout, show};
 use proseframe::adapter::store::{At, Element, Entry, ObjectId, Store};
 use proseframe::engine::{Command, Editor, Selection, SurfaceConfig};
 use proseframe::model::testing;
@@ -14,26 +14,6 @@ use proseframe::store::{Map, Scalar, Value};
 const TRIALS: usize = 16;
 
 const P: &str = builtin::PARAGRAPH;
-
-fn layout(doc: &Document) -> String {
-    let short = |name: &str| match name {
-        builtin::PARAGRAPH => "p",
-        builtin::HORIZONTAL_RULE => "hr",
-        builtin::BULLET_ITEM => "ul",
-        builtin::TABLE => "t",
-        other => panic!("no short name for {other}"),
-    };
-    let block = |b: proseframe::model::PositionedBlock| {
-        let mut path: Vec<&str> = b.block.parents.iter().map(|p| short(p)).collect();
-        path.push(short(&b.block.type_name));
-        format!(
-            "{}:{}",
-            path.join("/"),
-            doc.block_text(b.index).unwrap_or_default()
-        )
-    };
-    doc.blocks().map(block).collect::<Vec<_>>().join(" ")
-}
 
 fn padding(range: Range<usize>) -> String {
     range
