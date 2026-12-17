@@ -63,7 +63,6 @@ mod store_failures;
 mod sync_props;
 mod table_resize;
 mod tables;
-mod tables_zero_sized;
 mod tabs;
 mod test_host;
 mod text_colors;

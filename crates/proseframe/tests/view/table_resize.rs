@@ -179,6 +179,11 @@ fn a_drag_stops_at_the_minimum_without_jumping() {
         widths(&mut layout, &id),
         vec![MIN_COLUMN_WIDTH, 100.0, 100.0]
     );
+    assert_eq!(
+        stored_widths(&editor, &id)[0],
+        Some(MIN_COLUMN_WIDTH as i64),
+        "the minimum is what is written"
+    );
     drag_checking(&mut edit, &mut layout, &id, 0, &[-400.0, -20.0, 75.0]);
     assert!(edit.end_resize(&mut editor, &mut layout).unwrap());
     assert_eq!(widths(&mut layout, &id), vec![100.0, 100.0, 100.0]);
