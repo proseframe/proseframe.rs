@@ -1,39 +1,96 @@
 use crate::view::view_rig::SHAPER;
-use crate::view::view_rig::docs::paragraphs;
+use crate::view::view_rig::docs::{document_of, paragraphs};
 use crate::view::view_rig::{BORDER, typography};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use proseframe::adapter::front_end::paint;
-use proseframe::adapter::front_end::paint::{Decorations, ExposedBlock, Step};
-use proseframe::extension::layout::{BlockLayout, DocumentLayout};
-use proseframe::model::{BlockType, Document, Mark, builtin, testing};
-use proseframe::view::theme::Theme;
+use proseframe::adapter::front_end::paint::{
+    Decorations, ExposedBlock, PaintParts, Quad, Scene, Step, TextShadow,
+};
+use proseframe::adapter::front_end::shaper::{ShapeRequest, ShapedMarker, ShapedText};
+use proseframe::adapter::front_end::{Glyphs, PartKey, Surface};
+use proseframe::extension::frame::MeasuredAnnotation;
+use proseframe::extension::layout::{BlockLayout, DocumentLayout, RangeRow, RowRef};
+use proseframe::extension::shaper::{GlyphDetail, Shaper};
+use proseframe::extension::{
+    AtomInfo, BlockInfo, BlockRenderer, Canvas, Extension, Frame, InlineRenderer, Layer, Painter,
+    Slot,
+};
+use proseframe::model::{
+    BlockType, Document, InstanceId, Mark, MarkSpec, Payload, Range, Schema, builtin, testing,
+};
+use proseframe::view::look::{Ink, Line, Look, Shadow, Stroke, StrokePart};
+use proseframe::view::theme::{Color, Theme};
 use proseframe::view::{MonoShaper, Rect};
 
 type Placed = (usize, (f32, f32), Rc<BlockLayout>);
 
-fn laid_out(doc: &Document) -> (DocumentLayout, Vec<Placed>) {
+fn lay_out(
+    doc: &Document,
+    shaper: &dyn Shaper,
+    setup: impl FnOnce(&mut DocumentLayout),
+) -> Vec<Placed> {
     let mut layout = DocumentLayout::new(typography());
     layout.set_width(400.0);
+    setup(&mut layout);
     layout.sync(doc);
-    layout.layout_all(doc, &SHAPER);
-    let blocks = layout
+    layout.layout_all(doc, shaper);
+    layout
         .laid_out_places_in(-1000.0..10_000.0)
         .into_iter()
         .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
-    (layout, blocks)
+        .collect()
 }
 
-fn exposed(blocks: &[Placed]) -> Vec<ExposedBlock<'_>> {
-    blocks
+fn laid_out(doc: &Document) -> Vec<Placed> {
+    lay_out(doc, &SHAPER, |_| {})
+}
+
+fn steps_of(blocks: &[Placed], decorations: &Decorations) -> Vec<Step> {
+    let exposed: Vec<ExposedBlock<'_>> = blocks
         .iter()
         .map(|(index, origin, layout)| ExposedBlock {
             index: *index,
             origin: *origin,
             layout: layout.as_ref(),
         })
-        .collect()
+        .collect();
+    paint::steps(&exposed, decorations, &Theme::light(), &typography())
+}
+
+fn plain_steps(doc: &Document) -> (Vec<Step>, Vec<Placed>) {
+    let blocks = laid_out(doc);
+    (steps_of(&blocks, &Decorations::default()), blocks)
+}
+
+fn single(text: &str, block: BlockType) -> Document {
+    let mut doc = testing::fresh();
+    doc.insert(1, text).unwrap();
+    doc.set_block_type(0, block).unwrap();
+    doc.take_changes();
+    doc
+}
+
+fn with_atom(marks: &[MarkSpec], claimed_after: bool) -> Document {
+    let mut schema = Schema::builtin();
+    for mark in marks {
+        schema.add_mark(mark.clone()).unwrap();
+    }
+    let mut doc = testing::fresh_with_schema(schema);
+    doc.insert(1, "ab").unwrap();
+    doc.insert_atom(
+        doc.block(0).unwrap().range.start + 2,
+        "date",
+        &Payload::new().with("text", "4 April"),
+    )
+    .unwrap();
+    if claimed_after {
+        doc.split_block(doc.len(), BlockType::Paragraph).unwrap();
+        doc.insert(doc.len(), "claimed").unwrap();
+    }
+    doc.take_changes();
+    doc
 }
 
 fn names(steps: &[Step]) -> Vec<String> {
@@ -62,90 +119,120 @@ fn names(steps: &[Step]) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn a_plain_frame_is_the_hooks_in_order_with_one_text_step_per_block() {
-    let doc = paragraphs(&["one", "two"]);
-    let (_, blocks) = laid_out(&doc);
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &Theme::light(),
-        &typography(),
-    );
-    assert_eq!(
-        names(&steps),
-        vec![
-            "begin-layer",
-            "end-layer",
-            "layer-BelowSelection",
-            "layer-BelowText",
-            "text",
-            "text",
-            "layer-AboveText",
-            "layer-AboveCaret",
-        ]
-    );
+fn step_quads(steps: &[Step]) -> Vec<Quad> {
+    steps
+        .iter()
+        .filter_map(|s| match s {
+            Step::Quad(q) | Step::Caret(q) => Some(*q),
+            _ => None,
+        })
+        .collect()
+}
+
+fn marker_origin(steps: &[Step]) -> (f32, f32) {
+    steps
+        .iter()
+        .find_map(|s| match s {
+            Step::Marker { exposed, origin } => {
+                assert_eq!(*exposed, 0);
+                Some(*origin)
+            }
+            _ => None,
+        })
+        .expect("a marker")
+}
+
+struct Silent;
+
+impl BlockRenderer for Silent {
+    fn paint(&self, _: &BlockInfo<'_>, _: Rect, _: &mut dyn Painter) {}
 }
 
 #[test]
-fn the_selection_goes_under_the_text_and_the_caret_over_everything() {
-    let doc = paragraphs(&["one"]);
-    let (_, blocks) = laid_out(&doc);
+fn the_frame_puts_each_decoration_in_its_place_among_the_hooks() {
+    const HOOKS_AND_TWO_TEXTS: &[&str] = &[
+        "begin-layer",
+        "end-layer",
+        "layer-BelowSelection",
+        "layer-BelowText",
+        "text",
+        "text",
+        "layer-AboveText",
+        "layer-AboveCaret",
+    ];
+    const SELECTED_AND_CARET: &[&str] = &[
+        "begin-layer",
+        "end-layer",
+        "layer-BelowSelection",
+        "quad",
+        "layer-BelowText",
+        "text",
+        "layer-AboveText",
+        "caret",
+        "layer-AboveCaret",
+    ];
+    const CLAIMED: &[&str] = &[
+        "begin-layer",
+        "block-renderer",
+        "end-layer",
+        "layer-BelowSelection",
+        "layer-BelowText",
+        "text",
+        "layer-AboveText",
+        "layer-AboveCaret",
+    ];
+    let selected = Decorations {
+        selection: vec![Rect::new(0.0, 0.0, 30.0, 20.0)],
+        caret: Some(Rect::new(29.0, 0.0, 2.0, 20.0)),
+        ..Decorations::default()
+    };
+    let quote = single("quoted", BlockType::Blockquote);
+    let cases: [(&str, Vec<Placed>, &Decorations, &[&str]); 3] = [
+        (
+            "plain",
+            laid_out(&paragraphs(&["one", "two"])),
+            &Decorations::default(),
+            HOOKS_AND_TWO_TEXTS,
+        ),
+        (
+            "selection and caret",
+            laid_out(&paragraphs(&["one"])),
+            &selected,
+            SELECTED_AND_CARET,
+        ),
+        (
+            "claimed quotation",
+            lay_out(&quote, &SHAPER, |l| {
+                l.set_block_renderer(builtin::PARAGRAPH, Rc::new(Silent));
+            }),
+            &Decorations::default(),
+            CLAIMED,
+        ),
+    ];
+    for (name, blocks, decorations, want) in cases {
+        assert_eq!(names(&steps_of(&blocks, decorations)), want, "{name}");
+    }
+
     let theme = Theme::light();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations {
-            selection: vec![Rect::new(0.0, 0.0, 30.0, 20.0)],
-            caret: Some(Rect::new(29.0, 0.0, 2.0, 20.0)),
-            ..Decorations::default()
-        },
-        &theme,
-        &typography(),
-    );
+    let steps = steps_of(&laid_out(&paragraphs(&["one"])), &selected);
+    let (Step::Quad(selection), Step::Caret(caret)) = (&steps[3], &steps[7]) else {
+        panic!("a selection quad and a caret step");
+    };
+    assert_eq!((selection.fill, selection.radius), (theme.selection, 0.0));
     assert_eq!(
-        names(&steps),
-        vec![
-            "begin-layer",
-            "end-layer",
-            "layer-BelowSelection",
-            "quad",
-            "layer-BelowText",
-            "text",
-            "layer-AboveText",
-            "caret",
-            "layer-AboveCaret",
-        ]
+        (caret.fill, caret.rect),
+        (theme.caret, Rect::new(29.0, 0.0, 2.0, 20.0))
     );
-    let Step::Quad(selection) = &steps[3] else {
-        panic!("a selection quad");
-    };
-    assert_eq!(selection.fill, theme.selection);
-    assert_eq!(selection.radius, 0.0);
-    let Step::Caret(caret) = &steps[7] else {
-        panic!("a caret step");
-    };
-    assert_eq!(caret.fill, theme.caret);
-    assert_eq!(caret.rect, Rect::new(29.0, 0.0, 2.0, 20.0));
 }
 
 #[test]
 fn a_code_block_is_a_rounded_panel_below_everything() {
-    let mut doc = testing::fresh();
-    doc.insert(1, "let x = 1").unwrap();
-    doc.set_block_type(0, BlockType::CodeBlock).unwrap();
-    doc.take_changes();
-    let (_, blocks) = laid_out(&doc);
-    let theme = Theme::light();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &theme,
-        &typography(),
-    );
+    let (steps, _) = plain_steps(&single("let x = 1", BlockType::CodeBlock));
     assert_eq!(names(&steps)[..3], ["begin-layer", "quad", "end-layer"]);
     let Step::Quad(panel) = &steps[1] else {
         panic!("a panel");
     };
+    let theme = Theme::light();
     assert_eq!(panel.radius, typography().code_block_radius);
     assert_eq!(panel.fill, theme.code_block_background);
     assert_eq!(panel.border_width, 0.0);
@@ -153,18 +240,7 @@ fn a_code_block_is_a_rounded_panel_below_everything() {
 
 #[test]
 fn a_quotation_gets_a_bar_at_its_left_edge_as_tall_as_its_rows() {
-    let mut doc = testing::fresh();
-    doc.insert(1, "quoted").unwrap();
-    doc.set_block_type(0, BlockType::Blockquote).unwrap();
-    doc.take_changes();
-    let (_, blocks) = laid_out(&doc);
-    let theme = Theme::light();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &theme,
-        &typography(),
-    );
+    let (steps, blocks) = plain_steps(&single("quoted", BlockType::Blockquote));
     let names = names(&steps);
     let bar = names.iter().position(|n| n == "quad").expect("a bar");
     assert_eq!(names[bar - 1], "layer-BelowText");
@@ -173,7 +249,7 @@ fn a_quotation_gets_a_bar_at_its_left_edge_as_tall_as_its_rows() {
         unreachable!()
     };
     let layout = blocks[0].2.as_ref();
-    assert_eq!(bar.fill, theme.quote_bar);
+    assert_eq!(bar.fill, Theme::light().quote_bar);
     assert_eq!(bar.rect, paint::quote_bar(layout, 0.0, 0.0, &typography()));
     assert_eq!(
         bar.rect.x, 0.0,
@@ -184,30 +260,12 @@ fn a_quotation_gets_a_bar_at_its_left_edge_as_tall_as_its_rows() {
 }
 
 #[test]
-fn a_list_item_gets_a_marker_left_of_its_text_column() {
-    let mut doc = testing::fresh();
-    doc.insert(1, "item").unwrap();
-    doc.set_block_type(0, BlockType::bullet(0)).unwrap();
-    doc.take_changes();
-    let (_, blocks) = laid_out(&doc);
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &Theme::light(),
-        &typography(),
-    );
-    let marker = steps
-        .iter()
-        .find_map(|s| match s {
-            Step::Marker { exposed, origin } => Some((*exposed, *origin)),
-            _ => None,
-        })
-        .expect("a marker");
+fn a_list_items_marker_sits_in_its_indent_a_gap_from_the_text_column() {
+    let (steps, blocks) = plain_steps(&single("item", BlockType::bullet(0)));
     let layout = blocks[0].2.as_ref();
     let width = layout.marker.as_ref().unwrap().shaped.width;
-    assert_eq!(marker.0, 0);
     assert_eq!(
-        marker.1,
+        marker_origin(&steps),
         (
             layout.text_x - paint::marker_gap(layout, &typography()) - width,
             layout.text_y
@@ -217,75 +275,49 @@ fn a_list_item_gets_a_marker_left_of_its_text_column() {
     let order = names(&steps);
     let m = order.iter().position(|n| n == "marker").unwrap();
     assert_eq!(order[m + 1], "text");
-}
 
-#[test]
-fn a_right_to_left_list_item_sets_its_indent_and_its_marker_on_the_right() {
-    let mut doc = testing::fresh();
-    doc.insert(1, "\u{05E9}\u{05DC}\u{05D5}\u{05DD}").unwrap();
-    doc.set_block_type(0, BlockType::bullet(1)).unwrap();
-    doc.take_changes();
-    let (_, blocks) = laid_out(&doc);
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &Theme::light(),
-        &typography(),
-    );
-    let marker = steps
-        .iter()
-        .find_map(|s| match s {
-            Step::Marker { origin, .. } => Some(*origin),
-            _ => None,
-        })
-        .expect("a marker");
+    let hebrew = single("\u{05E9}\u{05DC}\u{05D5}\u{05DD}", BlockType::bullet(1));
+    let (steps, blocks) = plain_steps(&hebrew);
     let layout = blocks[0].2.as_ref();
-    let indent = typography().list_indent * 2.0;
     assert_eq!(layout.text_x, 0.0, "no indent on the left");
-    assert_eq!(layout.width - layout.text_x - layout.text_width, indent);
     assert_eq!(
-        marker,
+        layout.width - layout.text_x - layout.text_width,
+        typography().list_indent * 2.0
+    );
+    assert_eq!(
+        marker_origin(&steps),
         (
             layout.text_x + layout.text_width + paint::marker_gap(layout, &typography()),
             layout.text_y
         ),
-        "in the indent on the right, a gap past the text column"
+        "right to left: in the indent on the right, a gap past the text column"
     );
 }
 
 #[test]
 fn a_tables_wash_goes_under_its_hairlines_and_both_under_its_frame() {
     let theme = Theme::light();
-    let doc = paragraphs(&["one"]);
-    let (_, blocks) = laid_out(&doc);
     let table = paint::Table {
         frame: Rect::new(0.0, 0.0, 200.0, 60.0),
         headers: vec![Rect::new(0.0, 0.0, 100.0, 30.0)],
         rules: vec![Rect::new(0.0, 30.0, 200.0, BORDER)],
         resize_handle: Some(Rect::new(99.0, 0.0, BORDER, 60.0)),
     };
-    let steps = paint::steps(
-        &exposed(&blocks),
+    let steps = steps_of(
+        &laid_out(&paragraphs(&["one"])),
         &Decorations {
             tables: vec![table],
             ..Decorations::default()
         },
-        &theme,
-        &typography(),
     );
-    let quads: Vec<&paint::Quad> = steps
-        .iter()
-        .filter_map(|s| match s {
-            Step::Quad(q) => Some(q),
-            _ => None,
-        })
-        .collect();
+    let quads = step_quads(&steps);
     assert_eq!(quads.len(), 4, "wash, hairline, frame, resize preview");
     assert_eq!(quads[0].fill, theme.table_header_background);
     assert_eq!(quads[1].fill, theme.table_border);
-    assert_eq!(quads[2].border, theme.table_border);
-    assert_eq!(quads[2].border_width, BORDER);
-    assert_eq!(quads[2].fill, proseframe::view::theme::Color::TRANSPARENT);
+    assert_eq!(
+        (quads[2].border, quads[2].border_width, quads[2].fill),
+        (theme.table_border, BORDER, Color::TRANSPARENT)
+    );
     assert_eq!(quads[3].fill, theme.table_resize_handle);
     let order = names(&steps);
     let last = order.iter().rposition(|n| n == "quad").unwrap();
@@ -294,64 +326,33 @@ fn a_tables_wash_goes_under_its_hairlines_and_both_under_its_frame() {
 }
 
 #[test]
-fn a_claimed_block_gets_its_renderer_and_no_decoration_of_the_views_own() {
-    struct Claim;
-    impl proseframe::extension::BlockRenderer for Claim {
-        fn paint(
-            &self,
-            _block: &proseframe::extension::BlockInfo<'_>,
-            _bounds: Rect,
-            _painter: &mut dyn proseframe::extension::Painter,
-        ) {
-        }
-    }
-
-    let mut doc = testing::fresh();
-    doc.insert(1, "quoted").unwrap();
-    doc.set_block_type(0, BlockType::Blockquote).unwrap();
-    doc.take_changes();
-    let mut layout = DocumentLayout::new(typography());
-    layout.set_width(400.0);
-    layout.set_block_renderer(proseframe::model::builtin::PARAGRAPH, Rc::new(Claim));
-    layout.sync(&doc);
-    layout.layout_all(&doc, &SHAPER);
-    let blocks: Vec<Placed> = layout
-        .laid_out_places_in(-1000.0..10_000.0)
-        .into_iter()
-        .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &Theme::light(),
-        &typography(),
+fn tinted_selection_rectangles_take_their_tint() {
+    let theme = Theme::light();
+    let tint = Color::rgb(0x00aa55);
+    let other = Color::rgb(0x5500aa);
+    let steps = steps_of(
+        &laid_out(&paragraphs(&["one", "two", "three"])),
+        &Decorations {
+            selection: vec![
+                Rect::new(0.0, 0.0, 30.0, 20.0),
+                Rect::new(0.0, 30.0, 30.0, 20.0),
+                Rect::new(0.0, 60.0, 50.0, 20.0),
+            ],
+            selection_tints: vec![(1, tint)],
+            node_selection: Some(Rect::new(0.0, 0.0, 100.0, 80.0)),
+            node_selection_tint: Some(other),
+            ..Decorations::default()
+        },
     );
-    assert_eq!(
-        names(&steps),
-        vec![
-            "begin-layer",
-            "block-renderer",
-            "end-layer",
-            "layer-BelowSelection",
-            "layer-BelowText",
-            "text",
-            "layer-AboveText",
-            "layer-AboveCaret",
-        ]
-    );
+    let fills: Vec<_> = step_quads(&steps).iter().map(|q| q.fill).collect();
+    assert_eq!(fills, vec![theme.selection, tint, theme.selection, other]);
 }
-
-use std::cell::RefCell;
-
-use proseframe::adapter::front_end::paint::{PaintParts, Quad, Scene};
-use proseframe::adapter::front_end::{Glyphs, PartKey, Surface};
-use proseframe::extension::{Canvas, Extension, Frame, Layer, Painter, Slot};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Draw {
     Layer(Vec<Draw>),
     Quad(Quad),
-    Polyline(Vec<(f32, f32)>, f32, proseframe::view::theme::Color),
+    Polyline(Vec<(f32, f32)>, f32, Color),
     BlockRenderer(usize, Rect),
     Marker(usize),
     Text(usize),
@@ -376,15 +377,6 @@ impl Log {
         self.open.borrow_mut().last_mut().unwrap().push(draw);
     }
 
-    fn open_layer(&self) {
-        self.open.borrow_mut().push(Vec::new());
-    }
-
-    fn close_layer(&self) {
-        let inner = self.open.borrow_mut().pop().unwrap();
-        self.push(Draw::Layer(inner));
-    }
-
     fn finish(&self) -> Vec<Draw> {
         let mut open = self.open.borrow_mut();
         assert_eq!(open.len(), 1, "every layer closed");
@@ -395,23 +387,17 @@ impl Log {
 struct RecordingSurface(Rc<Log>);
 
 impl Surface for RecordingSurface {
-    fn fill_rect(&mut self, rect: Rect, radius: f32, color: proseframe::view::theme::Color) {
-        self.fill_bordered_rect(
-            rect,
-            radius,
-            color,
-            0.0,
-            proseframe::view::theme::Color::TRANSPARENT,
-        );
+    fn fill_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.fill_bordered_rect(rect, radius, color, 0.0, Color::TRANSPARENT);
     }
 
     fn fill_bordered_rect(
         &mut self,
         rect: Rect,
         radius: f32,
-        fill: proseframe::view::theme::Color,
+        fill: Color,
         border_width: f32,
-        border: proseframe::view::theme::Color,
+        border: Color,
     ) {
         self.0.push(Draw::Quad(Quad {
             rect,
@@ -422,12 +408,7 @@ impl Surface for RecordingSurface {
         }));
     }
 
-    fn stroke_polyline(
-        &mut self,
-        points: &[(f32, f32)],
-        width: f32,
-        color: proseframe::view::theme::Color,
-    ) {
+    fn stroke_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
         self.0.push(Draw::Polyline(points.to_vec(), width, color));
     }
 
@@ -446,11 +427,12 @@ impl Surface for RecordingSurface {
 
     fn part(&mut self, part: PartKey, paint: &mut dyn FnMut(&mut dyn Surface)) {
         if part.layer {
-            self.0.open_layer();
+            self.0.open.borrow_mut().push(Vec::new());
         }
         paint(self);
         if part.layer {
-            self.0.close_layer();
+            let inner = self.0.open.borrow_mut().pop().unwrap();
+            self.0.push(Draw::Layer(inner));
         }
     }
 
@@ -476,15 +458,11 @@ impl Extension for LayerMarks {
     }
 }
 
-fn frame() -> Frame {
+fn scene() -> Scene<'static> {
     let mut frame = Frame::new(Rect::new(0.0, 0.0, 400.0, 600.0));
     frame.frame = 1;
-    frame
-}
-
-fn scene() -> Scene<'static> {
     Scene {
-        frame: frame(),
+        frame,
         origin: (0.0, 0.0),
         shaper: &SHAPER,
     }
@@ -494,7 +472,7 @@ fn draw(
     steps: &[Step],
     blocks: &[Placed],
     extensions: &mut [Box<dyn Extension>],
-    (annotations, caret_visible): (&[proseframe::extension::frame::MeasuredAnnotation], bool),
+    (annotations, caret_visible): (&[MeasuredAnnotation], bool),
     log: &Rc<Log>,
 ) -> Vec<Draw> {
     let typography = typography();
@@ -537,37 +515,38 @@ fn drawn(draws: &[Draw]) -> Vec<String> {
         .collect()
 }
 
+fn drawn_quads(draws: &[Draw]) -> Vec<Quad> {
+    draws
+        .iter()
+        .flat_map(|d| match d {
+            Draw::Layer(inner) => drawn_quads(inner),
+            Draw::Quad(q) => vec![*q],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 struct Claim(Rc<Log>);
 
-impl proseframe::extension::BlockRenderer for Claim {
-    fn paint(
-        &self,
-        block: &proseframe::extension::BlockInfo<'_>,
-        bounds: Rect,
-        _painter: &mut dyn Painter,
-    ) {
+impl BlockRenderer for Claim {
+    fn paint(&self, block: &BlockInfo<'_>, bounds: Rect, _painter: &mut dyn Painter) {
         self.0.push(Draw::BlockRenderer(block.index, bounds));
     }
 }
 
 struct Cited(Rc<Log>);
 
-impl proseframe::extension::InlineRenderer for Cited {
-    fn paint(
-        &self,
-        atom: &proseframe::extension::AtomInfo<'_>,
-        bounds: Rect,
-        _painter: &mut dyn Painter,
-    ) {
+impl InlineRenderer for Cited {
+    fn paint(&self, atom: &AtomInfo<'_>, bounds: Rect, _painter: &mut dyn Painter) {
         self.0
             .push(Draw::Atom(atom.block, atom.offset, bounds, atom.selected));
     }
 }
 
-fn every_kind(log: &Rc<Log>) -> (DocumentLayout, Vec<Placed>) {
-    let mut schema = proseframe::model::Schema::builtin();
+fn every_kind(log: &Rc<Log>) -> (Vec<Step>, Vec<Placed>) {
+    let mut schema = Schema::builtin();
     schema
-        .add_mark(proseframe::model::MarkSpec::flag("citation").atomic())
+        .add_mark(MarkSpec::flag("citation").atomic())
         .unwrap();
     let mut doc = testing::fresh_with_schema(schema);
     doc.insert(1, "let x = 1").unwrap();
@@ -581,75 +560,19 @@ fn every_kind(log: &Rc<Log>) -> (DocumentLayout, Vec<Placed>) {
     doc.set_block_type(5, BlockType::heading(1).unwrap())
         .unwrap();
     let start = doc.block(1).unwrap().range.start;
-    doc.set_mark(
-        start + 4..start + 8,
-        &proseframe::model::Mark::flag(proseframe::model::builtin::CODE),
-        true,
-    )
-    .unwrap();
+    doc.set_mark(start + 4..start + 8, &Mark::flag(builtin::CODE), true)
+        .unwrap();
     let at = doc.block(4).unwrap().range.start + 2;
-    doc.insert_atom(
-        at,
-        "citation",
-        &proseframe::model::Payload::new().with("text", "(Ford 2021)"),
-    )
-    .unwrap();
+    doc.insert_atom(at, "citation", &Payload::new().with("text", "(Ford 2021)"))
+        .unwrap();
     doc.take_changes();
 
-    let mut layout = DocumentLayout::new(typography());
-    layout.set_width(400.0);
-    layout.set_block_renderer(
-        proseframe::model::builtin::HEADING,
-        Rc::new(Claim(log.clone())),
-    );
-    layout.set_inline_renderer("citation", Rc::new(Cited(log.clone())));
-    layout.sync(&doc);
-    layout.layout_all(&doc, &SHAPER);
-    let blocks = layout
-        .laid_out_places_in(-1000.0..10_000.0)
-        .into_iter()
-        .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
-    (layout, blocks)
-}
-
-#[test]
-fn tinted_selection_rectangles_take_their_tint() {
-    let doc = paragraphs(&["one", "two", "three"]);
-    let (_, blocks) = laid_out(&doc);
-    let theme = Theme::light();
-    let tint = proseframe::view::theme::Color::rgb(0x00aa55);
-    let other = proseframe::view::theme::Color::rgb(0x5500aa);
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations {
-            selection: vec![
-                Rect::new(0.0, 0.0, 30.0, 20.0),
-                Rect::new(0.0, 30.0, 30.0, 20.0),
-                Rect::new(0.0, 60.0, 50.0, 20.0),
-            ],
-            selection_tints: vec![(1, tint)],
-            node_selection: Some(Rect::new(0.0, 0.0, 100.0, 80.0)),
-            node_selection_tint: Some(other),
-            ..Decorations::default()
-        },
-        &theme,
-        &typography(),
-    );
-    let fills: Vec<_> = steps
-        .iter()
-        .filter_map(|s| match s {
-            Step::Quad(q) => Some(q.fill),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(fills, vec![theme.selection, tint, theme.selection, other]);
-}
-
-fn every_decoration() -> Decorations {
-    Decorations {
+    let blocks = lay_out(&doc, &SHAPER, |layout| {
+        layout.set_block_renderer(builtin::HEADING, Rc::new(Claim(log.clone())));
+        layout.set_inline_renderer("citation", Rc::new(Cited(log.clone())));
+    });
+    let decorations = Decorations {
         selection: vec![Rect::new(0.0, 0.0, 30.0, 20.0)],
-        selection_tints: Vec::new(),
         cell_selection: Some(Rect::new(0.0, 100.0, 100.0, 40.0)),
         tables: vec![paint::Table {
             frame: Rect::new(0.0, 100.0, 200.0, 60.0),
@@ -659,51 +582,16 @@ fn every_decoration() -> Decorations {
         }],
         composition: vec![Rect::new(0.0, 40.0, 20.0, 1.0)],
         caret: Some(Rect::new(29.0, 0.0, 2.0, 20.0)),
-        gap_cursor: None,
         selected_atoms: vec![(4, 1)],
-        node_selection: None,
-        node_selection_tint: None,
-        nodes: Vec::new(),
-        faded: Vec::new(),
-        faded_nodes: Vec::new(),
-        faded_tables: Vec::new(),
-        clamp: None,
-        strokes: Vec::new(),
-        shadows: Vec::new(),
-    }
-}
-
-fn step_quads(steps: &[Step]) -> Vec<Quad> {
-    steps
-        .iter()
-        .filter_map(|s| match s {
-            Step::Quad(q) | Step::Caret(q) => Some(*q),
-            _ => None,
-        })
-        .collect()
-}
-
-fn drawn_quads(draws: &[Draw]) -> Vec<Quad> {
-    draws
-        .iter()
-        .flat_map(|d| match d {
-            Draw::Layer(inner) => drawn_quads(inner),
-            Draw::Quad(q) => vec![*q],
-            _ => Vec::new(),
-        })
-        .collect()
+        ..Decorations::default()
+    };
+    (steps_of(&blocks, &decorations), blocks)
 }
 
 #[test]
 fn the_paint_draws_every_kind_of_step_in_the_list_s_order() {
     let log = Log::new();
-    let (_layout, blocks) = every_kind(&log);
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &every_decoration(),
-        &Theme::light(),
-        &typography(),
-    );
+    let (steps, blocks) = every_kind(&log);
     assert_eq!(
         names(&steps),
         vec![
@@ -740,80 +628,56 @@ fn the_paint_draws_every_kind_of_step_in_the_list_s_order() {
     assert_eq!(
         drawn(&draws),
         vec![
-            "layer[quad, quad, block-renderer]".to_owned(),
-            "quad".to_owned(),
-            "quad".to_owned(),
-            "quad".to_owned(),
-            "layer[paint-belowselection]".to_owned(),
-            "quad".to_owned(),
-            "quad".to_owned(),
-            "layer[paint-belowtext]".to_owned(),
-            "text".to_owned(),
-            "text".to_owned(),
-            "quad".to_owned(),
-            "text".to_owned(),
-            "marker".to_owned(),
-            "text".to_owned(),
-            "text".to_owned(),
-            "text".to_owned(),
-            "atom".to_owned(),
-            "layer[paint-abovetext]".to_owned(),
-            "quad".to_owned(),
-            "quad".to_owned(),
-            "quad".to_owned(),
-            "layer[paint-abovecaret]".to_owned(),
+            "layer[quad, quad, block-renderer]",
+            "quad",
+            "quad",
+            "quad",
+            "layer[paint-belowselection]",
+            "quad",
+            "quad",
+            "layer[paint-belowtext]",
+            "text",
+            "text",
+            "quad",
+            "text",
+            "marker",
+            "text",
+            "text",
+            "text",
+            "atom",
+            "layer[paint-abovetext]",
+            "quad",
+            "quad",
+            "quad",
+            "layer[paint-abovecaret]",
         ]
     );
-
     assert_eq!(drawn_quads(&draws), step_quads(&steps));
-}
 
-#[test]
-fn the_parts_decide_whether_the_caret_is_drawn_and_nothing_else_moves() {
-    let log = Log::new();
-    let (_layout, blocks) = every_kind(&log);
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &every_decoration(),
-        &Theme::light(),
-        &typography(),
-    );
-    let with = drive(&steps, &blocks, true, &log);
     let without = drive(&steps, &blocks, false, &log);
     let caret = step_quads(&steps).len() - 1;
-    assert_eq!(drawn_quads(&with).len(), caret + 1);
     assert_eq!(
         drawn_quads(&without),
-        drawn_quads(&with)[..caret],
-        "one quad fewer, and it is the last one: the caret"
+        drawn_quads(&draws)[..caret],
+        "a hidden caret is one quad fewer, the last one, and nothing else moves"
     );
-    let names = |draws: &[Draw]| -> Vec<String> {
+    let unquad = |draws: &[Draw]| -> Vec<String> {
         drawn(draws).into_iter().filter(|n| n != "quad").collect()
     };
-    assert_eq!(names(&without), names(&with));
+    assert_eq!(unquad(&without), unquad(&draws));
 }
 
 #[test]
 fn the_renderers_are_told_which_block_and_which_atom_each_step_is_for() {
     let log = Log::new();
-    let (_layout, blocks) = every_kind(&log);
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &every_decoration(),
-        &Theme::light(),
-        &typography(),
-    );
-    let draws = drive(&steps, &blocks, true, &log);
-    let flat = |draws: &[Draw]| -> Vec<Draw> {
-        draws
-            .iter()
-            .flat_map(|d| match d {
-                Draw::Layer(inner) => inner.clone(),
-                other => vec![other.clone()],
-            })
-            .collect()
-    };
-    let draws = flat(&draws);
+    let (steps, blocks) = every_kind(&log);
+    let draws: Vec<Draw> = drive(&steps, &blocks, true, &log)
+        .into_iter()
+        .flat_map(|d| match d {
+            Draw::Layer(inner) => inner,
+            other => vec![other],
+        })
+        .collect();
     let renderer = draws
         .iter()
         .find_map(|d| match d {
@@ -821,17 +685,12 @@ fn the_renderers_are_told_which_block_and_which_atom_each_step_is_for() {
             _ => None,
         })
         .expect("the claimed block's renderer");
-    assert_eq!(renderer.0, 5);
     let (_, (bx, by), layout) = &blocks[5];
-    assert_eq!(renderer.1, Rect::new(*bx, *by, layout.width, layout.height));
-    let marker = draws
-        .iter()
-        .find_map(|d| match d {
-            Draw::Marker(block) => Some(*block),
-            _ => None,
-        })
-        .expect("the list item's marker");
-    assert_eq!(marker, 3);
+    assert_eq!(
+        renderer,
+        (5, Rect::new(*bx, *by, layout.width, layout.height))
+    );
+    assert!(draws.contains(&Draw::Marker(3)), "the list item's marker");
     let atom = draws
         .iter()
         .find_map(|d| match d {
@@ -848,15 +707,12 @@ fn the_renderers_are_told_which_block_and_which_atom_each_step_is_for() {
 
 struct DrawsNoRules(MonoShaper);
 
-impl proseframe::extension::shaper::Shaper for DrawsNoRules {
-    fn glyph_detail(&self) -> proseframe::extension::shaper::GlyphDetail {
+impl Shaper for DrawsNoRules {
+    fn glyph_detail(&self) -> GlyphDetail {
         self.0.glyph_detail()
     }
 
-    fn shape(
-        &self,
-        request: &proseframe::adapter::front_end::shaper::ShapeRequest<'_>,
-    ) -> proseframe::adapter::front_end::shaper::ShapedText {
+    fn shape(&self, request: &ShapeRequest<'_>) -> ShapedText {
         self.0.shape(request)
     }
 
@@ -865,8 +721,8 @@ impl proseframe::extension::shaper::Shaper for DrawsNoRules {
         text: &str,
         family: Option<&str>,
         font_size: f32,
-        color: proseframe::view::theme::Color,
-    ) -> proseframe::adapter::front_end::shaper::ShapedMarker {
+        color: Color,
+    ) -> ShapedMarker {
         self.0.shape_label(text, family, font_size, color)
     }
 
@@ -888,24 +744,9 @@ fn the_view_draws_the_rules_for_a_shaper_that_does_not() {
     .unwrap();
     doc.take_changes();
 
-    let shaper = DrawsNoRules(SHAPER);
-    let mut layout = DocumentLayout::new(typography());
-    layout.set_width(400.0);
-    layout.sync(&doc);
-    layout.layout_all(&doc, &shaper);
-    let blocks: Vec<Placed> = layout
-        .laid_out_places_in(-1000.0..10_000.0)
-        .into_iter()
-        .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
+    let blocks = lay_out(&doc, &DrawsNoRules(SHAPER), |_| {});
     let theme = Theme::light();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &theme,
-        &typography(),
-    );
-
+    let steps = steps_of(&blocks, &Decorations::default());
     let order = names(&steps);
     let text_at = order.iter().position(|s| s == "text").expect("a text step");
     assert!(
@@ -916,12 +757,9 @@ fn the_view_draws_the_rules_for_a_shaper_that_does_not() {
 
     let quads = step_quads(&steps[text_at + 1..text_at + 3]);
     let (strike, link) = (quads[0], quads[1]);
-    assert_eq!(strike.fill, theme.decoration);
-    assert_eq!(link.fill, theme.link);
-    assert_eq!(strike.rect.width, 60.0);
-    assert_eq!(link.rect.width, 60.0);
-    assert_eq!(strike.rect.height, 1.0);
-    assert_eq!(link.rect.height, 1.0);
+    assert_eq!((strike.fill, link.fill), (theme.decoration, theme.link));
+    assert_eq!((strike.rect.width, link.rect.width), (60.0, 60.0));
+    assert_eq!((strike.rect.height, link.rect.height), (1.0, 1.0));
     let baseline = blocks[0].2.baseline_y(blocks[0].1.1, 0);
     assert!(
         strike.rect.y < baseline,
@@ -932,57 +770,39 @@ fn the_view_draws_the_rules_for_a_shaper_that_does_not() {
         "the underline is below the baseline"
     );
 
-    let mut baked = DocumentLayout::new(typography());
-    baked.set_width(400.0);
-    baked.sync(&doc);
-    baked.layout_all(&doc, &SHAPER);
-    let baked_blocks: Vec<Placed> = baked
-        .laid_out_places_in(-1000.0..10_000.0)
-        .into_iter()
-        .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
-    let baked_steps = paint::steps(
-        &exposed(&baked_blocks),
-        &Decorations::default(),
-        &theme,
-        &typography(),
-    );
+    let (baked, _) = plain_steps(&doc);
     assert!(
-        names(&baked_steps).iter().all(|s| s != "quad"),
+        names(&baked).iter().all(|s| s != "quad"),
         "the shaper draws them: {:?}",
-        names(&baked_steps)
+        names(&baked)
     );
 }
 
 #[derive(Default)]
 struct Calls(RefCell<Vec<&'static str>>);
 
+impl Calls {
+    fn push(&self, call: &'static str) {
+        self.0.borrow_mut().push(call);
+    }
+}
+
 struct MarkingBlockRenderer(Rc<Calls>);
-impl proseframe::extension::BlockRenderer for MarkingBlockRenderer {
-    fn paint(
-        &self,
-        _block: &proseframe::extension::BlockInfo<'_>,
-        _bounds: Rect,
-        _painter: &mut dyn Painter,
-    ) {
-        self.0.0.borrow_mut().push("block-renderer");
+impl BlockRenderer for MarkingBlockRenderer {
+    fn paint(&self, _: &BlockInfo<'_>, _: Rect, _: &mut dyn Painter) {
+        self.0.push("block-renderer");
     }
 }
 
 struct MarkingInlineRenderer(Rc<Calls>);
-impl proseframe::extension::InlineRenderer for MarkingInlineRenderer {
-    fn paint(
-        &self,
-        _atom: &proseframe::extension::AtomInfo<'_>,
-        _bounds: Rect,
-        _painter: &mut dyn Painter,
-    ) {
-        self.0.0.borrow_mut().push("inline-renderer");
+impl InlineRenderer for MarkingInlineRenderer {
+    fn paint(&self, _: &AtomInfo<'_>, _: Rect, _: &mut dyn Painter) {
+        self.0.push("inline-renderer");
     }
 }
 
 struct MarkingExtension(Rc<Calls>);
-impl proseframe::extension::Extension for MarkingExtension {
+impl Extension for MarkingExtension {
     fn slots(&self) -> Vec<Slot> {
         vec![
             Layer::BelowSelection.into(),
@@ -991,19 +811,19 @@ impl proseframe::extension::Extension for MarkingExtension {
         ]
     }
 
-    fn paint(&mut self, slot: Slot, canvas: &mut proseframe::extension::Canvas<'_>) {
+    fn paint(&mut self, slot: Slot, canvas: &mut Canvas<'_>) {
         if slot.layer == Layer::BelowSelection {
             for _ in canvas.annotations_of("comment") {
-                self.0.0.borrow_mut().push("annotation");
+                self.0.push("annotation");
             }
             return;
         }
-        self.0.0.borrow_mut().push("extension");
+        self.0.push("extension");
     }
 }
 
 struct MarkingSlots(Rc<Calls>);
-impl proseframe::extension::Extension for MarkingSlots {
+impl Extension for MarkingSlots {
     fn slots(&self) -> Vec<Slot> {
         let mut slots: Vec<Slot> = (0..3)
             .map(|order| Slot::new(Layer::BelowText, order))
@@ -1012,62 +832,53 @@ impl proseframe::extension::Extension for MarkingSlots {
         slots
     }
 
-    fn paint(&mut self, _slot: Slot, _canvas: &mut proseframe::extension::Canvas<'_>) {
-        self.0.0.borrow_mut().push("slots");
+    fn paint(&mut self, _slot: Slot, _canvas: &mut Canvas<'_>) {
+        self.0.push("slots");
     }
+}
+
+fn marking(calls: &Rc<Calls>) -> Vec<Box<dyn Extension>> {
+    vec![
+        Box::new(MarkingExtension(calls.clone())),
+        Box::new(MarkingSlots(calls.clone())),
+    ]
 }
 
 #[test]
 fn the_paint_dispatches_the_renderers_and_the_extensions_by_itself() {
     let calls = Rc::new(Calls::default());
-    let mut schema = proseframe::model::Schema::builtin();
+    let mut schema = Schema::builtin();
+    schema.add_mark(MarkSpec::flag("date").atomic()).unwrap();
     schema
-        .add_mark(proseframe::model::MarkSpec::flag("date").atomic())
-        .unwrap();
-    schema
-        .add_mark(proseframe::model::MarkSpec::flag("comment").annotated())
+        .add_mark(MarkSpec::flag("comment").annotated())
         .unwrap();
     let mut doc = testing::fresh_with_schema(schema);
     doc.insert(1, "ab").unwrap();
     doc.split_block(doc.len(), BlockType::Blockquote).unwrap();
     doc.insert(doc.len(), "claimed").unwrap();
-    let at = doc.block(0).unwrap().range.start + 2;
     doc.insert_atom(
-        at,
+        doc.block(0).unwrap().range.start + 2,
         "date",
-        &proseframe::model::Payload::new().with("text", "4 April"),
+        &Payload::new().with("text", "4 April"),
     )
     .unwrap();
     doc.take_changes();
 
-    let mut layout = DocumentLayout::new(typography());
-    layout.set_width(400.0);
-    layout.set_block_renderer(
-        proseframe::model::builtin::PARAGRAPH,
-        Rc::new(MarkingBlockRenderer(calls.clone())),
-    );
-    layout.set_inline_renderer("date", Rc::new(MarkingInlineRenderer(calls.clone())));
-    layout.sync(&doc);
-    layout.layout_all(&doc, &SHAPER);
-    let blocks: Vec<Placed> = layout
-        .laid_out_places_in(-1000.0..10_000.0)
-        .into_iter()
-        .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &Theme::light(),
-        &typography(),
-    );
-
-    let annotations = vec![proseframe::extension::frame::MeasuredAnnotation {
-        id: proseframe::model::InstanceId::new("comment"),
+    let blocks = lay_out(&doc, &SHAPER, |layout| {
+        layout.set_block_renderer(
+            builtin::PARAGRAPH,
+            Rc::new(MarkingBlockRenderer(calls.clone())),
+        );
+        layout.set_inline_renderer("date", Rc::new(MarkingInlineRenderer(calls.clone())));
+    });
+    let steps = steps_of(&blocks, &Decorations::default());
+    let annotations = vec![MeasuredAnnotation {
+        id: InstanceId::new("comment"),
         kind: "comment".to_owned(),
-        payload: proseframe::model::Payload::new(),
-        range: proseframe::model::Range::new(1, 3),
-        rows: vec![proseframe::extension::layout::RangeRow {
-            row: proseframe::extension::layout::RowRef { block: 0, row: 0 },
+        payload: Payload::new(),
+        range: Range::new(1, 3),
+        rows: vec![RangeRow {
+            row: RowRef { block: 0, row: 0 },
             line: Rect::new(0.0, 0.0, 20.0, 20.0),
             ink: Rect::new(0.0, 5.0, 20.0, 10.0),
             baseline: 13.0,
@@ -1076,14 +887,10 @@ fn the_paint_dispatches_the_renderers_and_the_extensions_by_itself() {
             font_size: 10.0,
         }],
     }];
-    let mut extensions: Vec<Box<dyn Extension>> = vec![
-        Box::new(MarkingExtension(calls.clone())),
-        Box::new(MarkingSlots(calls.clone())),
-    ];
     draw(
         &steps,
         &blocks,
-        &mut extensions,
+        &mut marking(&calls),
         (&annotations, false),
         &Log::new(),
     );
@@ -1108,58 +915,23 @@ fn the_paint_dispatches_the_renderers_and_the_extensions_by_itself() {
 
 #[test]
 fn an_atom_with_no_renderer_gets_a_chip_and_its_label_drawn_on_the_surface() {
-    let mut schema = proseframe::model::Schema::builtin();
-    schema
-        .add_mark(proseframe::model::MarkSpec::flag("date").atomic())
-        .unwrap();
-    let mut doc = testing::fresh_with_schema(schema);
-    doc.insert(1, "ab").unwrap();
-    let at = doc.block(0).unwrap().range.start + 2;
-    doc.insert_atom(
-        at,
-        "date",
-        &proseframe::model::Payload::new().with("text", "4 April"),
-    )
-    .unwrap();
-    doc.take_changes();
-    let (_, blocks) = laid_out(&doc);
-    let theme = Theme::light();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &theme,
-        &typography(),
-    );
-
+    let doc = with_atom(&[MarkSpec::flag("date").atomic()], false);
+    let (steps, blocks) = plain_steps(&doc);
     let draws = draw(&steps, &blocks, &mut [], (&[], false), &Log::new());
     let quads = drawn_quads(&draws);
     let chip = quads.last().expect("the chip's box");
     assert_eq!(chip.radius, typography().chip.radius);
-    assert_eq!(chip.fill, theme.code_background);
+    assert_eq!(chip.fill, Theme::light().code_background);
     assert_eq!(draws.last(), Some(&Draw::Label("4 April".to_owned())));
 }
 
 fn parts_frame() -> (Vec<Step>, Vec<Placed>) {
-    let doc = paragraphs(&["one two", "three"]);
-    let (_, blocks) = laid_out(&doc);
+    let blocks = laid_out(&paragraphs(&["one two", "three"]));
     let decorations = Decorations {
         selection: vec![Rect::new(0.0, 0.0, 30.0, 20.0)],
         ..Decorations::default()
     };
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &decorations,
-        &Theme::light(),
-        &typography(),
-    );
-    (steps, blocks)
-}
-
-fn marking(calls: &Rc<Calls>) -> Vec<Box<dyn Extension>> {
-    vec![
-        Box::new(MarkingExtension(calls.clone())),
-        Box::new(MarkingSlots(calls.clone())),
-    ]
+    (steps_of(&blocks, &decorations), blocks)
 }
 
 #[test]
@@ -1236,42 +1008,11 @@ fn a_layer_becomes_its_slot_groups_and_the_steps_between_are_the_views() {
 
 #[test]
 fn a_claimed_block_or_an_atom_is_not_the_views_own_drawing() {
-    let calls = Rc::new(Calls::default());
-    let mut schema = proseframe::model::Schema::builtin();
-    schema
-        .add_mark(proseframe::model::MarkSpec::flag("date").atomic())
-        .unwrap();
-    let mut doc = testing::fresh_with_schema(schema);
-    doc.insert(1, "ab").unwrap();
-    let at = doc.block(0).unwrap().range.start + 2;
-    doc.insert_atom(
-        at,
-        "date",
-        &proseframe::model::Payload::new().with("text", "4 April"),
-    )
-    .unwrap();
-    doc.split_block(doc.len(), BlockType::Paragraph).unwrap();
-    doc.insert(doc.len(), "claimed").unwrap();
-    doc.take_changes();
-    let mut layout = DocumentLayout::new(typography());
-    layout.set_width(400.0);
-    layout.set_block_renderer(
-        proseframe::model::builtin::PARAGRAPH,
-        Rc::new(MarkingBlockRenderer(calls.clone())),
-    );
-    layout.sync(&doc);
-    layout.layout_all(&doc, &SHAPER);
-    let blocks: Vec<Placed> = layout
-        .laid_out_places_in(-1000.0..10_000.0)
-        .into_iter()
-        .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &Theme::light(),
-        &typography(),
-    );
+    let doc = with_atom(&[MarkSpec::flag("date").atomic()], true);
+    let blocks = lay_out(&doc, &SHAPER, |layout| {
+        layout.set_block_renderer(builtin::PARAGRAPH, Rc::new(Silent));
+    });
+    let steps = steps_of(&blocks, &Decorations::default());
     let parts = paint::parts(&steps, &[]);
     let own: Vec<bool> = parts.iter().map(|p| p.is_view_own(&steps)).collect();
     assert_eq!(own.first(), Some(&false), "a renderer draws the boxes");
@@ -1288,11 +1029,6 @@ fn a_claimed_block_or_an_atom_is_not_the_views_own_drawing() {
     );
 }
 
-use proseframe::adapter::front_end::paint::TextShadow;
-use proseframe::model::{MarkSpec, Range, Schema};
-use proseframe::view::look::{Ink, Line, Look, Shadow, Stroke, StrokePart};
-use proseframe::view::theme::Color;
-
 const TEAL: Color = Color::rgb(0x00796b);
 const STYLED: &str = "ferry crossing";
 
@@ -1300,28 +1036,15 @@ fn styled(look: Look) -> (Vec<Step>, Rc<BlockLayout>) {
     let mut schema = Schema::builtin();
     schema.add_mark(MarkSpec::flag("styled")).unwrap();
     let text = format!("the {STYLED} to the pier");
-    let mut doc =
-        crate::view::view_rig::docs::document_of(schema, &[(BlockType::Paragraph, text.as_str())]);
+    let mut doc = document_of(schema, &[(BlockType::Paragraph, text.as_str())]);
     doc.set_mark(Range::new(5, 5 + STYLED.len()), &Mark::flag("styled"), true)
         .unwrap();
     doc.take_changes();
-    let mut layout = DocumentLayout::new(typography());
-    layout.set_mark_look("styled", look);
-    layout.set_width(400.0);
-    layout.sync(&doc);
-    layout.layout_all(&doc, &SHAPER);
-    let blocks: Vec<Placed> = layout
-        .laid_out_places_in(-1000.0..10_000.0)
-        .into_iter()
-        .map(|(i, place, l)| (i, (place.x, place.y), l))
-        .collect();
-    let steps = paint::steps(
-        &exposed(&blocks),
-        &Decorations::default(),
-        &Theme::light(),
-        &typography(),
-    );
-    (steps, blocks[0].2.clone())
+    let blocks = lay_out(&doc, &SHAPER, |layout| layout.set_mark_look("styled", look));
+    (
+        steps_of(&blocks, &Decorations::default()),
+        blocks[0].2.clone(),
+    )
 }
 
 fn strokes(block: &BlockLayout) -> Vec<Stroke> {
