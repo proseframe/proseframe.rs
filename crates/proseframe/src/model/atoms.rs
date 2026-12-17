@@ -1,28 +1,6 @@
 //! Inline atoms: indivisible one-character objects in the text (a
 //! citation, a mention, an inline image, a footnote reference).
 //!
-//! An atom is exactly three things, and the schema declares the first:
-//!
-//! 1. one [`SENTINEL`] character (U+FFFC OBJECT REPLACEMENT CHARACTER) in
-//!    the text, so every position, every range, every selection and every
-//!    undo step keeps working unchanged — an atom is one position, like
-//!    any other character;
-//! 2. a mark named `<family>:<id>` covering exactly that
-//!    character, of an instanced family the schema declares
-//!    [`crate::model::MarkSpec::atomic`] (expansion [`crate::model::Expansion::None`],
-//!    so text typed at either edge lands *outside* the atom);
-//! 3. a side object of the same name `<family>:<id>` ([`crate::model::objects`])
-//!    holding its metadata — never a shared per-family registry, which
-//!    two replicas would conflict on (`SCHEMA.md` §10b).
-//!
-//! This is the *same* hybrid range annotations use ([`crate::model::annotations`]):
-//! one mark per instance so concurrent instances never collide, marks
-//! that follow the text through splits, merges and concurrent typing, and
-//! metadata outside the text so an instance whose mark covers nothing is
-//! reported as **dangling** with its metadata intact rather than silently
-//! lost. What atoms add is that the mark covers exactly one sentinel, so
-//! the "range" is a position.
-//!
 //! ```
 //! # #[cfg(feature = "automerge")] {
 //! # use proseframe::model::{Payload, Document, MarkSpec, Schema, builtin, BlockSpec};
@@ -47,23 +25,6 @@
 //! assert_eq!(doc.atom(&id).unwrap().position(), Some(5));
 //! # }
 //! ```
-//!
-//! # Dangling
-//!
-//! Deleting the sentinel (Backspace over it, a paste replacing it, a concurrent edit) leaves the
-//! metadata behind and the atom *dangling*, exactly as an annotation whose mark covers no text is.
-//! Only [`AtomWriter::remove`](crate::document::AtomWriter::remove) takes both away. That is what
-//! lets undo put an atom back whole, and what lets an application decide whether a citation whose
-//! sentinel a co-author deleted should be restored or cleaned up.
-//!
-//! # One entry
-//!
-//! [`crate::document::Edit::insert_atom`] writes the sentinel, the mark and the object
-//! in **one** Automerge change and **one** undo entry, through the
-//! journal primitives in [`crate::model::undo`]; undo takes all three back, and
-//! redo re-creates them with the alias map pointing at the fresh
-//! sentinel and the fresh object, so an older entry that named either
-//! still resolves.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,7 +43,6 @@ use crate::model::range::Range;
 pub const SENTINEL: char = '\u{fffc}';
 
 pub_for_internals_item! {
-    /// [`SENTINEL`] as a string, for `insert`-shaped calls.
     pub const SENTINEL_STR: &str = "\u{fffc}";
 }
 
@@ -128,22 +88,6 @@ impl Atom {
 
 impl Document {
     pub_for_internals_item! {
-        /// Insert an inline atom of `family` at `pos`: the sentinel, its
-        /// mark and its metadata object, as one change and one undo
-        /// entry.
-        ///
-        /// The family must be declared [`crate::model::MarkSpec::atomic`] in the
-        /// document's schema, and `pos` must be a text position of a block
-        /// that holds text (an atom block holds none).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::NotAnAtomFamily`] for a family the schema does not declare,
-        /// [`ModelError::InvalidPosition`] for a position that is not a text position,
-        /// [`ModelError::AtomBlock`] in a block that holds no text,
-        /// [`ModelError::InlineContent`] inside an inline container whose
-        /// content expression does not take the family there, and the
-        /// store's error.
         fn insert_atom(&mut self, pos: usize, family: &str, meta: &Payload) -> Result<InstanceId> {
             self.check_pos(pos)?;
             self.check_text_allowed(pos.saturating_sub(1))?;
@@ -171,14 +115,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Remove an atom: its sentinel (with the mark on it) and its
-        /// metadata object, as one undo entry. A *dangling* atom has no
-        /// sentinel left and only its metadata goes.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownAtom`] for an id with no
-        /// sentinel and no metadata, and the store's error.
         fn remove_atom(&mut self, id: &InstanceId) -> Result<()> {
             let atom = self
                 .atom(id)
@@ -189,15 +125,6 @@ impl Document {
 
     /// Every atom the document holds: those with a metadata object and
     /// those whose sentinel is still marked, dangling ones included.
-    ///
-    /// **In document order**, dangling ones last, so a view can walk them
-    /// beside the text; ties (only possible between dangling atoms) go by
-    /// id, so the order is the same on every replica.
-    ///
-    /// Cheap, and the **batch** answer: the claim the positions come from
-    /// is one pass over the span cache, memoized there until the runs
-    /// change, so asking for all of them costs no more than asking for
-    /// one ([`Contents::atom`](crate::model::Contents::atom)).
     pub fn atoms(&self) -> Vec<Atom> {
         self.atoms_from(&self.cache.atom_ranges())
     }
@@ -223,11 +150,6 @@ impl Document {
 
     /// One atom by id, or `None` when neither its object nor its
     /// sentinel is there.
-    ///
-    /// The claim behind the position is memoized in the span cache and
-    /// this reads one entry of it, so it really is a lookup rather than
-    /// a pass or a copy of every atom's range; [`Contents::atoms`](crate::model::Contents::atoms) is
-    /// still the way to ask about all of them at once.
     pub fn atom(&self, id: &InstanceId) -> Option<Atom> {
         let range = self.cache.atom_range(id);
         let meta = self.atom_meta(id);
@@ -278,18 +200,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Set one metadata key on an atom, as one undo entry. The value may
-        /// be a scalar, a nested map or a list of scalars.
-        ///
-        /// An atom whose sentinel is there but whose metadata object is not
-        /// — only a merge with a replica that removed the object can produce
-        /// that — has the object made first, in the same entry, so a live
-        /// atom is always writable.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownAtom`] for an id with no
-        /// sentinel and no metadata, and the store's error.
         fn set_atom_meta(
             &mut self,
             id: &InstanceId,
@@ -306,13 +216,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Remove one metadata key from an atom. Answers whether it was
-        /// there; an atom with no metadata object at all answers `false`.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownAtom`] for an id with no
-        /// sentinel and no metadata, and the store's error.
         fn remove_atom_meta(&mut self, id: &InstanceId, key: &str) -> Result<bool> {
             if self.atom(id).is_none() {
                 return Err(ModelError::UnknownAtom(id.clone()));

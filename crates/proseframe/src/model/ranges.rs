@@ -1,24 +1,5 @@
 //! Named ranges: a range saved inside the document under a name, with no
 //! look and no marks on the text.
-//!
-//! An application that wants to find a passage again (a note's words, a
-//! correction's words) saves it under a name of its own with
-//! [`crate::document::Edit::save_range`] and reads it back with
-//! [`crate::document::Read::saved_range`]. The range is kept as two cursors in the
-//! side objects ([`crate::model::objects`]), one value per name, so it
-//! travels with the document to every replica and survives a reload.
-//!
-//! Plain edits move it as they move any cursor. Undo, redo, a respelling,
-//! a replace typed over a passage and a block move write some characters
-//! again as new ones; the change that does so also rewrites every saved
-//! range that named the old ones, so a teammate's replica, or this one
-//! after a reload, finds the same characters this replica does. Typing
-//! writes nothing again, and costs nothing here.
-//!
-//! A saved range is an ordinary value to the store: two replicas that
-//! save or rewrite one range at once are settled as any two writes of one
-//! value are. Saving and forgetting a range are edits, undone and redone
-//! like any other.
 
 use crate::store::{At, Cursor, Entry, ObjectId, Scalar};
 
@@ -76,15 +57,6 @@ pub(crate) fn cursor_ids(value: &str) -> impl Iterator<Item = String> {
 
 impl Document {
     pub_for_internals_item! {
-        /// Save `range` inside the document under `name`, replacing what was
-        /// saved under it. It puts no mark on the text and changes nothing
-        /// drawn. One change, undone and redone as any other; saving the
-        /// range a name already holds changes nothing.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidRange`] for a range outside the document,
-        /// [`ModelError::Invariant`] for an empty name, and the store's error.
         fn save_range(&mut self, name: &str, range: impl Into<Range>) -> Result<()> {
             let range = range.into();
             self.check_range(&range)?;
@@ -94,16 +66,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Save the range between two cursors under `name`, as
-        /// [`Self::save_range`] saves one between two positions. For a range
-        /// kept as cursors already: moved from where an application kept it
-        /// before, the same cursors on every replica, or a place whose
-        /// characters were deleted ([`Self::cursor_at_version`]).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] for an empty name, the store's error for
-        /// a cursor it never issued, and the store's error.
         fn save_cursor_range(&mut self, name: &str, start: &Cursor, end: &Cursor) -> Result<()> {
             if name.is_empty() {
                 return Err(ModelError::Invariant("a saved range needs a name".into()));
@@ -123,12 +85,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Forget the range saved under `name`. One change, undone and redone
-        /// as any other; nothing happens when no range is saved under it.
-        ///
-        /// # Errors
-        ///
-        /// The store's error.
         fn forget_range(&mut self, name: &str) -> Result<()> {
             let key = saved_range_key(name);
             let roots: Vec<ObjectId> = self.saved_value(&key).map(|(root, _)| root).collect();

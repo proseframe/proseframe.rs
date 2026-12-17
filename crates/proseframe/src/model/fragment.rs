@@ -1,24 +1,4 @@
 //! Content as a value: blocks, their runs of text, marks and annotations.
-//!
-//! A [`Fragment`] is what a read hands out ([`crate::document::Read::fragment`]),
-//! what code builds ([`Fragment::build`]), what copy and paste carry
-//! ([`crate::engine::ClipboardPayload::fragment`]), what HTML turns into
-//! (`crate::engine::from_html`), and what a new document starts with
-//! ([`crate::document::Initial::content`]).
-//!
-//! **Atoms travel on the run.** An atom's mark covers exactly one
-//! sentinel character and nothing else carries it, so the run holding an
-//! atom is that one character: [`FragmentRun::atom`] says which, and
-//! there are no offsets to keep in step. Writing it makes a *new* atom
-//! with a fresh id and a copy of the metadata.
-//!
-//! **Inline containers travel as their tokens.** A node
-//! ([`crate::model::inline`]) is its two boundary tokens with its content
-//! between them, in the runs as in the model: each token's run is one
-//! sentinel with a [`FragmentToken`] saying which node it bounds, its
-//! role, and the node's attributes. A copy that cuts through a node holds
-//! one of its tokens and not the other, so the fragment is **open** on
-//! that side, as a ProseMirror slice is.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,12 +7,6 @@ use crate::model::{AttrValue, Block, DocumentId, Mark, Payload, TokenRole};
 
 /// An inline atom inside a fragment: what it takes to make the same atom
 /// again somewhere else, with a fresh id.
-///
-/// It sits **on the run** rather than at an offset, because an atom's
-/// mark covers exactly one sentinel and no other character shares it: the
-/// run carrying an atom is always that one character. So a fragment
-/// carries its atoms structurally — nothing to keep in step when text
-/// around them is added or dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FragmentAtom {
     /// The schema's atomic mark family.
@@ -40,11 +14,6 @@ pub struct FragmentAtom {
     /// The instance id the atom had **where it was copied from**, when it
     /// came from a document; `None` for one built from foreign HTML or by
     /// a plugin.
-    ///
-    /// It is information, never identity: a paste always mints a fresh
-    /// id, so two pastes of one copy are two atoms. What it is for is the
-    /// `data-atom-id` in the HTML, so an application can recognize where
-    /// a citation came from.
     pub id: Option<String>,
     /// The metadata to copy onto the new atom.
     pub meta: Payload,
@@ -74,20 +43,13 @@ impl FragmentAtom {
 /// An inline container's boundary token inside a fragment
 /// ([`FragmentRun::token`]): which node it bounds, which of its two
 /// tokens it is, and what the node is.
-///
-/// Both tokens of a node carry the node's type, id and attributes, so a
-/// fragment cut through the node still says what it was on the side it
-/// holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FragmentToken {
     /// The node's type: an inline container family of the schema.
     pub family: String,
     /// The instance id the node had where it was copied from (minted for
     /// one read from HTML that names none). It pairs a fragment's two
-    /// tokens of one node. A paste keeps it when no token of that
-    /// instance stands in the document (a cut and a paste, a paste into
-    /// another document) and gives the pasted node a fresh one when one
-    /// does (a copy and a paste), as for container instances.
+    /// tokens of one node.
     pub id: String,
     /// Which of the node's two tokens this is.
     pub role: TokenRole,
@@ -112,11 +74,6 @@ pub struct FragmentRun {
     pub token: Option<FragmentToken>,
     /// The **range annotations** covering this run, by their fragment id
     /// ([`Fragment::annotations`] says what each one is).
-    ///
-    /// Ids on the run and the payload beside it, exactly as the model
-    /// stores an instance ([`crate::model::instances`]): an annotation
-    /// covers a stretch of runs and there is nothing per-run to say
-    /// about it.
     pub annotations: BTreeSet<String>,
 }
 
@@ -208,11 +165,6 @@ impl FragmentBlock {
 }
 
 /// A range annotation inside a fragment: what it is, not where it is.
-///
-/// Where it is, is on the runs ([`FragmentRun::annotations`]), keyed by
-/// [`Self::id`] — the same split the model makes, and the reason an
-/// annotation needs no offsets to keep in step when the text around it
-/// changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FragmentAnnotation {
     /// The kind: the schema's annotated mark family.
@@ -228,15 +180,7 @@ pub struct FragmentAnnotation {
 
 /// A container instance inside a fragment
 /// ([`crate::model::BlockSpec::instanced`]): which one, and what its
-/// attributes are. The blocks inside it name it in their chains as
-/// `<name>:<id>`; what it holds lives beside the blocks, as an
-/// annotation's payload does.
-///
-/// The id is the one it had where it was copied from. A paste keeps it
-/// when no block of the document names that instance any more (a cut and
-/// a paste, or a paste into another document) and gives the pasted one a
-/// fresh id when one does (a copy and a paste), so a paste never makes
-/// two nodes that are one: TipTap `UniqueID`'s rule.
+/// attributes are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FragmentContainer {
     /// The container's type.
@@ -322,8 +266,6 @@ impl Fragment {
     /// });
     /// assert_eq!(content.blocks.len(), 2);
     /// ```
-    ///
-    /// A fragment built with no block holds one empty paragraph.
     pub fn build(f: impl FnOnce(&mut FragmentBuilder)) -> Fragment {
         let mut builder = FragmentBuilder::default();
         f(&mut builder);
@@ -384,12 +326,6 @@ impl FragmentBuilder {
     /// });
     /// assert_eq!(content.blocks.len(), 4);
     /// ```
-    ///
-    /// Each cell is the blocks it holds, one empty paragraph when it adds
-    /// none. Cells fill a row left to right, around the slots that
-    /// earlier rows' spans cover, as the cells of an HTML table do. The
-    /// table is written as a pasted one is, and under the table
-    /// container of the built-in schema.
     pub fn table(&mut self, build: impl FnOnce(&mut TableBuilder)) -> &mut FragmentBuilder {
         self.tables += 1;
         let mut table = TableBuilder {

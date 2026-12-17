@@ -1,22 +1,4 @@
 //! Places in the text: "this paragraph, so many letters in".
-//!
-//! A [`Place`] names a paragraph by its [`BlockId`] and a count of
-//! characters into that paragraph's text. It stays good while that
-//! paragraph's text is unchanged: through formatting, through a change of
-//! the block's type, and through any change to other paragraphs. Once its
-//! own paragraph's text changes, every use of it is refused with
-//! [`PlaceError::Changed`]; it is never moved somewhere else. A place
-//! cannot name the boundary between two paragraphs, because it is always
-//! inside one paragraph's text.
-//!
-//! A [`TextRange`] is two places in document order. It stays good while
-//! the paragraphs of its two ends are unchanged, whatever happens between
-//! them.
-//!
-//! Reads hand out places ([`BlockRef`], [`RunRef`], `find`), and
-//! [`PlainText`] turns another system's byte, UTF-16 or character offsets
-//! back into ranges. Checking a place reads the document's own block
-//! cache, never the store.
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -297,7 +279,7 @@ impl Document {
     /// [`Self::nth_block`] and [`BlockRef::at`], for code that hands
     /// positions to the reads and providers that still take them
     /// ([`crate::engine::hidden::HiddenRange`],
-    /// [`crate::engine::drawn::DrawnRun`]). Writes take places.
+    /// [`crate::engine::drawn::DrawnRun`]).
     ///
     /// # Errors
     ///
@@ -309,9 +291,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// The place at a flat position: in the paragraph whose text holds
-        /// it, a paragraph's end before the next one's start. For code moving
-        /// from flat positions to places.
         fn place_at(&self, pos: usize) -> Place {
             let index = self.cache.block_index_at(pos.saturating_sub(1));
             let (_, len) = self.cache.block_parts(index);
@@ -321,8 +300,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// The range between two flat positions, as [`Self::place_at`] reads
-        /// each end.
         fn range_at(&self, range: Range) -> TextRange {
             TextRange {
                 start: self.place_at(range.start),
@@ -790,13 +767,6 @@ impl Part {
 /// aligner, a language model, a browser. Paragraphs are separated by one
 /// line break, and an inline atom is one U+FFFC, so every character of
 /// the string is one character of the document or a break.
-///
-/// It remembers the paragraphs it was read from, so the offsets another
-/// system answers in it turn back into ranges ([`Self::range_from_bytes`],
-/// [`Self::range_from_utf16`], [`Self::range_from_chars`]). Such a range
-/// carries what the paragraph was when this was read: once that
-/// paragraph's text changes, the document refuses the range with
-/// [`PlaceError::Changed`].
 #[derive(Clone, Debug)]
 pub struct PlainText {
     text: String,

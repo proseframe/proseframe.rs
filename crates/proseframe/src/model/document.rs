@@ -1,18 +1,5 @@
 //! The document: a [`Store`] plus the caches and bookkeeping that make it
 //! an editor model.
-//!
-//! Layout of the store's document:
-//!
-//! - `id` (string): the [`DocumentId`], written once at creation and shared
-//!   by every replica and every save.
-//! - `content` (text): all text and block markers.
-//! - `meta` (map): free-form document metadata.
-//! - `objects` (map): the side objects ([`crate::model::objects`]).
-//!
-//! Every local edit is one change of the store (see `Document::record` in
-//! `undo.rs`) built from the primitives in [`crate::model::undo`], which keep the
-//! span cache in step as they go. Merges feed the cache the store's patches
-//! (see `patches.rs`). Each records a [`Change`] for the view.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -73,13 +60,6 @@ impl fmt::Display for DocumentId {
 
 /// What one mutation, merge, undo or redo did to the document, for a view
 /// that wants to invalidate only what changed.
-///
-/// The records say what to invalidate, not how many edits there were:
-/// one command can leave more than one (each edit of the document it
-/// makes leaves its own; an undo, its marks restored with its text, is
-/// one transaction and leaves one), and
-/// a reader takes in every record made since it last looked, whoever made
-/// them ([`crate::Document::watch`], [`crate::Document::changed`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     /// The blocks whose content or attributes changed, as a half-open range
@@ -91,13 +71,7 @@ pub struct Change {
     pub structure_changed: bool,
     /// The instances whose marks this change put, took off, moved or
     /// stretched: an annotation's or inline atom's text typed into,
-    /// deleted from, marked or unmarked. Their letters are in `blocks`,
-    /// so a reader keeping one answer per block already sees them; a
-    /// reader keeping an answer per instance, as one drawing an
-    /// annotation's ranges does, reads these again.
-    ///
-    /// A write to an instance's metadata is a write to its side object,
-    /// named in `objects`, not here.
+    /// deleted from, marked or unmarked.
     pub annotations: Touched<InstanceId>,
     /// The side objects ([`crate::model::objects`]) this change wrote, so
     /// a plugin mirroring one table re-reads only the table that moved and
@@ -292,18 +266,12 @@ fn kind_name(kind: Kind) -> &'static str {
 
 impl Document {
     pub_for_internals_item! {
-        /// A fresh document on an in-memory store under the built-in schema:
-        /// a single empty default block (a paragraph) and a new id. The store
-        /// has no history, no replicas and no persistent form
-        /// ([`Self::capabilities`]); it is what a host without a CRDT, and
-        /// every test that needs none, edits.
         fn in_memory() -> Document {
             Document::in_memory_with_schema(Schema::builtin())
         }
     }
 
     pub_for_internals_item! {
-        /// [`Self::in_memory`] under `schema`.
         fn in_memory_with_schema(schema: Schema) -> Document {
             Document::with_store(Box::new(MemoryStore::new()), schema)
                 .expect("a fresh in-memory store takes the document's layout")
@@ -311,21 +279,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// A document on `store`, edited under `schema`.
-        ///
-        /// A store that already holds a document (an `id` at its root) is
-        /// wrapped as it is, with a fresh undo history. A store holding
-        /// nothing (no keys at its root) is given the model's layout first
-        /// (`id`, `content`, `meta`, `objects` and the root block) as one
-        /// committed change, which is what every constructor of a fresh
-        /// document does. A store with keys at its root but no `id`, or
-        /// without the model's `content` and `meta` objects, is refused with
-        /// [`ModelError::Invariant`].
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] for a store whose document does not have the model's layout, and
-        /// the store's error.
         fn with_store(mut store: Box<dyn Store>, schema: Schema) -> Result<Document> {
             if store.keys(&ObjectId::root()).is_empty() {
                 Document::write_layout(store.as_mut(), &schema, DocumentId::new(), &[])?;
@@ -354,22 +307,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// The document a store already holds, read under `schema`, with a
-        /// fresh undo history: how a saved document is opened on any store
-        /// that persists, from that store's own `load`
-        /// (`Document::with_store` would give an empty store a new document;
-        /// this refuses it).
-        ///
-        /// The store's content is read as it is, whichever schema wrote it:
-        /// block and mark types `schema` does not know are kept and read as
-        /// plain ones. A store without the model's `id`, `content` and `meta`
-        /// is refused with [`ModelError::Invariant`]; anything else at its
-        /// root is left alone.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] for a store that holds no document or one without the model's
-        /// layout, and the store's error.
         fn open(store: Box<dyn Store>, schema: Schema) -> Result<Document> {
             Document::wrap(store, Arc::new(schema))
         }
@@ -492,26 +429,11 @@ impl Document {
     }
 
     /// The store this document is kept in, to read from it.
-    ///
-    /// For a host that needs what only its own store can answer, such as
-    /// the history a CRDT keeps of who saw which change. The store is
-    /// [`std::any::Any`], so the host can downcast to the store type it
-    /// chose. Every edit still goes through the document: a write behind
-    /// its back would leave the document's caches out of step.
     pub fn store(&self) -> &dyn Store {
         self.store.as_ref()
     }
 
     pub_for_internals_item! {
-        /// A new replica of this document with its own actor id and an empty
-        /// undo history. It shares the [`DocumentId`].
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Unsupported`] on a store without the `merge`
-        /// capability ([`Self::capabilities`]): a replica is only worth making
-        /// if it can be merged back. Otherwise whatever the store's fork
-        /// answers.
         fn fork(&mut self) -> Result<Document> {
             if !self.store.capabilities().merge {
                 return Err(ModelError::Unsupported(
@@ -526,22 +448,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// An independent copy of this replica **with its undo history**, for
-        /// trying an edit and throwing the result away: what
-        /// `crate::engine::Editor::can` runs a command against when the
-        /// command has no dry answer of its own.
-        ///
-        /// Unlike [`Self::fork`] it keeps the undo and redo stacks, the
-        /// recorded selection and the store settings, so the copy answers
-        /// every question the original would; and it copies the caches
-        /// instead of re-reading the document from the store, which is most
-        /// of what a fork costs. It still copies every op, so it is linear in
-        /// the document's size.
-        ///
-        /// The copy gets a fresh actor id, as a fork does, so an edit made on
-        /// it can never be mistaken for one made here. It is not meant to be
-        /// merged back; nothing stops that, but its undo history would then
-        /// describe edits this replica never made.
         #[must_use]
         fn scratch_copy(&self) -> Document {
             Document {
@@ -590,47 +496,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Pull every change `other` has that this replica lacks. Both must be
-        /// replicas of the same document: another document is
-        /// [`ModelError::DocumentMismatch`], and one with the same id but a
-        /// history of its own (a [`Document::copy_to`] copy, or a document
-        /// another copy of the same one made) is the store's
-        /// [`StoreError::Mismatch`](crate::store::StoreError::Mismatch), as
-        /// [`ModelError::Store`]. The store must have the `merge` capability
-        /// ([`ModelError::Unsupported`] otherwise).
-        ///
-        /// Two replicas' edits can merge into a shape no single edit makes:
-        /// text inside a rule, a block naming a table the other replica
-        /// deleted, a table cut in two by a block or by another table, a
-        /// parent chain naming a list item that no longer owns it, or (from a
-        /// writer other than this model) text before the first block marker.
-        /// The merge is
-        /// followed by the repair of each (`model::repair` says what each
-        /// becomes), written as a change of its own that is not on the undo
-        /// history: Undo still undoes this replica's last edit. Replicas that
-        /// repair the same merge write the same repair, except that one that
-        /// gives text a block of its own (in front of the document, or after
-        /// a rule) adds a block per replica, so one empty paragraph more can
-        /// be left there.
-        ///
-        /// The repair is a change of this replica's own, written after the
-        /// merge as an edit is, and other replicas need it as they need an
-        /// edit: every later edit here builds on it. A host that hands on what
-        /// changed since a version ([`Self::save_since`]) keeps
-        /// [`Self::merged_version`] after a merge as what it has handed on, not
-        /// [`Self::version`], which already holds the repair.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::DocumentMismatch`] and the store's `Mismatch` as above,
-        /// [`ModelError::Unsupported`] on a store without the `merge` capability.
-        /// A store that refuses the write giving text before the first block
-        /// marker a block of its own answers its refusal, and the changes stay
-        /// taken: the document then reads the store with that text in a block
-        /// of the default type, the block its next merge or edit writes, so a
-        /// position or cursor read meanwhile means the same place once the
-        /// block is written. An edit or undo that cannot write it answers the
-        /// same refusal and writes nothing.
         fn merge(&mut self, other: &mut Document) -> Result<()> {
             if other.id != self.id {
                 return Err(ModelError::DocumentMismatch {
@@ -663,22 +528,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// The changes committed since `version` (one [`Self::version`]
-        /// answered), in the store's persistent form: what a replica that
-        /// holds `version` lacks of this one. For a host that keeps the
-        /// document's changes somewhere else too (a local database, a sync
-        /// service) and hands on only what each edit added, rather than a
-        /// whole [`Self::save`] each time. Empty when nothing was committed
-        /// since. The other side takes them in with [`Self::merge_saved`], or
-        /// with its own store's call for its kind of bytes (Automerge's
-        /// `load_incremental`).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Unsupported`] on a store without the `persist`
-        /// capability, or one that cannot say what changed
-        /// ([`PersistentStore::save_since`](crate::adapter::store::PersistentStore::save_since)); the store's `InvalidData` for a version it
-        /// did not hand out.
         fn save_since(&mut self, version: &Version) -> Result<Vec<u8>> {
             self.refuse_beside_the_queue()?;
             if !self.store.capabilities().persist {
@@ -691,29 +540,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Take in changes another replica of this document saved
-        /// ([`Self::save_since`], or a whole [`Self::save`]), as [`Self::merge`]
-        /// takes a replica's: the caches follow what the changes did, the
-        /// change records name what they touched ([`Self::changes_since`]), and
-        /// the shapes only concurrent edits make are repaired the same way. A
-        /// change already held changes nothing; one whose dependencies have not
-        /// arrived waits in the store until they do. Undo still undoes this
-        /// replica's last edit. The repair is a change of this replica's own to
-        /// hand on: keep [`Self::merged_version`] afterward, as for
-        /// [`Self::merge`].
-        ///
-        /// The bytes must be changes of this document: a store cannot always
-        /// tell another document's changes from this one's, as
-        /// [`Self::merge`] checks a replica's identity.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Unsupported`] on a store without the `merge`
-        /// capability, or one that cannot take saved changes
-        /// ([`ReplicatedStore::merge_saved`](crate::adapter::store::ReplicatedStore::merge_saved)); the store's `InvalidData` for bytes it
-        /// refuses. The Automerge store keeps what chunks it can read and
-        /// drops the rest, so bytes that are no changes at all change nothing.
-        /// A refused repair as for [`Self::merge`].
         fn merge_saved(&mut self, bytes: &[u8]) -> Result<()> {
             self.refuse_beside_the_queue()?;
             if !self.store.capabilities().merge {
@@ -726,21 +552,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// A copy of this document's store, to take saved changes in on another
-        /// thread ([`Detached::merge_saved`]) and put back with
-        /// [`Self::attach_merged`]. For an editor whose thread must not wait on
-        /// a slow merge (Automerge applies changes in time that grows with the
-        /// document): only taking the copy and putting it back run here. The
-        /// open transaction is committed first.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Unsupported`] on a store without the `merge`
-        /// capability, or one that cannot detach a copy ([`BackgroundMergeStore::detach`]):
-        /// merge here with [`Self::merge_saved`] instead.
-        ///
-        /// [`Detached::merge_saved`]: crate::store::Detached::merge_saved
-        /// [`BackgroundMergeStore::detach`]: crate::adapter::store::BackgroundMergeStore::detach
         fn detach_for_merge(&mut self) -> Result<Box<dyn crate::store::Detached>> {
             self.refuse_beside_the_queue()?;
             if !self.store.capabilities().merge {
@@ -753,26 +564,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Put back a copy [`Self::detach_for_merge`] made, with the changes
-        /// merged into it since, as [`Self::merge_saved`] takes changes: the
-        /// caches follow what they did, the change records name what they
-        /// touched ([`Self::changes_since`]), and the shapes only concurrent
-        /// edits make are repaired. Undo still undoes this replica's last edit.
-        /// The repair is a change of this replica's own to hand on: keep
-        /// [`Self::merged_version`] afterward, as for [`Self::merge`].
-        ///
-        /// `Ok(false)`, and nothing taken, when this document changed since the
-        /// copy was made (an edit came between): detach a new copy and merge
-        /// into that. Changes this document took in meanwhile that still wait
-        /// for their dependencies are not lost: the Automerge store hands them
-        /// to the copy as it puts the copy back. The same holds for those another
-        /// copy took in and was put back with first.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Unsupported`] as for [`Self::detach_for_merge`]; the
-        /// store's `Mismatch` for a copy of another store. A refused repair as
-        /// for [`Self::merge`].
         fn attach_merged(&mut self, merged: Box<dyn crate::store::Detached>) -> Result<bool> {
             self.refuse_beside_the_queue()?;
             if !self.store.capabilities().merge {
@@ -791,12 +582,7 @@ impl Document {
     /// The version the last merge reached before this replica wrote
     /// anything after it: every change that merge took in, and every change
     /// this replica had made before it, but none of the repair
-    /// `Self::merge` writes. What a host that hands on changes with
-    /// `Self::save_since` keeps as handed on after a merge (when it had
-    /// handed on everything before it), so that its next `save_since`
-    /// carries the repair and every edit after it. `None` until a merge
-    /// (`Self::merge`, `Self::merge_saved`, `Self::attach_merged`)
-    /// takes changes in; a merge the store refuses leaves it as it was.
+    /// `Self::merge` writes.
     pub fn merged_version(&self) -> Option<Version> {
         self.merged_version.clone()
     }
@@ -909,21 +695,12 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Record the splices of the text this document's edits make (`on`),
-        /// or stop: each insertion and deletion of text, and a block marker as
-        /// a line break (`\n`), in positions counted after the root marker,
-        /// so position 1 of the document is position 0 of what it records. An
-        /// edit that fails is rolled back out of the record with the rest of
-        /// it. What a bound field's editor hands the document it is bound to
-        /// (`crate::engine::Editor::take_splices`).
         fn record_splices(&mut self, on: bool) {
             self.splices = on.then(SpliceLog::default);
         }
     }
 
     pub_for_internals_item! {
-        /// The splices recorded since the last call ([`Self::record_splices`]),
-        /// oldest first; empty when nothing is recorded.
         fn take_recorded_splices(&mut self) -> Vec<crate::model::fields::Splice> {
             match &mut self.splices {
                 Some(log) => {
@@ -1114,9 +891,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// The store's current version (commits any open transaction; the
-        /// model never leaves one open). Two versions are equal exactly when
-        /// nothing was committed between them.
         fn version(&mut self) -> Version {
             let version = self.store.version();
             self.note_store_commit();
@@ -1131,14 +905,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// The whole document in the store's persistent form. Undo history,
-        /// the selection and the expansion configuration are not included.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Unsupported`] on a store without the `persist`
-        /// capability ([`Self::capabilities`]); otherwise whatever the store's
-        /// save answers.
         fn save(&mut self) -> Result<Vec<u8>> {
             if !self.store.capabilities().persist {
                 return Err(ModelError::Unsupported(
@@ -1150,43 +916,24 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Set the model's idea of "now", in milliseconds: the time of the
-        /// next change, which undo grouping compares with the time of the one
-        /// before (`tr.time`, which ProseMirror takes from `Date.now()`).
-        /// Nothing advances it but this call, so a host keeps it at
-        /// wall-clock time.
         fn set_time_ms(&mut self, now_ms: u64) {
             self.now_ms = now_ms;
         }
     }
 
     pub_for_internals_item! {
-        /// Set how long after the last change a new one still joins its undo
-        /// entry: prosemirror-history's `newGroupDelay`, 500 ms by default
-        /// (TipTap's `UndoRedo` passes the same). A change that does not
-        /// touch the last one starts a new entry however soon it comes.
         fn set_group_window_ms(&mut self, window_ms: u64) {
             self.group_window_ms = window_ms;
         }
     }
 
     pub_for_internals_item! {
-        /// Set how many undo entries the history keeps: prosemirror-history's
-        /// `depth`, 100 by default. The oldest are dropped once there are
-        /// more than twenty too many, as there.
         fn set_history_depth(&mut self, depth: usize) {
             self.history_depth = depth;
         }
     }
 
     pub_for_internals_item! {
-        /// The changes recorded since the last call, oldest first.
-        ///
-        /// Taking them does not hide them from a reader that keeps its own
-        /// place ([`Self::changes_since`]): the engine takes every command's
-        /// for its outcome, and the view still sees them. Proseframe 0.3 reads
-        /// changes through [`crate::Document::watch`] and
-        /// [`crate::Document::changed`], by block id.
         fn take_changes(&mut self) -> Vec<Change> {
             let from = (self.changes_taken - self.changes_first) as usize;
             let taken = self.changes[from..].to_vec();
@@ -1203,8 +950,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// The place after every change recorded so far: what
-        /// [`Self::changes_since`] reads on from.
         fn change_mark(&self) -> ChangeMark {
             ChangeMark {
                 log: self.change_log,
@@ -1214,31 +959,13 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Every change recorded after `mark`, oldest first, whoever took them
-        /// ([`Self::take_changes`]): an edit through the engine, a direct one, a
-        /// merge, an undo.
-        ///
-        /// `None` when they can no longer be told: `mark` was taken on another
-        /// document, or so long ago that the records after it are gone (the
-        /// last 1024 taken are kept). A reader then starts over from what the
-        /// document holds.
         fn changes_since(&self, mark: ChangeMark) -> Option<&[Change]> {
             let from = self.record_index(mark)?;
             self.changes.get(from..)
         }
     }
 
-    /// Which state the document is in. Two stamps are equal only when
-    /// they were read from the same document with nothing written between
-    /// them: an edit, a merge that brought anything in, an undo, a write
-    /// to a side object or to the metadata each change it, and reading
-    /// never does. A copy, a fork and a document loaded again are other
-    /// documents, with stamps of their own.
-    ///
-    /// For a reader that keeps an answer and asks whether it still holds.
-    /// A reader that follows what changed, block by block, keeps a
-    /// [`BlockCache`](crate::engine::block_cache::BlockCache) instead, or
-    /// reads the handle's change feed ([`crate::Document::watch`]).
+    /// Which state the document is in.
     pub fn stamp(&self) -> Stamp {
         let mark = self.change_mark();
         Stamp {
@@ -1364,13 +1091,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Set `key` in the `meta` map to `value`: a string or another
-        /// scalar, or a whole map or list of them, which replaces what was
-        /// there. Not undoable.
-        ///
-        /// # Errors
-        ///
-        /// The store's error.
         fn set_meta(&mut self, key: &str, value: impl Into<Value>) -> Result<()> {
             let value = value.into();
             let held = matches!(
@@ -1426,16 +1146,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert text at `pos`, as one change for undo (grouped with the
-        /// changes around it by [`crate::model::undo`]'s rule).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidPosition`] for position 0 or one past the end,
-        /// [`ModelError::AtomBlock`] in a block that holds no text,
-        /// [`ModelError::InlineContent`] inside an inline container whose
-        /// content expression takes no text there
-        /// ([`crate::model::inline`], "Content"), and the store's error.
         fn insert(&mut self, pos: usize, s: &str) -> Result<()> {
             self.check_pos(pos)?;
             let n = s.chars().count();
@@ -1449,19 +1159,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Delete `range`. A range that covers block markers removes them too
-        /// (joining blocks); the root marker at 0 can never be covered. A
-        /// join that would put the text after the range into a block whose
-        /// type holds none is refused with [`ModelError::AtomBlock`].
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidRange`] for an empty range, one past the end or one starting on the
-        /// root marker, [`ModelError::AtomBlock`] as above,
-        /// [`ModelError::InlineContent`] for a deletion that would leave an
-        /// inline container's content refused by its expression (what
-        /// [`Self::fit_inline_deletion`] widens, or refuses), and the store's
-        /// error.
         fn delete(&mut self, range: impl Into<Range>) -> Result<()> {
             let range = range.into();
             self.check_range(&range)?;
@@ -1475,19 +1172,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Replace `range` with `s` as one change, refused as
-        /// [`Self::delete`] and [`Self::insert`] refuse.
-        ///
-        /// The first character of `s` stands for the range's first character
-        /// of text: a cursor on that one moves to it,
-        /// so a passage that started on a word typed over still starts there.
-        /// A cursor on any later character of the range falls to the
-        /// character after the new text, as on any deleted character. Every
-        /// store answers alike.
-        ///
-        /// # Errors
-        ///
-        /// As [`Self::delete`] and [`Self::insert`].
         fn replace(&mut self, range: impl Into<Range>, s: &str) -> Result<()> {
             let range = range.into();
             self.check_range(&range)?;

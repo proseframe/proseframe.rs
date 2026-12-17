@@ -2,63 +2,6 @@
 //! which order ([`crate::model::InlineSpec::content`]). A port of the
 //! inline subset of prosemirror-model's `ContentMatch`
 //! (`src/content.ts`).
-//!
-//! An expression names child **types** and combines them:
-//!
-//! | syntax | meaning |
-//! |---|---|
-//! | `a b` | `a`, then `b` |
-//! | `a \| b` | `a` or `b` |
-//! | `a*`, `a+`, `a?` | any number, one or more, at most one |
-//! | `a{2}`, `a{2,4}`, `a{2,}` | exactly two, two to four, two or more |
-//! | `(a b)+` | a group of the above |
-//!
-//! A child type is one of:
-//!
-//! - `text`: a stretch of text. Text under different marks is still one
-//!   stretch, and so is text on both sides of a token a merge left
-//!   unpaired: the flat model has no text nodes to count, so `text`
-//!   matches the text between two other children however it is
-//!   formatted;
-//! - `hard-break`: a line break (`\n`) outside a code block;
-//! - an inline atom family ([`crate::model::MarkSpec::atomic`]);
-//! - an inline container type ([`crate::model::Schema::add_inline`]).
-//!
-//! A name that is no type names a **group**: every type that declares it
-//! ([`crate::model::InlineSpec::group`],
-//! [`crate::model::MarkSpec::group`]). `text` and `hard-break` are in the
-//! group `inline`, as prosemirror-schema-basic puts them. A type and a
-//! group of one name: the name is the type, as in ProseMirror.
-//!
-//! A footnote whose text is inline is `text*`. A group of references
-//! whose members each start with a reference atom is
-//! `(text* member)+`, with `member` being `reference text*`: text
-//! before a member is the group's, text after one is the member's.
-//!
-//! # Checked when the type is declared
-//!
-//! [`crate::model::Schema::add_inline`] refuses an expression that names
-//! a type or group the schema does not have yet (the type being declared
-//! may name itself, and a group it joins), and one with a **required
-//! position only text or types with a required attribute can fill**
-//! (`text`, `text+`, `(text | needs-attr)+`): ProseMirror's
-//! `checkForDeadEnds`, which keeps the content of every node possible
-//! to make from nothing. So a type is declared after the types it names,
-//! and two types that hold each other do it through a group they both
-//! join.
-//!
-//! # Departures from ProseMirror
-//!
-//! - Names may hold `-` (`ref-group`), as this crate's type names do;
-//!   ProseMirror's tokenizer splits a name at it.
-//! - Only inline types: a block type is no child type here.
-//! - Names resolve when matched, not when parsed, so a group a later
-//!   declaration joins matches it too. The schema's own check
-//!   ([`crate::model::Schema::add_inline`]) is against the schema as it
-//!   stands when the type is declared.
-//! - There is no filling (`fillBefore`, `createAndFill`): a local edit
-//!   whose result the expression refuses is refused
-//!   ([`crate::model::inline`], "Content").
 
 use std::fmt;
 
@@ -67,12 +10,6 @@ pub(crate) const HARD_BREAK: &str = "hard-break";
 pub(crate) const INLINE: &str = "inline";
 
 /// A parsed content expression ([module docs](self)).
-///
-/// Built by [`ContentExpr::parse`], which checks the syntax only; the
-/// names are checked against a schema by
-/// [`crate::model::Schema::add_inline`] and
-/// `Schema::parse_content`, and resolved when matched
-/// ([`ContentMatch`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentExpr {
     source: String,

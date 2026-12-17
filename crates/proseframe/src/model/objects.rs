@@ -1,19 +1,6 @@
 //! Side objects: named structures beside the text, for what a document
 //! carries that is not a run of characters.
 //!
-//! The text and its marks answer "what does this document say". A table
-//! has to say more: which rows it has, in what order, and which columns —
-//! an ordering that two people may extend at once and that has to merge
-//! the way a CRDT merges a list, not the way last-writer-wins merges a
-//! string. Inline atoms and generalized annotations need the same:
-//! metadata hanging off an identifier, nested, some of it ordered.
-//!
-//! So the document has a root-level `objects` map, made in the same first
-//! change as `content` and `meta`. Each key is a named object holding
-//! a map of scalars ([`crate::model::AttrValue`]), nested maps and **lists**
-//! of scalars. Everything is addressed by a *path*, the object's
-//! name followed by the keys down to the value:
-//!
 //! ```
 //! # #[cfg(feature = "automerge")] {
 //! # use proseframe::model::Document;
@@ -30,42 +17,6 @@
 //! assert_eq!(doc.list(&["table-1", "rows"]).unwrap().len(), 2);
 //! # }
 //! ```
-//!
-//! Every operation here is one change and one undo entry, and
-//! goes through the journal in [`crate::model::undo`] like every other mutation:
-//! a list insert captures the new element's identity, a list delete
-//! captures both of its neighbors, so undo puts the element back in front
-//! of the same one it preceded (or, when another replica removed that one
-//! too, just after the one it followed) and an element another replica
-//! removed concurrently is skipped rather than taking a neighbor with
-//! it. Several writes inside one [`crate::Document::edit`] fold into one
-//! entry.
-//!
-//! Concurrent list inserts merge as the store's lists do: two replicas that
-//! each append a row end up with both rows, in a consistent order, with no
-//! rewriting on either side.
-//!
-//! # Naming
-//!
-//! **An object is named by a unique id** — `table:<id>`, `citation:<id>`, one name per thing — and
-//! never by a shared per-kind registry that whichever replica needs it first creates. Two replicas
-//! that [`ObjectWriter::create`](crate::document::ObjectWriter::create) one name concurrently leave
-//! the store holding both maps as a conflict on that key, and a read of the whole object answers
-//! one of them; unique ids merge as separate keys and nothing is lost. The same reasoning made the
-//! root `objects` map part of a document's first change rather than of its first write: replicas
-//! forked from a fresh document cannot race for the key.
-//!
-//! A document written before that change has no root until someone writes
-//! one, so two of its replicas still can. For those, every map under the
-//! key is read (`get_all`), the winner first, and reads are answered from
-//! all of them, while writes go into the winner. So an object one replica created
-//! before a merge never becomes invisible after it.
-//!
-//! A change says what moved here: [`crate::model::Change::objects`] names
-//! the side objects it wrote, and [`crate::model::Change::annotations`]
-//! the instances whose marks it moved. Either answers
-//! [`crate::model::Touched::Unknown`] when the document was read again
-//! whole and the names are not known.
 
 use std::collections::BTreeMap;
 
@@ -199,9 +150,6 @@ impl Document {
 
     /// Everything at a path: a scalar, a nested map (whole) or a list.
     /// `None` when the path does not resolve.
-    ///
-    /// The path is the object's name followed by the keys down to the
-    /// value; `&["table-1"]` is the whole object.
     pub fn object_get(&self, path: &[&str]) -> Option<ObjectValue> {
         let (owner, last) = self.resolve_path(path)?;
         self.value_at(&owner, last)
@@ -223,12 +171,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Create an empty side object. Refused when the name is taken, so a
-        /// caller never silently replaces someone else's.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the name is taken, and the store's error.
         fn create_object(&mut self, name: &str) -> Result<()> {
             if self.has_object(name) {
                 return Err(ModelError::Invariant(format!(
@@ -240,12 +182,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Remove a side object and everything under it. Returns whether it
-        /// was there.
-        ///
-        /// # Errors
-        ///
-        /// The store's error.
         fn remove_object(&mut self, name: &str) -> Result<bool> {
             if !self.has_object(name) {
                 return Ok(false);
@@ -262,55 +198,24 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Put a scalar at a path, replacing whatever was there.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn object_put(&mut self, path: &[&str], value: impl Into<AttrValue>) -> Result<()> {
             self.write_path(path, &Value::Scalar(value.into().to_scalar()))
         }
     }
 
     pub_for_internals_item! {
-        /// Put an empty nested map at a path, replacing whatever was there.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn object_put_map(&mut self, path: &[&str]) -> Result<()> {
             self.write_path(path, &Value::empty_map())
         }
     }
 
     pub_for_internals_item! {
-        /// Put an empty list at a path, replacing whatever was there.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn object_put_list(&mut self, path: &[&str]) -> Result<()> {
             self.write_path(path, &Value::empty_list())
         }
     }
 
     pub_for_internals_item! {
-        /// Put a whole [`ObjectValue`] at a path, replacing whatever was
-        /// there: a scalar directly, a nested map or a list built key by key
-        /// (and element by element) so every write goes through the journal
-        /// and the whole thing is one undo entry.
-        ///
-        /// A list holds scalars only, as everywhere in this module; a
-        /// non-scalar inside one is skipped. A [`ObjectValue::Text`] is a
-        /// fresh field text ([`ObjectWriter::put_text`](crate::document::ObjectWriter::put_text)).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn object_set(&mut self, path: &[&str], value: &ObjectValue) -> Result<()> {
             if let ObjectValue::Scalar(v) = value {
                 return self.object_put(path, v.clone());
@@ -358,12 +263,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Delete a key from a side object. Returns whether it was there.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn object_delete(&mut self, path: &[&str]) -> Result<bool> {
             let (owner, key) = self.writable(path)?;
             if self.store.get(&owner, At::Key(key.as_str())).is_none() {
@@ -379,13 +278,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert a scalar into the list at a path. An index past the end
-        /// appends.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn list_insert(
             &mut self,
             path: &[&str],
@@ -400,25 +292,12 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Append a scalar to the list at a path.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn list_push(&mut self, path: &[&str], value: impl Into<AttrValue>) -> Result<()> {
             self.list_insert(path, usize::MAX, value)
         }
     }
 
     pub_for_internals_item! {
-        /// Delete one element of the list at a path. Returns whether there
-        /// was one.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead
-        /// to a map (or, for the list calls, a list), and the store's error.
         fn list_delete(&mut self, path: &[&str], index: usize) -> Result<bool> {
             let list = self.list_id(path)?;
             if index >= self.store.list_ids(&list).len() {

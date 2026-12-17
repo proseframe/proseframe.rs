@@ -1,31 +1,5 @@
 //! The schema: which block types and mark types a document may hold and
 //! how each behaves.
-//!
-//! The storage layer is open by construction: an Automerge block marker is
-//! a map and a mark is a name plus a value. A [`Schema`] is what makes that
-//! openness usable. It holds one [`BlockSpec`] per block type name and one
-//! [`MarkSpec`] per mark name, and every behavior an editor engine used to
-//! hard-code per kind (what Enter creates, what Backspace at the start
-//! does, whether input rules run, how list numbering works, which
-//! attributes are legal) is a property of the spec, so a user-defined
-//! type is a first-class citizen: the engine asks the spec, never a name.
-//!
-//! [`Schema::builtin`] is the schema every document uses unless given
-//! another: paragraph, heading, blockquote, the table container, code
-//! block, the two list items, the two block atoms (`horizontal-rule` and
-//! `image`), and the marks bold, italic, underline, strikethrough, code
-//! and link. It declares no instanced families: an app adds its own
-//! inline atoms ([`MarkSpec::atomic`]) and annotation kinds
-//! ([`MarkSpec::annotated`]) with [`Schema::add_mark`], and its inline
-//! containers ([`InlineSpec`]) with [`Schema::add_inline`].
-//!
-//! Block markers follow the convention the Automerge ProseMirror bridge uses, so a
-//! document is readable by the web tooling: the marker map holds `type`
-//! (a string), `parents` (a list of container type names, outermost
-//! first) and `attrs` (a map). Nesting is the parent chain: a list item
-//! inside a quotation is `type: "unordered-list-item", parents:
-//! ["blockquote"]`; a nested list is an item whose parents name the items
-//! above it. See `SCHEMA.md` for the on-disk shapes, old and new.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,10 +30,6 @@ macro_rules! setters {
 }
 
 /// A scalar attribute value on a block marker or a mark.
-///
-/// Automerge can store more scalar kinds (floats, bytes, counters); the
-/// model reads those back as `None` and never writes them. Add a variant
-/// here when a schema needs one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AttrValue {
     /// A string.
@@ -74,13 +44,6 @@ impl AttrValue {
     /// The scalar a piece of text with **no declared kind** stands for:
     /// `true`/`false` a boolean, an optionally signed run of digits an
     /// integer, everything else a string.
-    ///
-    /// The one guess. An atom's metadata declares no attribute specs to
-    /// read a value back through, so the HTML codec, the keystroke-script
-    /// grammar's `key=value` words and a command's arguments all have to
-    /// make it — and they made it three times, each subtly its own.
-    /// A value that *does* have a declared kind is read through it
-    /// instead ([`AttrKind`]).
     pub fn guess(text: &str) -> AttrValue {
         match text {
             "true" => AttrValue::Bool(true),
@@ -193,19 +156,7 @@ pub enum AttrKind {
     Enum(Vec<String>),
     /// A string that merges **character by character**: two people
     /// typing in it at once both keep their characters, as in the body
-    /// text, where a [`AttrKind::Str`] keeps one person's whole value. Its
-    /// value is a field text of the instance's side object
-    /// ([`crate::model::fields`]), made with the side object and edited by
-    /// splices ([`crate::document::Edit::edit_text_attr`]); a write of a
-    /// whole string becomes the smallest splice that makes it. Undo groups
-    /// typing in it as typing anywhere.
-    ///
-    /// Only on an [instanced](BlockSpec::instanced) container, and only on
-    /// a store with the
-    /// [`field_texts`](crate::store::Capabilities::field_texts) capability.
-    /// It is never missing: one left out of a new instance's attributes
-    /// starts at its default, or empty. [`AttrSpec::single_line`] and
-    /// [`AttrSpec::max_len`] bound it.
+    /// text, where a [`AttrKind::Str`] keeps one person's whole value.
     Text,
 }
 
@@ -362,9 +313,7 @@ pub enum BlockContent {
     Atom,
     /// Only other blocks, through their `parents` chain (a blockquote, a
     /// table). A container never has a marker of its own: it is the run
-    /// of blocks whose chains name it. An [instanced](BlockSpec::instanced)
-    /// one is named with its id (`aside:7f3c`), which is what tells two
-    /// adjacent ones apart, and keeps its attributes in a side object.
+    /// of blocks whose chains name it.
     Container,
 }
 
@@ -391,16 +340,6 @@ pub enum EnterOnEmpty {
 }
 
 /// What Backspace does at the start of a block's text.
-///
-/// The engine's Backspace at a block's start is TipTap's chain (the list
-/// keymap, the code block, the blockquote, the core keymap's
-/// `clearNodes` step, then ProseMirror's `joinBackward` and
-/// `selectNodeBackward`); this is the one thing a block type adds to it:
-/// whether the list keymap's Backspace treats the block as a list item
-/// whose start lifts it out of the list (`Lift`), or leaves it to the
-/// chain (`Join`). There is no "lift when empty" rule any more: an
-/// empty block at its start is joined into the block before, as the
-/// references join it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackspaceAtStart {
     /// Lift the block: drop its innermost parent, or become the default
@@ -429,10 +368,7 @@ pub struct BlockSpec {
     /// Text, atom or container.
     pub content: BlockContent,
     /// The attributes stored in the marker's `attrs`; keys not listed here
-    /// are refused on write. On an [instanced](Self::instanced) container
-    /// they are the **container's** attributes, kept in its side object
-    /// ([`crate::model::containers`]); a container that is not instanced
-    /// has nowhere to keep any and declares none.
+    /// are refused on write.
     pub attrs: Vec<AttrSpec>,
     /// Whether this type may appear in another block's `parents`.
     /// Containers always may; a text block may too (a list item holds text
@@ -452,13 +388,7 @@ pub struct BlockSpec {
     /// Whether those prefix rules may fire in a block *inside* this one:
     /// a container's answer for the blocks it holds. True by default, so
     /// `- ` at the start of a quoted paragraph gives a quoted bullet, as
-    /// TipTap does. A container that holds text a prefix must not
-    /// reshape (a rendered embed, a table cell that is not a document)
-    /// sets it false, and then a prefix typed inside it stays text.
-    ///
-    /// Only *containers* in the chain are asked. A list item's own
-    /// nesting never blocks a rule, so an item keeps taking `# ` and
-    /// `1. ` however deep it is.
+    /// TipTap does.
     pub rules_inside: bool,
     /// Code-like: the text is preformatted, mark and typography input rules
     /// are off, Shift-Enter leaves the block, and a view uses a monospace
@@ -468,28 +398,12 @@ pub struct BlockSpec {
     /// ([`crate::model::tables`]), so they carry the cell attributes (`table`,
     /// `row`, `col`, `rowspan`, `colspan`, `header`) that no block type
     /// declares and the schema validates itself.
-    ///
-    /// A schema may name its table container whatever it likes; the
-    /// built-in one is [`builtin::TABLE`]. Nothing else in the model
-    /// keys off the *name*.
     pub table: bool,
     /// Only on a container: every container of this type is an
-    /// **instance**, a thing with an id of its own. A block inside one
-    /// names it in its chain as `<name>:<id>` (the convention instanced
-    /// marks use), so two adjacent instances are two containers where two
-    /// adjacent quotes are one, and the instance's attributes live in
-    /// the side object of that same name ([`crate::model::containers`]).
-    ///
-    /// TipTap's `UniqueID` and ProseMirror's attributes on a node that
-    /// holds other nodes. A pasted copy of an instance gets a fresh id;
-    /// a moved one keeps its own.
+    /// **instance**, a thing with an id of its own.
     pub instanced: bool,
     /// ProseMirror's `isolating` (`NodeSpec.isolating`): editing stops
-    /// at the container's edges. Backspace at the start of its first
-    /// block and Delete at the end of its last do nothing, Enter in an
-    /// empty block inside it splits there rather than leaving it, and no
-    /// join, lift or paste reaches across it. A table and its cells are
-    /// isolating whatever this says.
+    /// at the container's edges.
     pub isolating: bool,
     /// ProseMirror's `defining` (`NodeSpec.defining`): a paste that
     /// replaces the container's whole content keeps the container
@@ -500,7 +414,6 @@ pub struct BlockSpec {
     /// selection** may hold it whole ([`crate::engine::Selection::Node`]
     /// at its level). True from [`Self::instanced`] on, false otherwise,
     /// so that a quote and a list are selected as they always were.
-    /// A block atom is always selectable and a text block never is.
     pub selectable: bool,
 }
 
@@ -614,17 +527,11 @@ pub struct MarkSpec {
     pub attr: Option<AttrSpec>,
     /// Whether text typed at a boundary joins the mark **in the store**:
     /// the Automerge expansion policy, which decides where concurrently
-    /// typed text lands relative to the mark. It does **not** decide what
-    /// the next character a user types carries: that is
-    /// [`Self::inclusive`], asked by the editing layer, which writes the
-    /// marks of every insertion explicitly.
+    /// typed text lands relative to the mark.
     pub expansion: Expansion,
     /// ProseMirror's `inclusive` (`MarkSpec.inclusive`, default `true`):
     /// whether a caret at the mark's edge counts as *inside* it, so text
-    /// typed there carries it. `false` is prosemirror-schema-basic's
-    /// `link`: `prosemirror-model/src/resolvedpos.ts:130-152` drops a
-    /// non-inclusive mark unless the node on the other side of the caret
-    /// carries it too.
+    /// typed there carries it.
     pub inclusive: bool,
     /// TipTap's `Mark.exitable` (`packages/core/src/Mark.ts:176-200`):
     /// ArrowRight at the end of a textblock, inside the mark, leaves it
@@ -640,8 +547,6 @@ pub struct MarkSpec {
     /// (`packages/extension-link/src/link.ts:399-419`): toggling this
     /// mark **off** at a caret inside it removes it from the whole run
     /// around the caret, rather than only from what is typed next.
-    /// `false` for every other mark, whose toggle is the plain
-    /// `toggleMark`.
     pub toggle_extends_empty_range: bool,
     /// Marks that are removed from a range when this one is applied to it.
     pub excludes: BTreeSet<String>,
@@ -653,35 +558,18 @@ pub struct MarkSpec {
     /// An **annotated** instanced family: each instance covers a *range*
     /// of the document's own text and carries a
     /// [`crate::model::Payload`] in the side object named
-    /// `<name>:<instance id>` ([`crate::model::objects`]). The family name is
-    /// the annotation's **kind**: `comment` for a comment, `suggestion`
-    /// for a suggestion ([`crate::model::annotations`]).
-    ///
-    /// Annotated implies [`Self::instanced`] and
-    /// [`crate::model::Expansion::None`], for the same reason atomic does: an
-    /// instance is one per occurrence, and text typed at either edge
-    /// must not silently join it.
+    /// `<name>:<instance id>` ([`crate::model::objects`]).
     pub annotated: bool,
     /// An **atomic** instanced family: each instance marks exactly one
     /// [`crate::model::atoms::SENTINEL`] character, which stands for an
     /// indivisible inline object (a citation, a mention, an inline
     /// image), and its metadata is the side object named
     /// `<name>:<instance id>` ([`crate::model::objects`]).
-    ///
-    /// Atomic implies [`Self::instanced`] and [`crate::model::Expansion::None`]:
-    /// an atom is one instance per occurrence, and text typed at either
-    /// edge of the sentinel must land outside it.
     pub atomic: bool,
     /// An **inline container** family: each instance marks two
     /// [`crate::model::atoms::SENTINEL`] characters, its open and its close
     /// token, each alone, and the mark's value says which
-    /// (`"open"`, `"close"`). Its attributes are the side object named
-    /// `<name>:<instance id>`, and its spec is the schema's
-    /// [`InlineSpec`] of the same name ([`crate::model::inline`]).
-    ///
-    /// Implies [`Self::instanced`] and [`crate::model::Expansion::None`],
-    /// as atomic does: text typed at a token's edge must land beside it,
-    /// never on it.
+    /// (`"open"`, `"close"`).
     pub inline_container: bool,
     /// The content groups an [atomic](Self::atomic) family joins, which
     /// an inline container's content expression may name in its place
@@ -741,41 +629,20 @@ impl MarkSpec {
         /// Set [`Self::toggle_extends_empty_range`].
         fn toggle_extends_empty_range(extends: bool) => toggle_extends_empty_range = extends;
         /// Make this an instanced family: the naming convention alone.
-        ///
-        /// Not enough to make anything: an *instance* is a range
-        /// ([`Self::annotated`]) or one sentinel ([`Self::atomic`]), and
-        /// those two are what [`crate::document::Edit::annotate`] and
-        /// [`crate::document::Edit::insert_atom`] ask for. A family that is
-        /// neither has no [`Self::instance_kind`] and nothing can be made
-        /// in it.
         fn instanced() => instanced = true;
         /// Make this an **annotated** instanced family: one instance per
         /// annotation, covering a range of the document's own text, with a
         /// [`crate::model::Payload`] in a side object. The family name is the
         /// annotation's kind.
-        ///
-        /// Sets [`Self::instanced`] and forces [`Expansion::None`], as
-        /// [`Self::atomic`] does and for the same reason, so call this last.
         fn annotated() => annotated = true, instanced = true, expansion = Expansion::None,
             inclusive = false, keep_on_split = false;
         /// Make this an **atomic** instanced family: one sentinel character
         /// per instance, indivisible, metadata in a side object.
-        ///
-        /// Sets [`Self::instanced`] and forces [`Expansion::None`], because
-        /// both are part of what "atomic" means; a later
-        /// [`Self::expansion`] call would undo the second, so call this
-        /// last.
         fn atomic() => atomic = true, instanced = true, expansion = Expansion::None,
             inclusive = false, keep_on_split = false;
         /// Make this an **inline container** family
         /// ([`Self::inline_container`]): two boundary tokens per instance,
         /// each marked alone with its role, attributes in a side object.
-        /// [`Schema::add_inline`] declares one with its [`InlineSpec`];
-        /// [`Schema::add_mark`] with this spec declares one with no
-        /// attributes.
-        ///
-        /// Sets [`Self::instanced`] and forces [`Expansion::None`], as
-        /// [`Self::atomic`] does and for the same reason, so call this last.
         fn inline_container() => inline_container = true, instanced = true,
             expansion = Expansion::None, inclusive = false, keep_on_split = false;
     }
@@ -803,13 +670,6 @@ impl MarkSpec {
     /// What one instance of this family covers:
     /// [`InstanceKind::Atomic`] for [`Self::atomic`],
     /// [`InstanceKind::Range`] for [`Self::annotated`].
-    ///
-    /// `None` for a family that is neither — including one that is bare
-    /// [`Self::instanced`], which declares the naming convention and
-    /// nothing that can be made in it. Answering `Range` there named a
-    /// kind [`crate::document::Edit::annotate`] refuses. `None` for an
-    /// [inline container](Self::inline_container) family too: each of its
-    /// marks says its own kind in its value (`Schema::instance_of_mark`).
     pub fn instance_kind(&self) -> Option<InstanceKind> {
         if self.atomic {
             return Some(InstanceKind::Atomic);
@@ -820,13 +680,6 @@ impl MarkSpec {
 
 /// What a deletion does when it would leave an inline container's content
 /// refused by its expression ([`InlineSpec::when_empty`]).
-///
-/// It is asked only of a deletion that covers the node's **whole
-/// content**: ProseMirror's `deleteRange`, which widens the range to the
-/// node when it covers all a node holds and the node cannot be empty. A
-/// deletion of part of the content that would leave it refused is
-/// refused either way, and content that may be empty (`text*`) is never
-/// refused, so such a node stays, empty, under either setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WhenEmpty {
     /// The node goes with what it held: the deletion widens to the node,
@@ -840,20 +693,12 @@ pub enum WhenEmpty {
 /// What Backspace just after an inline container's close token does, and
 /// Delete just before its open token: the key pressed **from outside**
 /// the node ([`InlineSpec::delete_from_outside`]).
-///
-/// What a selected node does on the next press is a selection's deletion:
-/// the node goes whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DeleteFromOutside {
     /// ProseMirror's answer. Where the node stands in a textblock, it
     /// goes whole in one press (prosemirror-view's
-    /// `stopNativeHorizontalDelete`). Where it stands inside another
-    /// inline container, it is node-selected, and the next press deletes
-    /// it: that parent is not a textblock, so `selectNodeBackward`
-    /// (`selectNodeForward`) takes the key, as it does for an inline atom
-    /// there. A node whose type is not
-    /// [selectable](InlineSpec::selectable) goes whole there too.
+    /// `stopNativeHorizontalDelete`).
     #[default]
     DeleteNode,
     /// The node is node-selected, wherever it stands, and the next press
@@ -872,10 +717,6 @@ pub enum DeleteFromOutside {
 #[non_exhaustive]
 pub enum InnerEdge {
     /// Nothing: the token is a barrier, as an isolating node's edge is.
-    /// A departure: ProseMirror with a view leaves the key to the
-    /// browser, and TipTap (whose joins get no view) deletes the text
-    /// before the node, or pulls the text after it inside
-    /// (`docs/tickets/proseframe-inline-containers.md`, row 8).
     #[default]
     Nothing,
     /// The node is node-selected; the next press deletes it. A node whose
@@ -895,8 +736,7 @@ pub enum OnSplit {
     /// The node is split with its block: the first half keeps the node's
     /// id, the second is a node of the same type with a copy of its
     /// attributes and an id of its own. Refused when either half's
-    /// content is refused by the node's expression. ProseMirror's
-    /// `splitBlock`; TipTap's own refuses inside any inline node.
+    /// content is refused by the node's expression.
     #[default]
     Split,
     /// Enter inside the node does nothing, and nothing else may split the
@@ -912,11 +752,6 @@ pub enum OnSplit {
 /// What crossing one of an inline container's boundary tokens costs the
 /// caret ([`InlineSpec::boundaries`]): the positions on its two sides are
 /// two caret stops, or one.
-///
-/// ProseMirror has no answer here: beside a node with content its
-/// `selectHorizontally` declines and the browser moves the caret
-/// (`docs/tickets/proseframe-inline-containers.md`, slice 0, §2), so
-/// both settings are this crate's design.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TokenBoundary {
@@ -949,10 +784,6 @@ pub enum TokenSide {
 /// through ([`InlineSpec::paste_open`]): a copy that starts inside a node
 /// holds its close token and not its open one, and a copy that ends inside
 /// it holds its open token and not its close one.
-///
-/// Asked only of such a node. A copy that holds a node whole pastes it
-/// whole, and one that starts and ends inside one node (neither of its
-/// tokens copied) pastes as what it holds, whatever this says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PasteOpen {
@@ -975,16 +806,6 @@ pub enum PasteOpen {
 /// text and other inline nodes between two boundary tokens
 /// ([`crate::model::inline`]). A footnote whose text is inline, a mention
 /// with an editable qualifier, a group of references.
-///
-/// Declared with [`Schema::add_inline`], which also declares the mark
-/// family of its tokens ([`MarkSpec::inline_container`]) under the same
-/// name.
-///
-/// `#[non_exhaustive]`: built with [`InlineSpec::container`] and the
-/// builder methods. The editing rules an engine asks of a node (where a
-/// caret stops, what Backspace at a token does) are not all here yet;
-/// each arrives as a builder method with a default that leaves today's
-/// behavior alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InlineSpec {
@@ -1120,11 +941,7 @@ impl InlineSpec {
         /// ([`Contents::inline_content_allows`](crate::model::Contents::inline_content_allows)):
         /// the start of a member whose content is `reference text*` is no
         /// stop, and neither is the end of a group whose content ends with
-        /// a member. The arrows step over such a position, and a caret put
-        /// there moves to the nearest stop. Default `false`, ProseMirror's
-        /// answer: every position inside a node is a caret, whatever its
-        /// content allows (`docs/tickets/proseframe-inline-containers.md`,
-        /// row 1).
+        /// a member.
         fn caret_where_text_allowed(on: bool) => caret_where_text_allowed = on;
         /// Whether a node of this type can be node-selected (ProseMirror's
         /// `selectable`, default `true`): by
@@ -1135,50 +952,27 @@ impl InlineSpec {
         /// With `true`, a text selection with one end inside a node and the
         /// other outside it is widened to cover the node whole, as a
         /// selection is widened over hidden text: a Shift-press that enters
-        /// the node crosses it, and a drag into it takes all of it. Default
-        /// `false`: a selection may cover part of a node, as in ProseMirror
-        /// (row 5).
+        /// the node crosses it, and a drag into it takes all of it.
         fn selection_covers_whole(on: bool) => selection_covers_whole = on;
         /// With `true`, the arrow keys take the node as one unit, as an
         /// inline atom: an arrow beside it node-selects it (or, when it is
         /// not [`Self::selectable`], passes it) and the next press passes it,
-        /// and Shift-arrow beside it extends over it whole. ProseMirror's
-        /// `atom: true` on a node with content (a footnote). Its content is
-        /// still text of the block: a caret put inside moves as anywhere
-        /// else. Default `false`.
+        /// and Shift-arrow beside it extends over it whole.
         fn atom(on: bool) => atom = on;
         /// Whether input rules fire inside a node of this type: typed text
         /// whose rule would match inside the node, at any depth, fires none
         /// when this is `false`. Default `true`, ProseMirror's answer, the
         /// one [`BlockSpec::rules_inside`] gives a container (row 17).
-        ///
-        /// Either way, a rule inside a node reads only the node's own text,
-        /// from its open token to the caret, as ProseMirror's
-        /// `$from.parent.textBetween` does, and a rule outside a node reads
-        /// the node as one object character it cannot match across: no
-        /// rule's match crosses a token. The block rules (a heading's `# `, a
-        /// quotation's `> `) never fire inside a node.
         fn rules_inside(on: bool) => rules_inside = on;
         /// The formatting marks the node's content may carry, by name and
         /// space-separated: `marks("bold italic")`, or `marks("")` for none
-        /// (ProseMirror's `marks` on a node spec). A mark applied over a
-        /// range skips the content of a node that does not allow it, typing
-        /// inside one does not carry it, and the node's toggle state ignores
-        /// that content (row 18). Default: every mark.
-        ///
-        /// What the node itself carries is a separate question: a node that
-        /// is not an [`Self::atom`] never carries a mark (its tokens carry
-        /// none, as a ProseMirror inline node with content takes none from
-        /// `addMark`), and an atom one carries a mark when its parent allows
-        /// it.
+        /// (ProseMirror's `marks` on a node spec).
         fn marks(names: &str) =>
             marks = Some(names.split_whitespace().map(str::to_owned).collect());
         /// For an [`Self::atom`] type: whether a mark toggled over a range
         /// that covers a node whole goes on its content too, or only on the
         /// node (ProseMirror's `toggleMark` option `enterInlineAtoms`, here a
-        /// property of the type). Default `true`. A selection inside the
-        /// node marks its text either way; a type that is not an atom always
-        /// has its content marked, and never carries the mark itself.
+        /// property of the type). Default `true`.
         fn enter_on_toggle(on: bool) => enter_on_toggle = on;
         /// What a paste makes of a node of this type that the copy cut
         /// through ([`PasteOpen`], default [`PasteOpen::Fit`], ProseMirror's
@@ -1313,9 +1107,6 @@ pub enum SchemaError {
     },
 }
 
-/// The child types of content expressions ([`crate::model::content`]):
-/// `text` and `hard-break` (both in the group `inline`), every atom
-/// family and every inline container type.
 impl ContentTypes for Schema {
     fn is_type(&self, name: &str) -> bool {
         name == content::TEXT
@@ -1480,14 +1271,7 @@ impl Schema {
     /// Paragraph, heading, blockquote, the table container, code block,
     /// the two list items and the two block atoms (`horizontal-rule`,
     /// `image`), plus the nine formatting marks. See [`builtin`] for the
-    /// names. Paragraphs, headings and list items take an alignment
-    /// ([`builtin::ALIGN`]); a code block keeps to the start. List items
-    /// take a marker ([`builtin::MARKER`]), and numbered ones a start
-    /// number and continued numbering ([`builtin::START`],
-    /// [`builtin::CONTINUE`]). Paragraphs, headings and list items take a
-    /// language ([`builtin::LANG`]), a direction ([`builtin::DIR`]), tab
-    /// stops ([`builtin::TAB_STOPS`]) and a hanging indent
-    /// ([`builtin::HANGING_INDENT`]).
+    /// names.
     #[expect(
         clippy::missing_panics_doc,
         reason = "the expects state invariants of the built-in names; no argument reaches them"
@@ -1808,9 +1592,7 @@ impl Schema {
 
     /// Allow links to `scheme` (`"git"`, `"obsidian"`) beside the web,
     /// mail and phone schemes every schema allows: TipTap's Link
-    /// `protocols` option. A link with an allowed scheme is kept on paste,
-    /// written on copy, accepted by `SetLink` and `ToggleLink`, and found
-    /// by the autolink and paste rules in its `scheme://` form.
+    /// `protocols` option.
     ///
     /// # Errors
     ///
@@ -1985,12 +1767,6 @@ impl Schema {
 
     /// `mark` as a document reads it back: without an attribute that
     /// holds its declared default.
-    ///
-    /// A mark stores one value, and a mark set without its defaulted
-    /// attribute stores the default, so `Mark::flag("spoiler")` and the
-    /// same mark spelled with `revealed: false` are one mark on the text,
-    /// and both read back as the first. Compare a mark of your own with
-    /// what a document holds through this.
     pub fn normalize_mark(&self, mark: &crate::model::marks::Mark) -> crate::model::marks::Mark {
         let mut mark = mark.clone();
         if let Some(attr) = self.mark(&mark.name).and_then(|spec| spec.attr.as_ref())

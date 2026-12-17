@@ -10,47 +10,6 @@ const LAYOUT_KEYS: [&str; 4] = ["id", "content", "meta", "objects"];
 
 impl Document {
     pub_for_internals_item! {
-        /// This document, transferred into `store`, which must be empty (no
-        /// keys at its root; [`ModelError::Invariant`] otherwise).
-        ///
-        /// What the copy holds is what the document *reads* as: the same
-        /// [`crate::model::DocumentId`]; every block marker with its whole map (as the store holds
-        /// it, keys the model does not read included); the text with its marks, instanced marks
-        /// (`<family>:<id>`) included, each mark written once per maximal run with the expansion
-        /// [`Contents::expansion_for`](crate::model::Contents::expansion_for) gives its name, so
-        /// text typed at its edges later joins it or not as it would here; the `meta` map; every
-        /// side object in `objects` read whole (maps, nested maps, lists); and any other key at the
-        /// store's root.
-        ///
-        /// Where replicas left a key holding conflicting maps (a side object
-        /// two replicas both created, two `objects` roots) the copy holds
-        /// **one** map with the union of
-        /// their keys, the winner's value first, which is what every read
-        /// here answers; the conflict itself is not carried.
-        ///
-        /// Not carried: the undo history (the copy starts with none), the
-        /// recorded selection, and anything that is the source store's own
-        /// rather than the document's: its history and versions, its actor,
-        /// cleared marks (a store remembers a clearing as a mark of its own;
-        /// the copy simply has no mark there), and the seams between marks
-        /// applied separately. The copy writes each mark once per maximal
-        /// run, so two abutting calls with the same value become one run, a
-        /// value nested in another's run becomes three runs side by side,
-        /// and each run takes the name's expansion now. Where the source
-        /// store decides typing by its calls (the cases [`Store::mark`] calls
-        /// store-defined: `Expansion::None` or `Expansion::Both`, or a
-        /// policy changed after marking), text typed at such a seam may get
-        /// different marks in the source and in the copy; everywhere else it
-        /// gets the same. The copy is edited under the
-        /// same schema, with the same expansion overrides, clock, undo group
-        /// window and history depth, as [`Document::fork`] carries them. It
-        /// is a new document in the store's sense: a merge with the source,
-        /// or with another copy, is refused ([`Document::merge`]) even when
-        /// both stores could merge.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when `store` is not empty, and the store's error.
         fn copy_to(&self, mut store: Box<dyn Store>) -> Result<Document> {
             let root = ObjectId::root();
             if !store.keys(&root).is_empty() {

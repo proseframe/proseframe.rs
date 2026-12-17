@@ -1,52 +1,5 @@
 //! Containers with identity: the instances of an
 //! [instanced](crate::model::BlockSpec::instanced) container type.
-//!
-//! A container has no marker of its own. It is the run of blocks whose
-//! parent chains name it, so a container that is only a *type name*
-//! (`blockquote`) cannot be told from the one next to it: two adjacent
-//! quotes are one quote. An instanced container is named in the chain
-//! with an id as well, `<name>:<id>` (`aside:7f3c`), the convention
-//! instanced marks use ([`crate::model::InstanceId`]). The entry is what
-//! separates two adjacent instances, and a nested instance names itself
-//! at its own level, which a per-block attribute could not do.
-//!
-//! # Which blocks an instance is
-//!
-//! An instance is **every block whose chain names it, in document order**, the rule a table's cells
-//! follow (`crate::model::tables`, "The cell-start rule"). The editor keeps an instance one
-//! unbroken run: a command that would cut one in two gives the part after the cut a fresh id (after
-//! every command), as a tree editor's split makes a second node. A **merge** never does: two
-//! replicas that each moved blocks of one instance can leave it in two runs, and that is read, not
-//! repaired. The model reads such an instance as one thing, one id and one set of attributes
-//! ([`Contents::container_blocks`](crate::model::Contents::container_blocks) lists all its blocks);
-//! the editor's tree reads each run as a node of its own (a caret, a join and a node selection work
-//! run by run), and a view draws each run as a box of its own.
-//!
-//! # Attributes
-//!
-//! An instance's attributes live in the side object named like its entry
-//! (`aside:7f3c`, [`crate::model::objects`]), one key per attribute, so
-//! two replicas that set two different attributes at once keep both. The
-//! container's spec declares them ([`crate::model::BlockSpec::attr`]) and
-//! every write is checked against it.
-//!
-//! A side object whose blocks are all gone is an **orphan**: derived and
-//! never repaired by writing, exactly as a dangling annotation is. That
-//! is what lets an undo bring the blocks back with their attributes.
-//!
-//! A **text attribute** ([`crate::model::AttrKind::Text`]) is a field
-//! text of the side object (`crate::model::fields`), made in the same
-//! change as the side object: by a wrap, a paste's fresh instance, and the
-//! part a command cut off, which gets a copy of each field's text as it
-//! gets a copy of each scalar.
-//!
-//! # Other tools reading the document
-//!
-//! A chain entry `aside:7f3c` is a name the Automerge ProseMirror bridge
-//! does not know, as any application's container type is: a tool that
-//! reads the stored chains sees one entry per instance, the type name
-//! before the `:`, and finds the attributes in the side object of that
-//! name. Nothing about an instanced container is stored anywhere else.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -159,12 +112,7 @@ impl ContainerRef {
 impl Document {
     /// The container at chain level `level` of the block holding `pos`
     /// (its marker or its text): the unbroken run of blocks that name the
-    /// same entry there, under the same chain above it. `None` when the
-    /// block's chain is not that long, or names a list item there rather
-    /// than a container.
-    ///
-    /// The run is the editor's node: an instance a merge left in two runs
-    /// ([module docs](self)) answers the run `pos` is in.
+    /// same entry there, under the same chain above it.
     pub fn container_at(&self, pos: usize, level: usize) -> Option<ContainerRef> {
         if pos > self.len() {
             return None;
@@ -238,15 +186,7 @@ impl Document {
 
 impl Document {
     /// An instance's attributes: every one its spec declares, as stored
-    /// or else at its default (one with neither is left out). A key the
-    /// spec does not declare, which a peer with another schema may have
-    /// written, is read away, as the schema's reading of a block marker
-    /// reads away a block's. For a type the schema does not declare
-    /// instanced, the stored keys as they are.
-    ///
-    /// An orphan's ([module docs](self)) are read the same way. A text
-    /// attribute reads as a string, its field's text
-    /// ([`Contents::text_attr`](crate::model::Contents::text_attr)).
+    /// or else at its default (one with neither is left out).
     pub fn container_attrs(&self, container: &ContainerId) -> BTreeMap<String, AttrValue> {
         let specs = self
             .schema
@@ -310,25 +250,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Set some of an instance's attributes, each key on its own, so a
-        /// peer's concurrent change to another key survives the merge. A key
-        /// not named is left as it is; one already holding the value is not
-        /// written. Checked against the container's spec first
-        /// (`Schema::validate_container_attrs`).
-        ///
-        /// One change and one undo entry. For grouping it is a change to the
-        /// container's own opening token, as ProseMirror's `setNodeMarkup` of
-        /// a wrapper is (`crate::model::undo`, "Grouping"), so changes to one
-        /// instance made in quick succession are one entry.
-        ///
-        /// The model takes a write for any instance of a type the schema
-        /// declares instanced, blocks or not (a caller may be about to put
-        /// them in); the editor's command refuses an instance no block names.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Schema`] for attributes the spec refuses, and the
-        /// store's error.
         fn set_container_attrs(
             &mut self,
             container: &ContainerId,
@@ -399,23 +320,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Wrap the blocks `blocks` in a new instance: `container`'s entry
-        /// goes into each one's chain at `level`, in front of whatever stood
-        /// there, and the instance's side object is made holding `attrs`.
-        /// ProseMirror's `wrap` of a block range in one node.
-        ///
-        /// The blocks must be one run of whole siblings whose chains agree
-        /// on their first `level` entries (the parent they stand in); the
-        /// editor's [`crate::engine::Command::WrapInContainer`] works that
-        /// out from the selection. One change and one undo entry.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Schema`] for attributes the spec refuses, a missing
-        /// required one, or a block the schema refuses inside the instance;
-        /// [`ModelError::Invariant`] when the side object's name is taken or
-        /// a block's chain is shorter than `level`; [`ModelError::UnknownBlock`]
-        /// for a block past the last; and the store's error.
         fn wrap_in_container(
             &mut self,
             blocks: Indices<usize>,

@@ -1,19 +1,4 @@
 //! Stable positions (cursors), anchors and recorded selections.
-//!
-//! A [`Cursor`] names an element of the text and survives edits;
-//! resolving one back to a position is the store's scan of its element
-//! identities (~0.2 ms on a 200k-character document), so cursors are for
-//! persistence and undo, never for per-frame work.
-//!
-//! An [`Anchor`] is a place that follows its text: through typing, a
-//! teammate's edits, Undo, Redo, a respelling and a block move. The
-//! document keeps every anchor it handed out current. Undo, redo, a
-//! respelling and a block move write some characters again as new
-//! elements; the change that does so moves the live anchors on the old
-//! ones to the new ones, one look-up per character written again. Typing
-//! writes nothing again and moves no anchor. An anchor's string
-//! ([`Anchor`]'s `Display`) is its cursor as it stands now, so it can be
-//! stored and read back ([`crate::document::Read::anchor_from_str`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -34,13 +19,7 @@ use crate::model::tables::TableId;
 /// A place that follows its text. The document that handed it out keeps
 /// it current through every change, so reading where it is now
 /// ([`crate::document::Read::place_of`]) needs no call of the
-/// application's. When its character is deleted it falls to the next
-/// character that survived.
-///
-/// Clones share one anchor. Dropping the last clone lets the document
-/// forget it. Its string (`to_string()`) is its cursor as it stands now:
-/// the 0.2 cursor form, read back with
-/// [`crate::document::Read::anchor_from_str`].
+/// application's.
 #[derive(Clone)]
 pub struct Anchor {
     owner: u64,
@@ -230,9 +209,7 @@ pub(crate) struct KeptSelection {
 
 /// A `SelectionBookmark` with its cursors resolved to positions: what
 /// [`Contents::recorded_selection`](crate::model::Contents::recorded_selection) answers and
-/// [`Document:: record_selection`] takes. Only the positions; whether a node is still at a node
-/// selection's position, or a cell selection's cells still in their table, is the engine's
-/// `resolve`.
+/// [`Document:: record_selection`] takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordedSelection {
     /// A text selection from `anchor` to `head`.
@@ -298,9 +275,7 @@ impl Document {
 
     /// A cursor for `pos` as the document stood at `version` (the length
     /// then gives the end cursor). A position past it is rejected, as
-    /// [`Self::cursor_at`] rejects one past the current length. Requires
-    /// the `history` capability ([`Self::capabilities`]): without it, and
-    /// for a version the store does not keep, [`ModelError::Unsupported`].
+    /// [`Self::cursor_at`] rejects one past the current length.
     ///
     /// # Errors
     ///
@@ -312,12 +287,7 @@ impl Document {
     }
 
     /// The current position of a cursor. A cursor on a deleted element
-    /// resolves to its next surviving neighbor. A cursor on a character
-    /// that undo or redo put back, a respelling rewrote, a replace typed
-    /// over first or a block move carried resolves to the character that
-    /// stands for it now. An `After` cursor on
-    /// a later character a replace typed over resolves to the character
-    /// after the new text, on every store (`Self::replace`).
+    /// resolves to its next surviving neighbor.
     ///
     /// # Errors
     ///
@@ -334,10 +304,6 @@ impl Document {
     /// back, a respelling replaced it, a replace typed over it as the
     /// first character of its range, a block move carried it), and then
     /// a cursor on the new character, with the same [`Side`].
-    ///
-    /// [`Self::position`] already follows these, but only while this
-    /// document is open. An [`Anchor`] is kept current by the document
-    /// and needs no refreshing.
     #[cfg(feature = "internals")]
     pub fn current_cursor(&self, cursor: &Cursor) -> Cursor {
         self.cursor_now(cursor)
@@ -527,9 +493,6 @@ impl Document {
     /// the newest character that stood for it and was in the text then,
     /// else wherever the cursor itself resolved then (past the new text,
     /// for a later character a replace typed over, as [`Self::position`]).
-    /// Requires the `history` capability ([`Self::capabilities`]): without
-    /// it, and for a version the store does not keep,
-    /// [`ModelError::Unsupported`].
     ///
     /// # Errors
     ///
@@ -576,16 +539,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Record a **text** selection so undo entries can restore it: an
-        /// edit captures the selection recorded before it, which undo
-        /// restores; redo restores the selection recorded when undo ran. Keep
-        /// it current on every selection change. [`Self::record_selection`]
-        /// takes the other kinds.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidPosition`] or [`ModelError::InvalidRange`] for a range outside the
-        /// document.
         fn set_selection(&mut self, range: impl Into<Range>) -> Result<()> {
             let range = range.into();
             self.record_selection(RecordedSelection::Text {
@@ -598,14 +551,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Record the selection, whatever its kind, as a
-        /// `SelectionBookmark`: positions become cursors, so the record
-        /// survives edits, merges and undo, and comes back out through
-        /// [`Self::recorded_selection`].
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidPosition`] for a position past the end, and the store's error.
         fn record_selection(&mut self, selection: RecordedSelection) -> Result<()> {
             let inner = match selection {
                 RecordedSelection::Text {
@@ -652,8 +597,7 @@ impl Document {
     /// node selection's one position (a container's whole run), the whole
     /// legal range for a
     /// selection of everything, a gap cursor's one boundary position
-    /// (empty); `None` for a cell selection, which is not a range. An end that sat on an element which undo or redo has
-    /// since re-created follows it to the re-created element.
+    /// (empty); `None` for a cell selection, which is not a range.
     pub fn selection(&self) -> Option<Range> {
         Some(match self.recorded_selection()? {
             RecordedSelection::Text { anchor, head, .. } => Range::new(anchor, head),
@@ -677,8 +621,7 @@ impl Document {
     /// The recorded selection with its cursors resolved against the
     /// current document (the bookmark's `resolve`, less the part that
     /// needs the schema: whether the node at a node selection's position
-    /// is still one, which the engine settles). `None` when nothing was
-    /// recorded or a cursor no longer resolves.
+    /// is still one, which the engine settles).
     pub fn recorded_selection(&self) -> Option<RecordedSelection> {
         Some(match self.selection.bookmark.as_ref()? {
             SelectionBookmark::Text { anchor, head } => RecordedSelection::Text {

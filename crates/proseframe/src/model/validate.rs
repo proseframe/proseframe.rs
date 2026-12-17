@@ -1,42 +1,6 @@
 //! [`Contents::validate`](crate::model::Contents::validate): everything about a document that is
 //! **malformed**, as opposed to unusual. A command that leaves one of
 //! these behind has corrupted the document, whatever it meant to do.
-//!
-//! # The parent-chain invariant
-//!
-//! The model is flat: a block's nesting is only its `parents` chain, a
-//! list of *names*, outermost first. Two kinds of name can stand in a
-//! chain, and they mean different things:
-//!
-//! - a **container** (`blockquote`, `table`) has no marker of its own. It
-//!   exists exactly where blocks name it, so a chain can never name a
-//!   container "that is not there";
-//! - a **block type that may be a parent** (a list item) *does* have a
-//!   marker: the item is a block of the document, and the blocks nested
-//!   under it are the ones standing after it. A chain that names one is a
-//!   claim about a particular block earlier in the text, the **owner**.
-//!
-//! **The rule.** Let block `i` have parents `P`. For every level `k` where
-//! `P[k]` is not a container, block `i` must have an owner at level `k`:
-//! a block `j < i` of type `P[k]` whose own parents are exactly `P[..k]`,
-//! with every block strictly between `j` and `i` also nested under it
-//! (its parents start with `P[..=k]`). Inside a table the owner must be in
-//! the same cell.
-//!
-//! Because the blocks under an owner are one unbroken run directly after
-//! it, this is a condition on **adjacent** blocks. Write `full(b)` for
-//! `b.parents + [b.type]`. Then block `i` is well nested at level `k` if
-//! and only if `full(i - 1)` starts with `P[..=k]`: either the block
-//! before is the owner itself (`full` ends there) or it is nested under
-//! the same owner (its parents run through it). The first block of a
-//! document can name containers only.
-//!
-//! What follows from the rule, and what every structural edit has to keep: **whatever changes a
-//! block's type, its parents or its existence changes what the blocks after it may say.** Retyping
-//! an item, moving it a level, or deleting its marker leaves the run under it naming an owner that
-//! is gone unless that run is re-parented in the same edit. [`crate::document::Edit::set_block`]
-//! does so for a retype ([`Contents::subtree`](crate::model::Contents::subtree)); a deletion is
-//! repaired by whoever deletes ([`Contents::orphans`](crate::model::Contents::orphans)).
 
 use std::fmt;
 
@@ -176,39 +140,8 @@ pub(crate) fn orphaned_level(
 }
 
 impl Document {
-    /// Everything about the document that is malformed; empty for a
-    /// well-formed one. The checks:
-    ///
-    /// - every block is valid per the schema ([`Contents::validate_block`](crate::model::Contents::validate_block));
-    /// - every cell block names a table that exists;
-    /// - no block whose type holds no text (an atom: a rule, an image)
-    ///   holds any;
-    /// - every table's grid is consistent:
-    ///   no slot without a stored cell, no span clamped by the grid, no
-    ///   cell naming a row or column the table lacks, no duplicate id, no
-    ///   table without rows or columns;
-    /// - every table's blocks are one run of the text;
-    /// - every parent chain is well formed: the invariant in the
-    ///   [module docs](self).
-    ///
-    /// Nothing is repaired here. A document the editor's commands made,
-    /// merged with other replicas or not, finds nothing, but for what
-    /// concurrent edits of one table's rows and columns may leave by
-    /// design, phantom cells and clamped spans ([`Malformed::Table`]): a
-    /// slot with no cell where a row and a column went in at once, a span
-    /// cut short by a column a peer added inside it. Every read of the
-    /// table normalizes them and no replica writes them back
-    /// ([`crate::model::tablemap`]). The shapes only a merge makes (text
-    /// in a rule or an image, a block naming a deleted table or a row or
-    /// a column its table no longer has, a block inside a table without
-    /// its cell attributes, a table cut in two, an orphaned chain) are
-    /// repaired right after the merge, by an undo after a
-    /// merge that would leave one, and when a document holding one is
-    /// opened. Anything else comes from outside the
-    /// editor: another app writing the same Automerge or Yjs document,
-    /// the raw [`crate::store::Store`] trait, or this model's own calls,
-    /// which take a write that leaves a block orphaned since their caller
-    /// may be part way through an edit.
+    /// Everything about the document that is malformed (schema, tables,
+    /// atoms and parent chains); empty for a well-formed one.
     pub fn validate(&self) -> Vec<Malformed> {
         let mut out = Vec::new();
         let tables = self.tables();
@@ -350,24 +283,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Give every orphaned block an owner by **putting the missing owner
-        /// back, empty**: before the first block of each orphaned run an empty
-        /// block of the named type is inserted at each level that lacks one.
-        /// This is what a tree editor's replace does when a deletion leaves a
-        /// nested list without the item it was under (the item survives,
-        /// emptied), and it never moves a block the deletion did not touch.
-        ///
-        /// Only orphans whose marker is at or after `from` are looked at: the
-        /// caller names where it edited, so that an orphan a merge left
-        /// somewhere else is not quietly "repaired" under a caret that then
-        /// points one block off.
-        ///
-        /// One undo entry (its own group, which nests in an open one).
-        /// Returns how many blocks were inserted.
-        ///
-        /// # Errors
-        ///
-        /// The store's error.
         fn adopt_orphans(&mut self, from: usize) -> Result<usize> {
             self.grouped(|d| d.adopt_orphans_ungrouped(from))
         }

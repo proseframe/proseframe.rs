@@ -3,12 +3,6 @@ use crate::model::schema::{AttrKind, AttrSpec, AttrValue, builtin};
 /// How far a text block's rows after its first are set in from its first
 /// row: Word's hanging indent, written in its HTML as `margin-left: 1in;
 /// text-indent: -1in`. A tab on the first row stops there, as in Word.
-///
-/// Stored in a block's [`builtin::HANGING_INDENT`] attribute as a string
-/// (`From<&HangingIndent> for AttrValue`); read back with
-/// `HangingIndent::try_from(value)`. The distance is in logical pixels
-/// (CSS pixels, 1/96 inch), kept to a hundredth; a distance that is not a
-/// positive, finite number is no hang, stored as the empty string.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HangingIndent(f32);
 

@@ -1,155 +1,5 @@
 //! Editing primitives, the undo journal, and selective undo by element
 //! identity.
-//!
-//! # Why not a heads diff
-//!
-//! The spike derived the inverse of an edit from `diff(heads_after,
-//! heads_before)` and restored marks from `marks_at(heads_before)`. Both are
-//! whole-document scans against a clock: 30-40 ms each on a 200k-character
-//! document, before a single element is touched. They cannot meet the
-//! "undo in under 30 ms" budget however cleverly cursors are batched.
-//!
-//! # The journal
-//!
-//! Every mutation, whether a user edit or an undo, goes through the
-//! primitives in this module (`p_insert_text`, `p_delete`, `p_split_block`,
-//! `p_mark`, `p_put`, `p_put_object`, `p_delete_key`). Each primitive
-//!
-//! 1. captures what its inverse will need, by *element identity* (the op
-//!    ids of inserted elements, the content and marks of deleted elements
-//!    and the element that followed them, old attribute values);
-//! 2. performs the store operation;
-//! 3. mirrors the operation into the span cache, so the cache is exact even
-//!    in the middle of a multi-step transaction;
-//! 4. appends a `Step` to the in-flight journal.
-//!
-//! The journal of one edit becomes one Undo entry.
-//! Undo applies the entry's steps' inverses in reverse order, through the
-//! same primitives, so the journal that produces becomes the redo entry.
-//! Redo is undo of that entry. No clocks and no history scans are involved:
-//! the cost of an undo is proportional to the size of the edit.
-//!
-//! # Concurrency
-//!
-//! Undo is *selective*: the inverse is applied as a fresh change on top of
-//! whatever the document holds now, so edits merged from other replicas
-//! survive. Three rules from the spike (findings 1, 2 and 4) carry over:
-//!
-//! 1. Deletions check the identity of every element before removing it, so
-//!    an element deleted concurrently is skipped rather than taking a
-//!    neighbor with it. A cursor resolved to a position cannot tell
-//!    "deleted" from "moved", so the op id at the resolved position is
-//!    compared.
-//! 2. Elements re-inserted by an undo get new op ids; an *alias map* from
-//!    the original id to the fresh one keeps older entries (and redo)
-//!    pointing at the right elements, including block markers and
-//!    side objects.
-//! 3. Re-inserted text gets exactly the marks it had, from the capture.
-//!
-//! Positions of insertions are resolved through the element that followed
-//! the deleted run: deleted text returns in front of that element's current
-//! position (or its next surviving neighbor). Letters another replica typed
-//! inside the run, once merged here, stay where they stood among the deleted
-//! elements: the run returns in pieces, each in front of the survivor that
-//! follows its deleted elements now. The undo cannot place letters it has
-//! not yet merged: a new element never takes a deleted one's place in
-//! either store, so such letters land beside the whole restored run.
-//!
-//! # Grouping
-//!
-//! A direct port of prosemirror-history's event grouping
-//! (`src/history.ts`, `applyTransaction` and `isAdjacentTo`). What the
-//! reference calls a *transaction* is here one edit made outside any
-//! group, or everything recorded inside the outermost group (a command
-//! of several steps, an [`crate::document::Edit`] of several writes).
-//! When a transaction has been recorded it **joins the newest undo entry**
-//! (the reference's *event*) when
-//!
-//! - the history is not closed (nothing has been undone or redone since
-//!   that entry, and no edit asked for an entry of its own,
-//!   [`crate::document::Edit::start_undo_entry`]: the reference's
-//!   `prevTime == 0`);
-//! - it began no more than the new-group delay after the last transaction
-//!   (`newGroupDelay`, 500 ms, on the session's clock,
-//!   [`crate::document::Session`]); and
-//! - its **first step touches the range the last transaction's last
-//!   position-changing step left** (`isAdjacentTo(tr, prevRanges)`, with
-//!   `prevRanges` from `rangesFor(tr.mapping.maps)`).
-//!
-//! Otherwise it starts an entry of its own, which remembers the selection
-//! before it. What the change *is* -- typing, a deletion, Enter, a paste, a
-//! mark, a command -- does not enter into it.
-//!
-//! Each primitive leaves a *step map* (`Touched`) beside its journal step:
-//! the range it replaced and the range the replacement occupies, in
-//! positions. Text inserted, text or markers deleted and a marker inserted
-//! map as a `ReplaceStep` does. A mark maps nothing, as an `AddMarkStep`
-//! does. A write to a block marker at `m` replaces the textblock's own
-//! opening token when it changes the block's type or attributes
-//! (`[m, m + 1]`, what `setBlockType` touches), and the wrapper tokens in
-//! front of it when it changes what the block is inside -- its container
-//! chain, the list item its type stands for (`li(p(..))` there), its
-//! cell's attributes (`[m, m]`, what `wrap`, `lift` and a wrapper's
-//! `setNodeMarkup` touch, not the block's text). A write to a side object
-//! (a table's row order, an annotation's payload) is no step of the
-//! reference's at all and maps nothing, and neither is a write to a marker
-//! the same transaction inserted (a node arrives with its attributes).
-//! Where the flat model needs several primitives for what the reference
-//! does in one `ReplaceStep` -- a table is a marker per cell -- consecutive
-//! replacements that meet are merged into one map by that step's own rule
-//! (`ReplaceStep.merge`).
-//!
-//! A **field**'s splice (`crate::model::fields`) maps in the field's own
-//! positions, tagged with the field: it touches the last transaction's
-//! range only when that was left by a splice of the same field, by the
-//! same half-position test; it never touches a range the body or another
-//! field left, and the body never touches one it left. So typing in a
-//! field groups as typing anywhere, and a new entry starts when the caret
-//! jumps, or when the edit moves between the field and the body. This
-//! departs from the reference, where a field kept as a node's attribute
-//! maps nothing and so never groups (`AttrStep`); a footnote's text there
-//! groups only because it is flow content.
-//!
-//! The previous transaction's range is kept in the positions of the
-//! document as it left it. The reference maps it through every change that
-//! comes after (`mapRanges`); here a transaction only joins an entry whose
-//! heads are still the document's heads, so nothing can have come after
-//! and the mapping is the identity. A change merged from another replica
-//! in between therefore starts a new entry, where the reference would map
-//! the range over it and might join.
-//!
-//! An IME composition is one group, so all of it is one transaction and
-//! one entry, whatever time passes inside it: the reference's
-//! `prevComposition` rule, that transactions of one composition always
-//! group together. The composition's first change groups with what came
-//! before it by the ordinary rule, as it does there.
-//!
-//! The history keeps at most 100 entries, dropping the oldest once there
-//! are more than twenty too many (`depth`, `DEPTH_OVERFLOW`). A document
-//! whose edits belong to another document's history (a field,
-//! [`crate::document::Field`]) keeps none.
-//!
-//! # Groups
-//!
-//! Every entry recorded inside one group folds into the first one, so
-//! several writes (a paste of many blocks, an input method's composition,
-//! a split followed by a block-type change, the writes of one
-//! [`crate::Document::edit`]) are one transaction. A group that fails, an
-//! edit whose closure fails among them, is rolled back instead, leaving no
-//! entry and nothing to redo. [`crate::document::Edit::start_undo_entry`]
-//! (`closeHistory`) makes what comes next start an entry of its own.
-//!
-//! Groups nest, and each level takes a *savepoint*: how far the group's
-//! entry had got when the level opened. A cancel at a nested level
-//! inverts only the steps recorded since its savepoint and leaves the
-//! group open, so a command that fails or refuses inside another
-//! command's group cannot quietly discard what that command had already
-//! done. Only the outermost cancel takes the whole group back and removes
-//! its entry. A cancel that leaves the group's entry with no steps at all
-//! removes it too, rather than leaving a phantom entry that undoes to
-//! nothing while swallowing a press of Undo.
-//!
-//! The history (entries, alias map) lives in memory only.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -908,19 +758,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Turn the undo history off (`false`) or back on. Off, the document
-        /// records no undo entry: [`Self::undo_depth`] is 0, [`Self::undo`]
-        /// and [`Self::redo`] find nothing, and what is recorded is forgotten
-        /// once its transaction settles. Groups still roll a failed edit back
-        /// ([`Self::cancel_undo_group`]), and an input rule can still be taken
-        /// back by the next command ([`Self::invert_last_transaction`]).
-        ///
-        /// For a document whose edits belong to another document's history: a
-        /// bound field's editor (`crate::engine::Editor::bind`), whose edits
-        /// land in the outer document's history, which undoes them. Not the
-        /// same as [`Self::set_history_depth`]`(0)`, which, as
-        /// prosemirror-history's `depth`, still keeps twenty entries past it.
-        /// Turning it off forgets the history there was.
         fn set_history_enabled(&mut self, on: bool) {
             let was_off = self.undo.off;
             self.undo.off = !on;
@@ -956,19 +793,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Run `edit` as a change the undo history does not record, keeping
-        /// the history: text the application changes for a reason of its own
-        /// (a presentation it derives from the text, say), which the reader
-        /// never did and must not undo. The reader's undo and redo apply over
-        /// it by element identity, as over a change merged from another
-        /// replica, and the redo stack is kept. The next edit starts an undo
-        /// entry of its own.
-        ///
-        /// Inside an undo group the edit is the group's, recorded with it.
-        ///
-        /// # Errors
-        ///
-        /// `edit`'s error.
         fn unrecorded<T>(&mut self, edit: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
             if self.undo.group.is_some() {
                 return edit(self);
@@ -1021,25 +845,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Replace the characters of `range` with those of `s`, one for one (a
-        /// case change, a spelling). Each new character keeps every mark of
-        /// the one it replaces, formatting and annotations alike, so a bold
-        /// word stays bold and a comment over it, or one that starts or ends
-        /// inside it, keeps its extent. Each new character also stands for the
-        /// one it replaces wherever the undo history names that one, so an
-        /// edit undone or redone beside it lands beside it, as beside a
-        /// character an undo put back. One change, recorded as
-        /// [`Self::replace`] is.
-        ///
-        /// Undo and redo write back the characters still there with the marks
-        /// they hold then, so formatting or annotations another replica
-        /// changed on them since stay as that replica left them.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidRange`] for a range [`Self::replace`] refuses,
-        /// one holding a block marker, or `s` not as long as `range`; else as
-        /// [`Self::replace`].
         fn respell(&mut self, range: impl Into<Range>, s: &str) -> Result<()> {
             let range = range.into();
             self.check_range(&range)?;
@@ -1175,29 +980,12 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// `closeHistory`: whatever is recorded next starts an undo entry of
-        /// its own, however soon and wherever it comes.
         fn close_history(&mut self) {
             self.undo.prev = None;
         }
     }
 
     pub_for_internals_item! {
-        /// Apply the inverse of the **most recent transaction** as a new
-        /// change, recorded as a transaction of its own and grouped by the
-        /// usual rule. Answers whether there was one to invert.
-        ///
-        /// This is what prosemirror-inputrules' `undoInputRule` does with the
-        /// rule's transform (`tr.step(steps[j].invert(docs[j]))`, newest
-        /// first): the rule's change is taken back by a change, not by
-        /// popping the history, so it stays undoable with the typing it
-        /// joined. Refuses when anything has changed the document since that
-        /// transaction, when it was undone or redone, and inside a group that
-        /// has already recorded something.
-        ///
-        /// # Errors
-        ///
-        /// The store's error.
         fn invert_last_transaction(&mut self) -> Result<bool> {
             let Some(from) = self.undo.last_tx else {
                 return Ok(false);
@@ -1287,12 +1075,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Undo the most recent local edit. Returns `false` if there was nothing
-        /// to undo. An error while an undo group is open.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] while an undo group is open, and the store's error.
         fn undo(&mut self) -> Result<bool> {
             self.check_no_group("undo")?;
             if self.undo.off {
@@ -1318,12 +1100,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Redo the most recently undone edit. Returns `false` if there was
-        /// nothing to redo. An error while an undo group is open.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] while an undo group is open, and the store's error.
         fn redo(&mut self) -> Result<bool> {
             self.check_no_group("redo")?;
             if self.undo.off {
@@ -1366,13 +1142,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Open an undo group: every entry recorded until the matching
-        /// [`Self::end_undo_group`] folds into one. Groups nest; only the
-        /// outermost `end` closes the group.
-        ///
-        /// Each level takes a *savepoint* — how far the group's entry had got
-        /// — so that a [`Self::cancel_undo_group`] at that level rolls back
-        /// only what happened inside it.
         fn begin_undo_group(&mut self) {
             let start = match &self.undo.group {
                 Some(g) => g.start,
@@ -1400,27 +1169,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Re-open the group that produced the **newest** undo entry, so
-        /// that what is recorded before the matching [`Self::end_undo_group`]
-        /// folds into that entry instead of becoming one of its own.
-        /// Answers whether there was an entry to join.
-        ///
-        /// [`Self::begin_undo_group`] always starts a *new* entry. This is
-        /// for the case where an edit turns out to belong with the one just
-        /// recorded and the caller only learns so afterwards — a platform
-        /// that phrases one composition as a session which closes and a
-        /// commit which follows it, where the two are one thing the user
-        /// did and must be one press of Undo.
-        ///
-        /// [`Self::cancel_undo_group`] at this level takes back only what was
-        /// recorded after the re-open, and leaves the entry it joined as it
-        /// was.
-        ///
-        /// Refuses while a group is open (there is nothing to re-open) and
-        /// when there is no entry at all. A caller that means "join *that*
-        /// entry" rather than "join whatever is newest" must check
-        /// [`Self::undo_depth`] itself: this method cannot tell which edit
-        /// the top of the stack came from.
         fn reopen_undo_group(&mut self) -> bool {
             if self.undo.group.is_some() || self.undo.undo.is_empty() {
                 return false;
@@ -1440,16 +1188,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Close the innermost `begin_undo_group`. Returns `true` when this
-        /// closed the outermost group and the group recorded an entry.
-        ///
-        /// Closing the outermost group ends its transaction, which is then
-        /// grouped as one (see the module docs): it may join the entry before
-        /// it, in which case [`Self::undo_depth`] does not grow.
-        ///
-        /// A group whose entry a nested [`Self::cancel_undo_group`] emptied
-        /// leaves no entry at all: an entry with no steps would undo to
-        /// nothing while still swallowing one press of Undo.
         fn end_undo_group(&mut self) -> bool {
             let Some(g) = &mut self.undo.group else {
                 return false;
@@ -1481,33 +1219,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Close the innermost `begin_undo_group` and roll back everything
-        /// recorded **inside it**, as one fresh change with no undo entry and
-        /// nothing to redo. Returns `true` when there was something to roll
-        /// back.
-        ///
-        /// The outermost cancel takes the whole group back and leaves no
-        /// entry, restoring the selection recorded before it — which is what
-        /// a failed multi-step command wants. A cancel at a deeper level
-        /// takes back only the steps since that level began, restores the
-        /// selection as it stood then, and leaves the group open with
-        /// everything the levels below it did intact: a nested command that
-        /// fails or refuses must not quietly discard its caller's earlier
-        /// edits. The outermost level of a group [`Self::reopen_undo_group`]
-        /// opened is canceled the same way: what was recorded since the
-        /// re-open goes, and the entry it continued stays as it was.
-        ///
-        /// The level closes even when the rollback fails (the store refused
-        /// a write of it), so no failure leaves a group open behind it. The
-        /// rollback then changed nothing, and what the level recorded stays
-        /// as a closed group would leave it: at the outermost level as an
-        /// undo entry of its own, which Undo takes back once the store
-        /// writes again; deeper, as part of the group's entry. The error is
-        /// returned.
-        ///
-        /// # Errors
-        ///
-        /// The store's error when the rollback fails; the group is closed either way.
         fn cancel_undo_group(&mut self) -> Result<bool> {
             let Some(g) = self.undo.group.as_mut() else {
                 return Ok(false);
@@ -1570,23 +1281,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Run `edit` as one undo group: everything it records folds into
-        /// one entry ([`Self::begin_undo_group`]), and when it fails, what it
-        /// did is rolled back ([`Self::cancel_undo_group`]) and its error
-        /// returned. Groups nest, so a failure inside takes back only what
-        /// `edit` did.
-        ///
-        /// When the rollback fails too, what `edit` did stays, closed as
-        /// [`Self::cancel_undo_group`] closes it, and the rollback's error is
-        /// returned in place of `edit`'s: the document has changed, and the
-        /// caller should not take the edit's refusal as saying it did not.
-        ///
-        /// A level `edit` opens and leaves open closes with the group: ended
-        /// with it when `edit` succeeds, rolled back with it when it fails.
-        ///
-        /// # Errors
-        ///
-        /// Whatever `edit` answers, after its changes were rolled back.
         fn grouped<T>(&mut self, edit: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
             let depth = self.undo_group_depth();
             self.begin_undo_group();
@@ -1636,11 +1330,6 @@ impl Document {
     }
 
     /// How many `begin_undo_group` calls are open (0 when none).
-    ///
-    /// A caller that opens groups inside someone else's — a command whose
-    /// handler runs other commands — reads this on entry and cancels back
-    /// down to it on failure, so it never rolls back a group it did not
-    /// open.
     pub fn undo_group_depth(&self) -> usize {
         self.undo.group.as_ref().map_or(0, |g| g.savepoints.len())
     }

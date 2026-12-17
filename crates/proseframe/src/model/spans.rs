@@ -1,11 +1,4 @@
 //! Spans (what the renderer consumes) and the incremental span cache.
-//!
-//! The cache mirrors the store's text as a list of blocks, each
-//! holding its text runs. Local edits mirror themselves into it as they
-//! happen and merges feed it the store's patches (see `patches`); it is
-//! rebuilt from the store's `spans` when a patch is not understood. Every read
-//! API on [`Document`] that returns spans, block positions, text or
-//! instance ranges is served from here.
 
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -40,20 +33,6 @@ pub struct TextRun {
     /// sentinel this run is as [`InstanceKind::Atomic`], and the inline
     /// container whose open or close token this run is as
     /// [`InstanceKind::Token`].
-    ///
-    /// One map rather than a set per product concept, because the
-    /// concepts are one shape and a reader that wants all of them —
-    /// a renderer, the clipboard, the golden dump — should not have to
-    /// know which sets exist. The kind is carried rather than looked up
-    /// so nothing downstream of the cache needs the schema.
-    ///
-    /// A published run carries **at most one** atomic or token instance
-    /// and is then *exactly* one [`crate::model::atoms::SENTINEL`]: the
-    /// cache normalizes the runs to the claim `SpanCache::atom_ranges`
-    /// resolved, because a mark boundary does not survive a concurrent
-    /// insert at it and the stored mark may therefore cover the
-    /// neighbors too (`SCHEMA.md` §10c). Range instances are published
-    /// as stored.
     pub instances: BTreeMap<InstanceId, InstanceKind>,
 }
 
@@ -75,9 +54,7 @@ impl TextRun {
 
     /// The inline container this run is a boundary token of, with the
     /// token's role, when it is one. A published run carries at most one
-    /// ([`Self::instances`]). Whether the token pairs with its partner is
-    /// the derived tree's answer ([`crate::model::inline`]), not the
-    /// run's.
+    /// ([`Self::instances`]).
     pub fn token(&self) -> Option<(&InstanceId, TokenRole)> {
         self.instances
             .iter()
@@ -598,9 +575,6 @@ pub(crate) fn shown_exactly(name: &str, value: &crate::store::Scalar, schema: &S
 pub(crate) type InstanceRanges = BTreeMap<InstanceId, (InstanceKind, Range)>;
 
 impl Clone for SpanCache {
-    /// A copy that shares every block with this cache until one of the
-    /// two changes it. Every block's part of the claim is read first, so
-    /// the blocks the two share carry it read and counted in both.
     fn clone(&self) -> SpanCache {
         self.read_unread_blocks();
         SpanCache {
@@ -1619,22 +1593,11 @@ impl Document {
     }
 
     /// The full content with block markers rendered as U+FFFC.
-    ///
-    /// An inline atom's sentinel is *also* U+FFFC ([`crate::model::atoms::SENTINEL`]), so this flat
-    /// form does not tell the two apart. Nothing needs it to: a block marker is asked for with
-    /// [`Contents::is_block`](crate::model::Contents::is_block) and an atom with
-    /// [`Contents::is_atom_at`](crate::model::Contents::is_atom_at), and
-    /// [`Contents::block_text`](crate::model::Contents::block_text) — which is what movement,
-    /// segmentation and the view use — holds a block's text without its marker, so the only U+FFFC
-    /// in it is an atom.
     pub fn text(&self) -> String {
         self.cache.text()
     }
 
     /// The text of a range, block markers rendered as U+FFFC.
-    ///
-    /// Read from the blocks the range touches, so it costs the range,
-    /// not the document.
     pub fn text_range(&self, range: impl Into<Range>) -> String {
         let mut out = String::new();
         for piece in self.cache.slice(range.into()) {

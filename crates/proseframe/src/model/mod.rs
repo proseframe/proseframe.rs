@@ -2,109 +2,6 @@
 //! selective undo over a document store. Headless; a UI is built on top
 //! of it and never below it.
 //!
-//! # The model
-//!
-//! A document lives in a **document store** ([`Store`](crate::store::Store), from
-//! `proseframe::store`), which the backend a [`crate::Document`] is made
-//! with makes: the in-memory store ([`crate::document::Memory`]),
-//! Automerge (the `automerge` feature) or Yrs (the `yrs` feature).
-//! [`Contents::capabilities`] says whether it can merge, fork and save.
-//!
-//! A document is one sequence in its store holding all text and *block
-//! markers*, plus a map of free-form metadata and a map of side objects
-//! ([`objects`]). Every position in the API is a Unicode code point index into
-//! that sequence; a block marker counts as exactly one position. Index 0
-//! is always the first block's marker, so every text position is inside a
-//! block by construction. Every block keeps its own marker: removing the
-//! first block removes its marker, and the next block's marker becomes
-//! index 0. A [`Range`] is
-//! half-open in these positions.
-//!
-//! Which blocks and marks a document may hold is a [`Schema`]: one
-//! [`BlockSpec`] per block type and one [`MarkSpec`] per mark type, each
-//! carrying the behavior an editor needs (what Enter creates, what
-//! Backspace at the start does, list numbering, legal attributes, mark
-//! expansion and exclusion). [`Schema::builtin`] holds paragraph, heading,
-//! blockquote, the table container, code block, the two list items, the
-//! two block atoms (`horizontal-rule` and `image`) and the six formatting
-//! marks. A block is a [`Block`]: a type name, a parent chain (nesting,
-//! outermost first) and an attribute map, stored on its marker in the
-//! shape the Automerge ProseMirror bridge uses (`type`, `parents`, `attrs`);
-//! [`BlockType`] is a closed *constructor* for the built-in blocks, and
-//! converts only to a [`Block`].
-//! [`crate::document::Edit::split`] inserts a marker,
-//! [`crate::document::Edit::join`] removes one and
-//! [`crate::document::Edit::set_block`] rewrites one in place.
-//!
-//! Formatting (bold, italic, links, ...) is the store's marks, whose
-//! expansion policy comes from the schema.
-//!
-//! Everything beside the text is one **instance** ([`instances`]): one
-//! mark named `<family>:<id>` of a family the schema declares
-//! instanced, plus a [`Payload`] under that same name. Distinct mark
-//! names mean concurrent instances never collide; marks follow the text
-//! through splits, merges and concurrent typing; and an instance whose
-//! mark no longer covers text is reported as *dangling* with its payload
-//! intact, never silently lost. Ranges are always derived from the span
-//! cache, never from cursors.
-//!
-//! An instance covers one of two things, and the schema says which. A
-//! **range annotation** ([`annotations`], [`MarkSpec::annotated`])
-//! covers a span of the document's own text: a comment, a highlight, a
-//! suggestion. An **inline atom** ([`atoms`],
-//! [`MarkSpec::atomic`]) covers exactly one [`atoms::SENTINEL`]
-//! character (U+FFFC), so it is one position and every range, selection,
-//! movement and undo step already knows what to do with it.
-//! Block-level atoms are something else: ordinary blocks whose
-//! [`BlockSpec`] says [`BlockContent::Atom`].
-//!
-//! An **inline container** ([`inline`], [`InlineSpec`]) is an inline node
-//! that holds text and other inline nodes: two sentinels, an open and a
-//! close token, each covered alone by the instance's mark with its role as
-//! the mark's value, the content between them, and the attributes in the
-//! side object. The tree is derived per block at read time by matching the
-//! tokens, and a token a merge left unpaired is read and reported
-//! ([`Contents::inline_problems`]), never repaired by writing.
-//!
-//! Every read (`spans`, `spans_in`, `text`, `blocks`, `block_at`,
-//! `annotations`, ...) is served from an incremental span cache that is
-//! updated from the store's change feed after every edit, merge, undo and
-//! redo. Each of those also records a [`Change`] summary (affected block
-//! range, whether structure changed, whether anything beside the text
-//! changed) that the engine and a view read to invalidate only what they
-//! must. Code outside reads the same records by block id, through
-//! [`crate::Document::watch`] and [`crate::Document::changed`].
-//!
-//! Cursors ([`Cursor`]) are stable references to elements of the text.
-//! Resolving one may scan the sequence (on Automerge it does), so they
-//! exist for persistence (the recorded selection, references a caller
-//! stores) and for undo; they are never used per frame.
-//!
-//! Undo is *selective*: undoing an edit applies its inverse as a fresh change
-//! against the current document, preserving concurrent edits merged since.
-//! See [`undo`] for the mechanism. Undo history is in memory only; it does
-//! not survive a checkpoint ([`crate::Document::checkpoint`],
-//! [`crate::Document::open`]).
-//!
-//! A **table** ([`tables`], [`tablemap`]) is a grid of cells addressed by
-//! row and column **ids**: the cells are ordinary text blocks carrying
-//! `table`, `row` and `col` inside a table container, and a side object
-//! `table:<id>` holds the store's lists that say which rows and columns
-//! there are, so two replicas that each insert a row keep both. The grid
-//! a reader sees ([`TableMap`]) is *derived* — overlong and colliding
-//! spans are clamped, missing slots are filled with phantom cells and a
-//! cell naming a row that is gone is reported as an orphan — and the
-//! derivation is never written back, so two replicas cannot race to
-//! repair one table. An orphan a merge leaves is taken out of its table
-//! by the merge repair, which every replica writes alike. See
-//! `SCHEMA.md` §10e.
-//!
-//! Text layout works in UTF-8 byte offsets; [`encoding`] converts between
-//! the two per block.
-//!
-//! See `README.md` for the API tour, invariants and measured performance,
-//! and `SPIKE.md` for the design spike this crate grew out of.
-//!
 //! # Attribution
 //!
 //! [`tablemap`] and the table operations in [`tables`] are a port of
@@ -211,21 +108,6 @@ pub use direction::TextDirection;
 pub use document::Document;
 #[cfg(not(feature = "internals"))]
 pub(crate) use document::Document;
-/// A document's contents as they stand, to read: what a [`crate::Read`]
-/// and an [`crate::Edit`] read through, and what the engine hands the
-/// providers an application gives it
-/// ([`HiddenText`](crate::engine::hidden::HiddenText),
-/// [`DrawnText`](crate::engine::drawn::DrawnText),
-/// [`DrawnBlocks`](crate::engine::drawn::DrawnBlocks),
-/// [`BlockParts`](crate::extension::BlockParts)) and a
-/// [`BlockCache`](crate::engine::block_cache::BlockCache) brings up to date.
-///
-/// Positions are Unicode code points into one sequence of text and block
-/// markers ([the model](self)). A provider reads the blocks
-/// (`block_count`, `block`, `block_text`, `block_runs`), the marks, the
-/// attributes, the inline containers and the side objects, and
-/// [`stamp`](Contents::stamp) says whether they are in the state it last
-/// read. An application writes through [`crate::Document::edit`], not here.
 pub use document::Document as Contents;
 pub use document::{Change, ChangeMark, DocumentId, Stamp, Touched};
 pub use encoding::BlockOffset;
@@ -281,17 +163,12 @@ mod automerge_constructors {
 
     impl Document {
         pub_for_internals_item! {
-            /// A fresh document on an Automerge store under the built-in
-            /// schema: a single empty default block (a paragraph) and a new
-            /// id.
             fn new() -> Document {
                 Document::with_schema(Schema::builtin())
             }
         }
 
         pub_for_internals_item! {
-            /// A fresh document on an Automerge store under `schema`: a
-            /// single empty block of the schema's default type and a new id.
             fn with_schema(schema: Schema) -> Document {
                 Document::with_store(Box::new(AutomergeStore::new()), schema)
                     .expect("a fresh document has the expected shape")
@@ -299,32 +176,12 @@ mod automerge_constructors {
         }
 
         pub_for_internals_item! {
-            /// Load a document saved with [`Document::save`] under the
-            /// built-in schema. The loaded replica gets a fresh actor id and
-            /// an empty undo history.
-            ///
-            /// # Errors
-            ///
-            /// [`ModelError::Store`](crate::model::ModelError::Store) for bytes that are
-            /// not a saved document, and
-            /// [`ModelError::Invariant`](crate::model::ModelError::Invariant) for one
-            /// without the model's layout.
             fn load(bytes: &[u8]) -> Result<Document> {
                 Document::load_with_schema(bytes, Schema::builtin())
             }
         }
 
         pub_for_internals_item! {
-            /// [`Document::load`] under `schema`. Bytes that are not a saved
-            /// document are [`ModelError::Store`](crate::model::ModelError::Store).
-            ///
-            /// Automerge's bytes only: this is the adapter's `load` followed by
-            /// [`Document::open`], which is how a document saved on any other
-            /// store that persists is opened.
-            ///
-            /// # Errors
-            ///
-            /// As [`Document::load`].
             fn load_with_schema(bytes: &[u8], schema: Schema) -> Result<Document> {
                 let store = AutomergeStore::load(bytes)?;
                 Document::open(Box::new(store), schema)
