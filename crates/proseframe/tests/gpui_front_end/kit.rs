@@ -516,6 +516,8 @@ front_end_kit::cases! {
     params: (cx: &mut TestAppContext),
     run: |case| run(cx, case),
     runs: [
+        a_held_drag_scrolls_as_far_in_the_same_time_at_any_frame_rate,
+        a_hosts_easing_moves_the_page_and_the_release_stops_it,
         every_edit_is_one_change,
         a_selection_that_moves_and_what_is_not_the_document_are_no_change,
         a_change_an_extension_or_the_host_makes_is_one_change,

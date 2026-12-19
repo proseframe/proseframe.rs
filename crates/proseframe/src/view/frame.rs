@@ -117,6 +117,13 @@ impl FrameState {
         self.max_scroll
     }
 
+    pub(crate) fn scroll_room(&self) -> (f32, f32) {
+        (
+            (-self.scroll_y).min(0.0),
+            (self.max_scroll - self.scroll_y).max(0.0),
+        )
+    }
+
     /// Set the scroll offset, clamped to the last known range.
     pub fn set_scroll_y(&mut self, y: f32) {
         self.scroll_y = y.clamp(0.0, self.max_scroll.max(0.0));

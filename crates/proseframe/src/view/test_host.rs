@@ -383,8 +383,11 @@ impl TestHost {
         self.bound().begin_gesture::<E>(gesture)
     }
 
-    /// One autoscroll step, as a window's next frame runs it
-    /// ([`Bound::autoscroll`]); `None` when nothing asks for one.
+    /// One frame of a drag that scrolls the page
+    /// ([`crate::view::autoscroll`]), as a window's next frame runs it;
+    /// `None` when nothing asks for one. It scrolls by the time since the
+    /// last one, so move the host's clock between them
+    /// ([`FrontEnd::set_clock`]).
     pub fn autoscroll(&mut self) -> Option<Response> {
         let shaper = self.shaper.as_ref();
         self.core

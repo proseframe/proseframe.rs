@@ -8,6 +8,7 @@ use proseframe::extension::{
     Autoscroll, CursorIcon, Extension, Gesture, GestureEvent, Handled, Host, PointerEvent,
     PointerInput,
 };
+use proseframe::view::clock::ManualClock;
 use proseframe::view::fit::{FitContent, Sizing};
 use proseframe::view::presentation::{NodeLook, Presentation};
 use proseframe::view::test_host::TestHost;
@@ -77,9 +78,15 @@ impl Extension for Bystander {
 }
 
 fn host() -> TestHost {
+    timed_host().0
+}
+
+fn timed_host() -> (TestHost, ManualClock) {
     let mut host = TestHost::new(numbered(40));
+    let clock = ManualClock::new(0);
+    host.set_clock(clock.clone());
     frame(&mut host);
-    host
+    (host, clock)
 }
 
 fn frame(host: &mut TestHost) {
@@ -220,7 +227,7 @@ fn the_gesture_outlives_its_node_collapsing_under_it() {
 
 #[test]
 fn near_the_edge_the_page_autoscrolls_and_each_step_moves_the_pointer_over_it() {
-    let mut host = host();
+    let (mut host, clock) = timed_host();
     let heard = Grip::installed(&mut host, Gesture::new(Autoscroll::NearEdge(48.0), None));
     host.size = (500.0, 300.0);
     frame(&mut host);
@@ -231,6 +238,7 @@ fn near_the_edge_the_page_autoscrolls_and_each_step_moves_the_pointer_over_it() 
     heard.borrow_mut().clear();
     let mut scrolls = Vec::new();
     for _ in 0..3 {
+        clock.advance(8);
         let before = host.frame_state().scroll_y();
         let step = host.autoscroll().expect("a step");
         assert!(step.redraw);
@@ -288,7 +296,7 @@ fn a_view_fitted_to_its_content_asks_its_host_to_scroll() {
 
 #[test]
 fn a_fitted_view_at_its_maximum_scrolls_inside_then_asks_its_host() {
-    let mut host = host();
+    let (mut host, clock) = timed_host();
     Grip::installed(&mut host, Gesture::new(Autoscroll::NearEdge(48.0), None));
     host.set_sizing(Sizing::FitContent(FitContent::new().max_height(240.0)));
     frame(&mut host);
@@ -302,6 +310,7 @@ fn a_fitted_view_at_its_maximum_scrolls_inside_then_asks_its_host() {
     assert_eq!(host.controller_mut().take_autoscroll_request(), None);
     let mut asked = None;
     for _ in 0..1000 {
+        clock.advance(8);
         host.autoscroll();
         asked = host.controller_mut().take_autoscroll_request();
         if asked.is_some() {

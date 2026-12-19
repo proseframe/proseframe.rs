@@ -1,5 +1,6 @@
 #![allow(unreachable_pub, dead_code, unused_imports)]
 
+mod autoscroll;
 mod change_notification;
 mod drawn_edits;
 mod drawn_runs;
@@ -17,6 +18,7 @@ mod text_colors;
 mod two_views;
 mod typing;
 
+pub use autoscroll::*;
 pub use change_notification::*;
 pub use drawn_edits::*;
 pub use drawn_runs::*;
@@ -358,6 +360,7 @@ pub fn all() -> Vec<(&'static str, Case)> {
     cases.extend_from_slice(drawn_runs::CASES);
     cases.extend_from_slice(parts::CASES);
     cases.extend_from_slice(two_views::CASES);
+    cases.extend_from_slice(autoscroll::CASES);
     #[cfg(feature = "reflow")]
     cases.extend_from_slice(reflow::CASES);
     cases

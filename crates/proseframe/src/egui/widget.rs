@@ -444,7 +444,10 @@ impl EditorWidget {
             );
         }
         if let Some(dy) = framed.host_scroll {
-            ui.scroll_with_delta(egui::vec2(0.0, -dy));
+            ui.scroll_with_delta_animation(
+                egui::vec2(0.0, -dy),
+                egui::style::ScrollAnimation::none(),
+            );
             ctx.request_repaint();
         }
 

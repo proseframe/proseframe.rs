@@ -107,6 +107,18 @@ impl ViewStyleMut<'_> {
         self.editor.view.front_end_mut().set_clock(clock);
     }
 
+    /// Ease the page as a drag scrolls it
+    /// ([`FrontEnd::set_autoscroll_easing`](crate::adapter::front_end::FrontEnd::set_autoscroll_easing)).
+    pub fn set_autoscroll_easing<E>(&mut self, start: impl Fn() -> E + 'static)
+    where
+        E: FnMut(crate::view::autoscroll::AutoscrollStep) -> f32 + 'static,
+    {
+        self.editor
+            .view
+            .front_end_mut()
+            .set_autoscroll_easing(start);
+    }
+
     /// Make the view a stop in the window's Tab order, where it falls among
     /// its host's stops. Off by default: a host that wants Tab to reach the
     /// text turns it on.

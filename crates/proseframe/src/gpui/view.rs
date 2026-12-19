@@ -119,12 +119,14 @@ pub enum EditorEvent {
     ForwardUndo,
     /// [`EditorEvent::ForwardUndo`], for redo.
     ForwardRedo,
-    /// A gesture's autoscroll asks the host's scroller to scroll by `dy`
-    /// pixels (positive down), while the view fits its content and cannot
-    /// scroll itself, as it can only at its maximum height
-    /// ([`crate::extension::Gesture`], [`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)):
-    /// announced at each step while the pointer is held near the view's
-    /// visible edge.
+    /// A drag asks the host's scroller to scroll by `dy` pixels (positive
+    /// down), while the view fits its content and cannot scroll itself, as
+    /// it can only at its maximum height
+    /// ([`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)):
+    /// a selection dragged past the view's visible edge, or a
+    /// [`crate::extension::Gesture`] that scrolls. Announced each frame,
+    /// already timed and eased ([`crate::view::autoscroll`]), so the host
+    /// scrolls by all of it at once.
     AutoscrollRequested {
         /// How far, positive down.
         dy: Pixels,

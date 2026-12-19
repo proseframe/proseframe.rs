@@ -4,6 +4,7 @@ use std::time::Duration;
 use crate::engine::{Editor, Keystroke, Platform, Selection, SurfaceConfig};
 use crate::model::{Cursor, Document};
 
+use crate::view::autoscroll::AutoscrollStep;
 use crate::view::blink::Blink;
 use crate::view::clipboard::{ClipboardCache, Copied, PastePayload, Pasteboard};
 use crate::view::clock::{Clock, SystemClock};
@@ -481,6 +482,25 @@ impl FrontEnd {
         self.session_time = false;
     }
 
+    /// Ease the page as a drag scrolls it
+    /// ([`crate::view::autoscroll`]): `start` makes an easing for each
+    /// drag, dropped when the drag ends, so what it remembers stays within
+    /// one. Each frame it is told where the page is and where it is
+    /// heading, and answers where the page should be now, which is kept
+    /// within the document; frames keep coming until it arrives.
+    ///
+    /// With none set the page goes straight to where it is heading, as it
+    /// does under reduced motion and the moment the drag ends.
+    ///
+    /// For a view fitted to its content, the steps its host's scroller is
+    /// asked for are eased already, and `page` counts them.
+    pub fn set_autoscroll_easing<E>(&mut self, start: impl Fn() -> E + 'static)
+    where
+        E: FnMut(AutoscrollStep) -> f32 + 'static,
+    {
+        self.control.autoscroll.set_easing(start);
+    }
+
     pub(crate) fn time_by_session(&mut self, clock: Box<dyn Clock>) {
         self.clock = clock;
         self.session_time = true;
@@ -727,6 +747,7 @@ impl Bound<'_> {
         let posture = self.core.posture();
         let now_ms = self.core.event_ms(self.editor);
         let core = &mut *self.core;
+        core.control.set_fitted(core.sizing.fit().is_some());
         f(
             &mut core.control,
             Parts {
@@ -1110,21 +1131,26 @@ impl Bound<'_> {
             if !self.core.control.wants_autoscroll(&self.core.edit) {
                 return None;
             }
-            let fitted = self.core.sizing.fit().is_some();
-            self.core.control.set_fitted(fitted);
+            let now = self.core.clock.now();
             #[cfg(feature = "reflow")]
             let before = (
                 self.core.control.gesture().is_some(),
                 self.core.state.scroll_y(),
             );
-            let response = self.with_control(shaper, |control, parts, session, _| {
-                control.autoscroll_step(parts, session)
+            let response = self.with_control(shaper, |control, parts, session, posture| {
+                control.autoscroll_step(now, parts, session, posture)
             });
             #[cfg(feature = "reflow")]
             if before.0 && self.core.state.scroll_y() != before.1 {
                 self.core.reflow.take_over_scroll();
             }
             Some(response)
+        }
+
+        fn keeps_scrolling(&self) -> bool {
+            let core = &*self.core;
+            core.control
+                .keeps_scrolling(&core.edit, &core.state, self.layout)
         }
 
         fn insert_from_input(&mut self, range_utf16: Option<StdRange<usize>>, text: &str) -> bool {
