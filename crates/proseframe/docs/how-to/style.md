@@ -49,6 +49,27 @@ The egui adapter sets text in Noto Serif, with four font styles embedded in the 
 
 A `Typography` has the body size and line height, a size and line height for each of the six heading levels, the gap after a block, the list indent, the quote inset, the column padding and measure, and the code, table, caret and decoration styles. Pass one to `with_typography` at creation, or to `set_typography` later, which lays every block out again.
 
+## Scrolling during a drag
+
+Drag a selection past the edge of the page and the page scrolls by itself, faster the further out the pointer is. The speed is in pixels a second, so it is the same on every display. `Typography`'s `autoscroll_speed` scales it: 1 by default, 2 for twice as fast.
+
+The page goes straight to where that speed takes it. To ease it, give the view an easing. Each frame it is told where the page is, where it is heading and how much time passed, and it answers where the page should be now:
+
+```rust,ignore
+use proseframe::view::autoscroll::AutoscrollStep;
+
+view.style_mut().set_autoscroll_easing(|| {
+    // Runs once per drag: anything kept here starts fresh in the next one.
+    |step: AutoscrollStep| {
+        // Cover half of what is left every 40 milliseconds.
+        let left = 0.5_f32.powf(step.elapsed.as_secs_f32() / 0.040);
+        step.heading + (step.page - step.heading) * left
+    }
+});
+```
+
+Letting go or pressing Escape stops the page at once, whatever the easing. Under reduced motion the easing is skipped.
+
 ## Trim the space above and below the text
 
 Each row is as tall as its line height, and the letters sit in the middle of it, so there is a little space above the capitals of the first row and below the baseline of the last. In a small box, a card or a note that fits its content, that space makes the text look lower in the box than its padding says. `text_box_trim` takes it away, the way CSS's `text-box: trim-both cap alphabetic` does: the top of the first row's capitals meets the top of the content, and the last row's baseline meets the bottom, so the padding you set is the space you see.
