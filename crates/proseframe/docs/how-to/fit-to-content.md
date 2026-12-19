@@ -81,7 +81,9 @@ let EditorEvent::Reveal(rect) = event else {
 };
 ```
 
-On egui the widget passes the rectangle to the enclosing scroll area itself.
+During a drag past the visible edge, the view asks for a scroll each frame instead, with `EditorEvent::AutoscrollRequested { dy }`. Handle it too, or a selection cannot be dragged past the edge of the window. The steps are already timed, so scroll by all of `dy` at once, with no animation of your own. To ease them, [give the view an easing](style.md#scrolling-during-a-drag).
+
+On egui the widget passes both to the enclosing scroll area itself.
 
 ## Submit on Enter
 

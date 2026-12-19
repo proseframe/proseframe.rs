@@ -162,7 +162,7 @@ The pane saves from its subscription to the view's events: `EditorEvent::Changed
 - `HeightChanged(height)` says the view's height changed while it fits its content, so a host that places what is around the view can move it.
 - `SettledHeightChanged(height)`, with the `reflow` feature, says where the height will come to rest when hiding or showing text slides it, ahead of the `HeightChanged` of every frame on the way.
 - `Reveal(bounds)` says what the host's scroller should bring into view, in the view's coordinates, since a view that fits its content does not scroll the caret itself.
-- `AutoscrollRequested { dy }` asks the host's scroller to scroll by `dy` pixels while the pointer is held near the view's edge during a drag.
+- `AutoscrollRequested { dy }` asks the host's scroller to scroll by `dy` pixels, once a frame, while a drag is held at or past the visible edge of a view that fits its content.
 - `FocusLeft` says an element hosted inside the view, such as a field in a card, took the keyboard; the selection is kept. `FocusReturned` says the view has the keyboard again.
 - `ForwardUndo` and `ForwardRedo` say the user asked to undo or redo in a view bound to another editor's field. The outer editor runs it; the view did not.
 
