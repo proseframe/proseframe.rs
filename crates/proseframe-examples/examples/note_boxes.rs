@@ -16,16 +16,18 @@
 //!
 //! The notes are in a column that scrolls: while the caret moves in a
 //! note shorter than its maximum, the column follows it
-//! ([`EditorEvent::Reveal`]). The notes take paragraphs and lists, bold,
-//! italic and links, and no tables or headings: the application chooses
-//! what a note may hold.
+//! ([`EditorEvent::Reveal`]), and while a selection is dragged past its
+//! edge the column scrolls ([`EditorEvent::AutoscrollRequested`]). The
+//! notes take paragraphs and lists, bold, italic and links, and no tables
+//! or headings: the application chooses what a note may hold.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::{env, process};
 
 use gpui::{
-    App, Context, Entity, Render, ScrollHandle, SharedString, Window, div, prelude::*, px, rgb,
+    App, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    rgb,
 };
 use proseframe::document::{Access, Error, Feature, Initial, Kit, Session};
 use proseframe::engine::{Command, Granularity, Keystroke, SurfaceConfig};
@@ -273,6 +275,9 @@ impl Notes {
         event: &EditorEvent,
         cx: &mut Context<Self>,
     ) {
+        if let EditorEvent::AutoscrollRequested { dy } = event {
+            return self.scroll_by(*dy, cx);
+        }
         let EditorEvent::Reveal(rect) = event else {
             return;
         };
@@ -282,15 +287,16 @@ impl Notes {
         let top = at.origin.y + rect.origin.y;
         let bottom = top + rect.size.height;
         let shown = self.scroll.bounds();
-        let mut offset = self.scroll.offset();
         if bottom > shown.bottom() {
-            offset.y -= bottom - shown.bottom();
+            self.scroll_by(bottom - shown.bottom(), cx);
         } else if top < shown.top() {
-            offset.y += shown.top() - top;
-        } else {
-            return;
+            self.scroll_by(top - shown.top(), cx);
         }
-        offset.y = offset.y.clamp(-self.scroll.max_offset().y, px(0.0));
+    }
+
+    fn scroll_by(&mut self, dy: Pixels, cx: &mut Context<Self>) {
+        let mut offset = self.scroll.offset();
+        offset.y = (offset.y - dy).clamp(-self.scroll.max_offset().y, px(0.0));
         self.scroll.set_offset(offset);
         cx.notify();
     }
