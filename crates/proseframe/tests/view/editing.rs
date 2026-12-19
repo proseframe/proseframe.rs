@@ -2,7 +2,7 @@ use crate::view::view_rig::docs::editor_and_layout;
 
 use proseframe::adapter::front_end::ImeEvent;
 use proseframe::adapter::front_end::control::Response;
-use proseframe::adapter::front_end::editing::{EditState, autoscroll_velocity};
+use proseframe::adapter::front_end::editing::EditState;
 use proseframe::engine::{Access, Command, Editor, Selection};
 use proseframe::extension::layout::{Affinity, scroll_to_reveal};
 use proseframe::extension::{InputOwner, PointerInput};
@@ -13,8 +13,6 @@ use proseframe::view::{MonoShaper, Rect};
 const ADVANCE: f32 = 10.0;
 const SHAPER: MonoShaper = MonoShaper { advance: ADVANCE };
 const LINE: f32 = 20.0;
-
-const AUTOSCROLL_STEP: f32 = 24.0;
 
 fn head(editor: &Editor) -> usize {
     editor.selection().head()
@@ -453,37 +451,6 @@ fn the_document_edge_keys_reach_the_engine() {
     );
 }
 
-#[test]
-fn a_drag_past_the_viewport_edge_scrolls_a_ramped_step_per_frame() {
-    assert_eq!(autoscroll_velocity(50.0, 0.0, 100.0, AUTOSCROLL_STEP), 0.0);
-    assert_eq!(autoscroll_velocity(0.0, 0.0, 100.0, AUTOSCROLL_STEP), 0.0);
-    assert_eq!(autoscroll_velocity(100.0, 0.0, 100.0, AUTOSCROLL_STEP), 0.0);
-    assert_eq!(
-        autoscroll_velocity(-1.0, 0.0, 100.0, AUTOSCROLL_STEP),
-        -AUTOSCROLL_STEP * 0.25
-    );
-    assert_eq!(
-        autoscroll_velocity(101.0, 0.0, 100.0, AUTOSCROLL_STEP),
-        AUTOSCROLL_STEP * 0.25
-    );
-    assert_eq!(
-        autoscroll_velocity(140.0, 0.0, 100.0, AUTOSCROLL_STEP),
-        AUTOSCROLL_STEP
-    );
-    assert_eq!(
-        autoscroll_velocity(-40.0, 0.0, 100.0, AUTOSCROLL_STEP),
-        -AUTOSCROLL_STEP
-    );
-    assert_eq!(
-        autoscroll_velocity(5000.0, 0.0, 100.0, AUTOSCROLL_STEP),
-        AUTOSCROLL_STEP * 4.0
-    );
-    assert_eq!(
-        autoscroll_velocity(-5000.0, 0.0, 100.0, AUTOSCROLL_STEP),
-        -AUTOSCROLL_STEP * 4.0
-    );
-}
-
 fn host_over(texts: &[&str]) -> TestHost {
     let mut doc = testing::fresh();
     for (i, text) in texts.iter().enumerate() {
@@ -646,21 +613,6 @@ fn a_move_with_no_press_before_it_selects_nothing() {
         assert_eq!(moved.response, Response::ignored(), "dragging: {dragging}");
         assert_eq!(host.selection(), (1, 1), "dragging: {dragging}");
     }
-}
-
-#[test]
-fn a_selection_drag_past_the_viewport_scrolls_a_step_a_frame_until_the_button_comes_up() {
-    let mut host = numbered_host(80);
-    let below = (50.0, host.size.1 + 200.0);
-    assert!(host.autoscroll().is_none(), "no drag, no step");
-    host.pointer(PointerInput::down((50.0, 10.0)));
-    assert!(host.autoscroll().is_none(), "a drag inside the viewport");
-    host.pointer(PointerInput::moved(below, true));
-    let step = host.autoscroll().expect("a step");
-    assert!(step.redraw);
-    assert!(host.frame_state().scroll_y() > 0.0, "it scrolled");
-    host.pointer(PointerInput::up(below));
-    assert!(host.autoscroll().is_none(), "the release ends it");
 }
 
 #[test]

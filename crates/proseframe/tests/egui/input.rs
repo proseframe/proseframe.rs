@@ -9,6 +9,7 @@ use proseframe::view::clock::ManualClock;
 const SIZE: [f32; 2] = [900.0, 760.0];
 
 struct Harness {
+    clock: ManualClock,
     ctx: egui::Context,
     doc: Handle,
     widget: EditorWidget,
@@ -21,8 +22,10 @@ impl Harness {
     fn new(document: Document) -> Harness {
         let ctx = context();
         let (doc, mut widget) = common::mounted(document, SurfaceConfig::rich_text(), &ctx);
-        widget.front_end_mut().set_clock(ManualClock::new(0));
+        let clock = ManualClock::new(0);
+        widget.front_end_mut().set_clock(clock.clone());
         let mut harness = Harness {
+            clock,
             ctx,
             doc,
             widget,
@@ -226,7 +229,7 @@ fn a_drag_below_the_viewport_autoscrolls() {
     let below = egui::pos2(from.x + 200.0, SIZE[1] + 80.0);
     h.pass(vec![egui::Event::PointerMoved(below)]);
     let first = h.widget.front_end().frame_state().scroll_y();
-    h.pass(Vec::new());
+    h.clock.advance(8);
     h.pass(Vec::new());
     let later = h.widget.front_end().frame_state().scroll_y();
     assert!(
@@ -235,6 +238,7 @@ fn a_drag_below_the_viewport_autoscrolls() {
     );
     h.pass(vec![release(below, modifiers)]);
     let settled = h.widget.front_end().frame_state().scroll_y();
+    h.clock.advance(8);
     h.pass(Vec::new());
     assert_eq!(
         h.widget.front_end().frame_state().scroll_y(),

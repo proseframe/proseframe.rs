@@ -874,9 +874,10 @@ pub struct Typography {
     pub gap_cursor: GapCursorStyle,
     /// A table's lines and column widths.
     pub table: TableStyle,
-    /// Pixels scrolled per frame when a drag selection leaves the
-    /// viewport, at the slowest ramp.
-    pub autoscroll_step: f32,
+    /// How fast the page scrolls by itself during a drag
+    /// ([`crate::view::autoscroll`]), as a multiple of the usual speed: 1
+    /// by default, 2 twice as fast, 0 not at all.
+    pub autoscroll_speed: f32,
 }
 
 impl Typography {
@@ -1136,7 +1137,7 @@ impl Default for Typography {
             caret: CaretStyle::default(),
             gap_cursor: GapCursorStyle::default(),
             table: TableStyle::default(),
-            autoscroll_step: 24.0,
+            autoscroll_speed: 1.0,
         }
     }
 }

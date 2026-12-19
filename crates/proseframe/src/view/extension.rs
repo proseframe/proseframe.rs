@@ -161,13 +161,13 @@ pub enum Autoscroll {
     /// Never: the page scrolls only when the user scrolls it.
     #[default]
     Off,
-    /// While the pointer is above or below the page, as a drag selection
-    /// scrolls.
+    /// While the pointer is above or below the page, as fast as a drag
+    /// selection scrolls: faster the further past the edge it is.
     OutsideViewport,
     /// While the pointer is within this many pixels of the page's top or
     /// bottom edge, or beyond it: what dragging something over a page
-    /// wants, since its target is on the page
-    /// (`crate::adapter::front_end::editing::edge_velocity`).
+    /// wants, since its target is on the page. Faster the deeper in it
+    /// is, up to a limit.
     NearEdge(f32),
 }
 
@@ -176,7 +176,7 @@ pub enum Autoscroll {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GestureEvent {
     /// The pointer moved, wherever it is, or the page scrolled under it
-    /// (an autoscroll step, a wheel): the event is at the pointer's window
+    /// (by itself, or by a wheel): the event is at the pointer's window
     /// point, resolved against the page as it is now.
     Move(PointerEvent),
     /// The button came up, wherever it is. The gesture has ended.

@@ -1137,46 +1137,6 @@ impl EditState {
     }
 }
 
-crate::model::pub_for_internals_item! {
-    /// How far the view scrolls per frame while a drag selection is outside
-    /// the viewport.
-    ///
-    /// `step` is [`crate::view::typography::Typography::autoscroll_step`].
-    ///
-    /// A drag keeps selecting when the pointer leaves the element, and
-    /// leaving it *vertically* also scrolls, a step per frame, with the hit
-    /// test re-run at the same point each frame. `y` is the pointer, `top`
-    /// and `bottom` the viewport's edges, in the same space. The step ramps
-    /// with the distance past the edge — 40 px doubles it — and is clamped
-    /// to a quarter step and four steps, so a pointer just past the edge
-    /// creeps and one flung to the corner of the screen does not teleport.
-    /// Zero means the pointer is inside and nothing scrolls.
-    pub fn autoscroll_velocity(y: f32, top: f32, bottom: f32, step: f32) -> f32 {
-        if y < top {
-            -step * ((top - y) / 40.0).clamp(0.25, 4.0)
-        } else if y > bottom {
-            step * ((y - bottom) / 40.0).clamp(0.25, 4.0)
-        } else {
-            0.0
-        }
-    }
-}
-
-pub(crate) fn edge_velocity(y: f32, top: f32, bottom: f32, zone: f32, step: f32) -> f32 {
-    let zone = if zone.is_nan() { 0.0 } else { zone.max(0.0) };
-    if zone == 0.0 {
-        return autoscroll_velocity(y, top, bottom, step);
-    }
-    let factor = |depth: f32| (2.0 * depth / zone).clamp(0.25, 4.0);
-    if y < top + zone {
-        -step * factor(top + zone - y)
-    } else if y > bottom - zone {
-        step * factor(y - (bottom - zone))
-    } else {
-        0.0
-    }
-}
-
 fn execute(editor: &mut Editor, layout: &mut DocumentLayout, command: Command) -> Result<Outcome> {
     let outcome = editor.execute(command);
     layout.sync(editor.document());

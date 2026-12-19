@@ -5,6 +5,8 @@ use gpui::{
     MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, TestAppContext,
     VisualTestContext, Window, div, point, px,
 };
+#[cfg(feature = "gpui")]
+use proseframe::adapter::front_end::ViewFrontEnd;
 use proseframe::engine::{Command, SurfaceConfig};
 use proseframe::gpui::EditorView;
 use proseframe::model::{Document, Mark, builtin};
@@ -221,6 +223,34 @@ fn a_drag_that_leaves_the_view_keeps_selecting_and_autoscrolls(cx: &mut TestAppC
         released,
         "a move after the release changed the selection"
     );
+}
+
+#[cfg(feature = "gpui")]
+#[gpui::test]
+fn a_drag_held_past_the_view_asks_for_frames_until_the_documents_end(cx: &mut TestAppContext) {
+    let (view, cx, _doc) = open(cx, long_document(), false);
+    let clock = ManualClock::new(0);
+    cx.update(|_, cx| view.update(cx, |view, _| view.style_mut().set_clock(clock.clone())));
+    let none = Modifiers::none();
+    cx.simulate_mouse_down(point(px(100.0), px(60.0)), MouseButton::Left, none);
+    cx.simulate_mouse_move(point(px(300.0), px(450.0)), MouseButton::Left, none);
+    cx.run_until_parked();
+    let mut frames = 0;
+    while {
+        clock.advance(8);
+        let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        asked > 0
+    } {
+        frames += 1;
+        assert!(frames < 2000, "held at the end, it still asks for frames");
+    }
+    assert!(frames > 3, "{frames}");
+    let (scroll, end) = cx.update(|_, cx| {
+        let state = view.read(cx).front_end().frame_state();
+        (state.scroll_y(), state.max_scroll())
+    });
+    assert!(end > 0.0 && scroll == end, "{scroll} of {end}");
 }
 
 #[gpui::test]

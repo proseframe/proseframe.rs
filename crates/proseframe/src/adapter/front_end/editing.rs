@@ -36,5 +36,5 @@
 //! row and out the other side returns to the original column. Anything
 //! else — typing, deleting, clicking, horizontal movement — clears it.
 
-pub use crate::view::editing::autoscroll_velocity;
+pub use crate::view::autoscroll::{autoscroll_velocity, edge_velocity};
 pub use crate::view::editing::{ColumnResize, EditState};

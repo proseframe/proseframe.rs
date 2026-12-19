@@ -393,16 +393,16 @@ impl Seam {
         }
         let shaper = kit.shaper;
         let window_focused = area.window_focused;
-        let (autoscrolled, host_scroll) = if area.still {
+        let (step_animates, host_scroll) = if area.still {
             (false, None)
         } else {
             let fitted = b.core.sizing().fit().is_some();
             b.core
                 .controller_mut()
                 .set_visible(area.visible.filter(|_| fitted));
-            let autoscrolled = b.autoscroll(shaper).is_some();
+            let step_animates = b.autoscroll(shaper).is_some_and(|step| step.animate);
             (
-                autoscrolled,
+                step_animates,
                 b.core.controller_mut().take_autoscroll_request(),
             )
         };
@@ -481,7 +481,8 @@ impl Seam {
         let nodes = painting.nodes.clone();
         self.painting = walked.declined.then(|| Rc::new(painting));
         let animate = walked.animate;
-        if animate || effects.animate || autoscrolled || host_scroll.is_some() {
+        let scrolls = !area.still && b.keeps_scrolling();
+        if animate || effects.animate || step_animates || scrolls || host_scroll.is_some() {
             kit.platform.request_frame(None);
         }
         if !area.still

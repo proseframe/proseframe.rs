@@ -308,6 +308,8 @@ front_end_kit::cases! {
         an_extension_painting_over_the_text_reads_the_moment_while_it_moves,
     ],
     cannot: [
+        a_held_drag_scrolls_as_far_in_the_same_time_at_any_frame_rate => "the test host draws stills, which scroll by no drag: tests/view/autoscroll.rs steps it",
+        a_hosts_easing_moves_the_page_and_the_release_stops_it => "the test host draws stills, which scroll by no drag: tests/view/autoscroll.rs steps it",
         two_views_side_by_side_type_into_the_one_clicked => "the test host is one view over an editor of its own: mounting two and binding a field are each front end's own glue",
         a_field_shows_its_attribute_and_typing_in_it_lands_in_the_outer_document => "the test host is one view over an editor of its own: mounting two and binding a field are each front end's own glue",
         undo_and_redo_in_a_field_run_on_the_outer_document => "the test host is one view over an editor of its own: mounting two and binding a field are each front end's own glue",

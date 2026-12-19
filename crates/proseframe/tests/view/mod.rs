@@ -5,6 +5,7 @@ mod view_rig;
 
 mod a11y_text;
 mod alignment;
+mod autoscroll;
 mod blink;
 mod block_drag;
 mod boundary_at;

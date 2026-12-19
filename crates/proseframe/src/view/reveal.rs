@@ -61,6 +61,10 @@ impl Reveal {
         self.caret = true;
     }
 
+    pub(crate) fn forget_caret(&mut self) {
+        self.caret = false;
+    }
+
     /// Ask the next frame to scroll a range into view. It reveals one
     /// rectangle — the union of the range's glyph boxes — so pass the
     /// part that moved rather than a whole grown selection if only its

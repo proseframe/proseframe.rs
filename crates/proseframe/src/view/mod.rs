@@ -27,6 +27,7 @@
 
 pub(crate) mod a11y;
 pub(crate) mod accessible;
+pub mod autoscroll;
 pub(crate) mod blink;
 pub(crate) mod block_atoms;
 pub mod block_drag;

@@ -1,11 +1,13 @@
 use std::ops::Range as StdRange;
+use std::time::Instant;
 
 use crate::engine::{Applied, ClipboardPayload, Command, Editor, Granularity, Keystroke, Outcome};
 use crate::model::ModelError;
 
+use crate::view::autoscroll::{DragScroll, autoscroll_velocity, edge_velocity};
 use crate::view::blink::Blink;
 use crate::view::clipboard::{ClipboardCache, Copied, PastePayload, Pasteboard};
-use crate::view::editing::{EditState, autoscroll_velocity, edge_velocity};
+use crate::view::editing::EditState;
 use crate::view::extension::{
     Autoscroll, CursorIcon, Dispatch, Effects, Extension, Gesture, GestureChange, GestureEvent,
     Handled, Host, InputOwner, PointerEvent, PointerInput, PointerKind,
@@ -14,7 +16,7 @@ use crate::view::frame::{self, FrameState};
 use crate::view::ime;
 use crate::view::input::{Routing, route};
 use crate::view::layout::DocumentLayout;
-use crate::view::reveal::Reveal;
+use crate::view::reveal::{Reveal, Scroll};
 use crate::view::shaper::Shaper;
 use crate::view::theme::Theme;
 
@@ -319,14 +321,13 @@ pub fn apply_prepared(effects: Effects, pasteboard: &mut dyn Pasteboard) -> Resp
 pub struct Controller {
     origin: Option<(f32, f32)>,
     drag_point: Option<(f32, f32)>,
-    autoscroll: f32,
+    pub(crate) autoscroll: DragScroll,
     failures: Vec<ModelError>,
     forwarded: Vec<Command>,
     gesture: Option<RunningGesture>,
     visible: Option<(f32, f32)>,
     fitted: bool,
     requested: Option<f32>,
-    posture: Option<Posture>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -410,11 +411,20 @@ impl Controller {
         Some((window_point.0 - x, window_point.1 - y))
     }
 
-    /// Whether a drag outside the viewport is still asking to be
-    /// scrolled a step per frame. The timer is the adapter's; the answer
-    /// is not.
+    /// Whether a drag is scrolling the page: the pointer is where it
+    /// scrolls, or the page is still on its way.
     pub fn wants_autoscroll(&self, edit: &EditState) -> bool {
-        self.autoscroll != 0.0 && (edit.is_drag_selecting() || self.gesture.is_some())
+        (self.autoscroll.speed() != 0.0 || self.autoscroll.is_moving())
+            && (edit.is_drag_selecting() || self.gesture.is_some())
+    }
+
+    pub(crate) fn keeps_scrolling(
+        &self,
+        edit: &EditState,
+        state: &FrameState,
+        layout: &DocumentLayout,
+    ) -> bool {
+        self.wants_autoscroll(edit) && self.autoscroll.wants_frames(self.room(state, layout))
     }
 
     /// Begin a gesture owned by the extension of concrete type `owner`
@@ -431,7 +441,7 @@ impl Controller {
         edit.end_drag();
         edit.cancel_resize(layout);
         self.drag_point = None;
-        self.autoscroll = 0.0;
+        self.autoscroll.stop();
         self.gesture = Some(RunningGesture {
             owner,
             gesture,
@@ -442,7 +452,7 @@ impl Controller {
     /// End the running gesture, telling its owner nothing.
     pub fn end_gesture(&mut self) {
         if self.gesture.take().is_some() {
-            self.autoscroll = 0.0;
+            self.autoscroll.stop();
         }
     }
 
@@ -458,22 +468,21 @@ impl Controller {
 
     /// Where the view shows on screen, as the window `y` of its visible
     /// top and bottom, for an adapter whose view a host's scroller clips
-    /// (a view fitted to its content inside a scrolled page): a gesture
-    /// autoscrolls near those edges. `None` (the default) is the view's
-    /// own viewport.
+    /// (a view fitted to its content inside a scrolled page): a drag
+    /// autoscrolls at those edges.
     pub fn set_visible(&mut self, visible: Option<(f32, f32)>) {
         self.visible = visible;
     }
 
-    /// Tell the controller whether the view fits its content: a
-    /// gesture's autoscroll then asks the host's scroller
+    /// Tell the controller whether the view fits its content: a drag's
+    /// autoscroll then asks the host's scroller
     /// ([`Controller::take_autoscroll_request`]) where the view cannot
     /// scroll itself (it scrolls inside only at its maximum height).
     pub fn set_fitted(&mut self, fitted: bool) {
         self.fitted = fitted;
     }
 
-    /// How far the autoscroll steps of a view fitted to its content asked
+    /// How far drags over a view fitted to its content asked
     /// the host's scroller to scroll since the last call, positive down:
     /// GPUI's `EditorEvent::AutoscrollRequested`, egui's enclosing
     /// `ScrollArea`.
@@ -560,8 +569,7 @@ impl Controller {
         if let Some(gesture) = &mut self.gesture {
             gesture.point = Some(point);
         }
-        self.posture = Some(posture);
-        self.update_gesture_autoscroll(point.0.1, session.state, parts.layout);
+        self.update_autoscroll(point.0.1, session.state, parts.layout);
         let Some(event) =
             self.gesture_event(PointerKind::Move, point, input, &mut parts, session.shaper)
         else {
@@ -573,35 +581,49 @@ impl Controller {
         response
     }
 
-    fn update_gesture_autoscroll(
-        &mut self,
-        window_y: f32,
-        state: &FrameState,
-        layout: &DocumentLayout,
-    ) {
-        let Some(gesture) = self.gesture else {
-            return;
+    fn update_autoscroll(&mut self, window_y: f32, state: &FrameState, layout: &DocumentLayout) {
+        let scale = layout.typography().autoscroll_speed;
+        let mode = self
+            .gesture
+            .map_or(Autoscroll::OutsideViewport, |g| g.gesture.autoscroll);
+        let speed = match (mode, self.visible_band(state, layout)) {
+            (Autoscroll::Off, _) | (_, None) => 0.0,
+            (Autoscroll::OutsideViewport, Some((top, bottom))) => {
+                autoscroll_velocity(window_y, top, bottom, scale)
+            }
+            (Autoscroll::NearEdge(zone), Some((top, bottom))) => {
+                edge_velocity(window_y, top, bottom, zone, scale)
+            }
         };
-        let step = layout.typography().autoscroll_step;
-        let Some((top, bottom)) = self.visible_band(state, layout) else {
-            self.autoscroll = 0.0;
-            return;
-        };
-        self.autoscroll = match gesture.gesture.autoscroll {
-            Autoscroll::Off => 0.0,
-            Autoscroll::OutsideViewport => autoscroll_velocity(window_y, top, bottom, step),
-            Autoscroll::NearEdge(zone) => edge_velocity(window_y, top, bottom, zone, step),
-        };
+        self.autoscroll.set_speed(speed);
     }
 
     fn visible_band(&self, state: &FrameState, layout: &DocumentLayout) -> Option<(f32, f32)> {
-        if let Some(visible) = self.visible {
-            return Some(visible);
-        }
+        self.visible.or_else(|| self.view_band(state, layout))
+    }
+
+    fn view_band(&self, state: &FrameState, layout: &DocumentLayout) -> Option<(f32, f32)> {
         let (_, origin_y) = self.origin?;
         let viewport = state.viewport()?;
         let top = origin_y + state.scroll_y() - layout.typography().padding;
         Some((top, top + viewport.height))
+    }
+
+    fn room(&self, state: &FrameState, layout: &DocumentLayout) -> (f32, f32) {
+        let (up, down) = state.scroll_room();
+        if !self.fitted {
+            return (up, down);
+        }
+        if self.gesture.is_some() {
+            return (f32::NEG_INFINITY, f32::INFINITY);
+        }
+        match (self.visible, self.view_band(state, layout)) {
+            (Some((top, bottom)), Some((view_top, view_bottom))) => (
+                up - (top - view_top).max(0.0),
+                down + (view_bottom - bottom).max(0.0),
+            ),
+            _ => (up, down),
+        }
     }
 
     /// The page moved under a gesture's pointer (a wheel): its owner hears
@@ -753,6 +775,13 @@ impl Controller {
             && !key.shift
         {
             return self.cancel_gesture(parts, session, posture, pasteboard);
+        }
+        if key.key == "escape" && parts.edit.is_drag_selecting() {
+            parts.edit.end_drag();
+            self.autoscroll.stop();
+            self.drag_point = None;
+            response.consumed = true;
+            response.redraw = true;
         }
         if !session.extensions.is_empty() {
             let dispatch = self.dispatch_key(key, parts.reborrow(), session.reborrow(), posture);
@@ -1063,7 +1092,13 @@ impl Controller {
         self.update_autoscroll(input.window_point.1, session.state, parts.layout);
         if self.drag_to(input.window_point, parts.reborrow(), session.shaper) {
             response.redraw = true;
+            if self.autoscroll.speed() != 0.0 {
+                parts.reveal.forget_caret();
+            } else if !self.fitted {
+                self.reveal_dragged(parts.reborrow(), &session, posture);
+            }
         }
+        response.redraw |= self.wants_autoscroll(parts.edit);
         response
     }
 
@@ -1126,7 +1161,7 @@ impl Controller {
             Err(error) => self.note_failure(error),
         }
         if was_selecting {
-            self.autoscroll = 0.0;
+            self.autoscroll.stop();
             self.drag_point = None;
             response.redraw = true;
         }
@@ -1206,25 +1241,40 @@ impl Controller {
         paints(before.as_ref()) || paints(session.state.inline_hover())
     }
 
-    /// One step of a drag that has left the viewport: scroll, then
-    /// re-run the hit test at the same point. The adapter calls it once
-    /// per frame while [`Controller::wants_autoscroll`] holds.
-    pub fn autoscroll_step(&mut self, mut parts: Parts<'_>, session: Session<'_>) -> Response {
+    /// One frame of a drag that scrolls the page: scroll it by the time
+    /// since the last one, then re-run the hit test at the same point. The
+    /// adapter calls it once per frame while
+    /// [`Controller::wants_autoscroll`] holds, with the instant the frame
+    /// is drawn at.
+    pub fn autoscroll_step(
+        &mut self,
+        now: Instant,
+        mut parts: Parts<'_>,
+        session: Session<'_>,
+        posture: Posture,
+    ) -> Response {
         parts.stamp();
         let mut response = Response::ignored();
+        if !self.wants_autoscroll(parts.edit) {
+            return response;
+        }
+        let before = session.state.scroll_y();
+        let room = self.room(session.state, parts.layout);
+        let dy = self
+            .autoscroll
+            .step(now, before, room, posture.reduced_motion);
+        let (up, down) = session.state.scroll_room();
+        let inside = dy.clamp(up, down);
+        session.state.scroll_by(inside);
+        if session.state.scroll_y() != before {
+            response.redraw = true;
+            self.shift_origin(before - session.state.scroll_y());
+        }
+        if self.fitted && dy != inside {
+            *self.requested.get_or_insert(0.0) += dy - inside;
+            self.autoscroll.asked_host(dy - inside);
+        }
         if self.gesture.is_some() {
-            if self.autoscroll == 0.0 {
-                return response;
-            }
-            let before = session.state.scroll_y();
-            session.state.scroll_by(self.autoscroll);
-            if session.state.scroll_y() != before {
-                response.redraw = true;
-                self.shift_origin(before - session.state.scroll_y());
-            } else if self.fitted {
-                *self.requested.get_or_insert(0.0) += self.autoscroll;
-            }
-            let posture = self.posture.unwrap_or(Posture::new(false));
             let mut board = Capture {
                 incoming: None,
                 outgoing: None,
@@ -1232,35 +1282,37 @@ impl Controller {
             let moved = self.gesture_scrolled(parts, session, posture, &mut board);
             response.redraw |= moved.redraw;
             response.animate |= moved.animate;
-            return response;
-        }
-        if self.autoscroll == 0.0 || !parts.edit.is_drag_selecting() {
-            return response;
-        }
-        let before = session.state.scroll_y();
-        session.state.scroll_by(self.autoscroll);
-        if let Some(p) = self.drag_point
-            && self.drag_to(p, parts.reborrow(), session.shaper)
+        } else if let Some(point) = self.drag_point
+            && self.drag_to(point, parts.reborrow(), session.shaper)
         {
-            response.redraw = true;
-        }
-        if session.state.scroll_y() != before {
+            parts.reveal.forget_caret();
             response.redraw = true;
         }
         response
     }
 
-    fn update_autoscroll(&mut self, window_y: f32, state: &FrameState, layout: &DocumentLayout) {
-        let Some((_, origin_y)) = self.origin else {
+    fn reveal_dragged(&mut self, parts: Parts<'_>, session: &Session<'_>, posture: Posture) {
+        let Some(viewport) = session.state.viewport().filter(|_| posture.accepts_input) else {
             return;
         };
-        let Some(viewport) = state.viewport() else {
-            return;
+        let caret = parts
+            .edit
+            .caret_rect(parts.editor, parts.layout, session.shaper);
+        let y = session.state.scroll_y();
+        let scroll = Scroll {
+            y,
+            max: session.state.max_scroll(),
+            padding: parts.layout.typography().padding,
+            height: viewport.height,
         };
-        let top = origin_y + state.scroll_y() - layout.typography().padding;
-        let bottom = top + viewport.height;
-        self.autoscroll =
-            autoscroll_velocity(window_y, top, bottom, layout.typography().autoscroll_step);
+        let revealed = parts.reveal.apply(
+            parts.editor,
+            parts.layout,
+            session.shaper,
+            Some(caret),
+            scroll,
+        );
+        self.autoscroll.reveal(revealed.scroll_y - y);
     }
 
     fn drag_to(
@@ -1298,7 +1350,7 @@ impl Controller {
             parts.edit.end_drag();
             parts.edit.cancel_resize(parts.layout);
             self.drag_point = None;
-            self.autoscroll = 0.0;
+            self.autoscroll.stop();
             if parts.editor.is_composing() {
                 let canceled = parts.editor.cancel_composition();
                 parts.sync();

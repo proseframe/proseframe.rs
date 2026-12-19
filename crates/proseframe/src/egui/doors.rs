@@ -33,6 +33,15 @@ impl WidgetStyleMut<'_> {
         self.view.set_theme(theme);
     }
 
+    /// Ease the page as a drag scrolls it
+    /// ([`FrontEnd::set_autoscroll_easing`](crate::adapter::front_end::FrontEnd::set_autoscroll_easing)).
+    pub fn set_autoscroll_easing<E>(&mut self, start: impl Fn() -> E + 'static)
+    where
+        E: FnMut(crate::view::autoscroll::AutoscrollStep) -> f32 + 'static,
+    {
+        self.view.front_end_mut().set_autoscroll_easing(start);
+    }
+
     /// Hand input to the extensions or take it back
     /// ([`crate::adapter::front_end::Bound::set_input_owner`]).
     pub fn set_input_owner(&mut self, input: crate::view::extension::InputOwner) {

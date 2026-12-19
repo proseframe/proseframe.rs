@@ -182,13 +182,14 @@ pub enum EditorEvent {
     ForwardUndo,
     /// [`EditorEvent::ForwardUndo`], for redo.
     ForwardRedo,
-    /// A gesture's autoscroll asks the host's scroller to scroll by `dy`
-    /// pixels (positive down), while the view fits its content and cannot
-    /// scroll itself, as it can only at its maximum height
-    /// ([`crate::extension::Gesture`], [`FrontEnd::set_sizing`]):
-    /// announced at each step while the pointer is held near the view's
-    /// visible edge. The gesture's owner hears where the pointer is on
-    /// the page once the host has scrolled.
+    /// A drag asks the host's scroller to scroll by `dy` pixels (positive
+    /// down), while the view fits its content and cannot scroll itself, as
+    /// it can only at its maximum height
+    /// ([`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)):
+    /// a selection dragged past the view's visible edge, or a
+    /// [`crate::extension::Gesture`] that scrolls. Announced each frame,
+    /// already timed and eased ([`crate::view::autoscroll`]), so the host
+    /// scrolls by all of it at once.
     AutoscrollRequested {
         /// How far, positive down.
         dy: Pixels,
@@ -457,6 +458,13 @@ impl EditorView {
 
     pub(crate) fn set_clock(&mut self, clock: impl Clock + 'static) {
         self.view.front_end_mut().set_clock(clock);
+    }
+
+    pub(crate) fn set_autoscroll_easing<E>(&mut self, start: impl Fn() -> E + 'static)
+    where
+        E: FnMut(crate::view::autoscroll::AutoscrollStep) -> f32 + 'static,
+    {
+        self.view.front_end_mut().set_autoscroll_easing(start);
     }
 
     /// The label assistive technology announces for the document node.
