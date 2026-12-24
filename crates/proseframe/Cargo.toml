@@ -126,6 +126,11 @@ name = "hidden_words"
 harness = false
 
 [[bench]]
+name = "replace_word"
+harness = false
+required-features = ["automerge"]
+
+[[bench]]
 name = "automerge_apply"
 harness = false
 required-features = ["automerge"]

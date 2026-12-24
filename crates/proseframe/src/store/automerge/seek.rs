@@ -255,11 +255,19 @@ thread_local! {
     static PROBE_READS: Cell<usize> = const { Cell::new(0) };
     static CHANGES_READ: Cell<usize> = const { Cell::new(0) };
     static MARK_READS: Cell<usize> = const { Cell::new(0) };
+    static COPIES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "testing"))]
-pub(super) fn take_passes() -> [usize; 4] {
-    [&SEQUENCE_WALKS, &PROBE_READS, &CHANGES_READ, &MARK_READS].map(|counter| counter.replace(0))
+pub(super) fn take_passes() -> [usize; 5] {
+    [
+        &SEQUENCE_WALKS,
+        &PROBE_READS,
+        &CHANGES_READ,
+        &MARK_READS,
+        &COPIES,
+    ]
+    .map(|counter| counter.replace(0))
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -276,6 +284,14 @@ fn count(counter: &'static std::thread::LocalKey<Cell<usize>>) {
 
 #[cfg(not(any(test, feature = "testing")))]
 pub(super) fn marks_read() {}
+
+#[cfg(any(test, feature = "testing"))]
+pub(super) fn copied() {
+    count(&COPIES);
+}
+
+#[cfg(not(any(test, feature = "testing")))]
+pub(super) fn copied() {}
 
 #[cfg(any(test, feature = "testing"))]
 fn walked() {

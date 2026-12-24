@@ -534,3 +534,66 @@ fn a_field_another_writer_made_reads_and_merges_through_the_model() {
     assert!(doc.undo().unwrap());
     assert_eq!(doc.text_attr(&field), "A caption");
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    Changes,
+    AnAuthor,
+    AChangeThatWaitsForAnother,
+}
+
+#[test]
+fn an_edit_abandoned_after_part_of_it_was_read_leaves_the_store_as_it_was() {
+    for held in [
+        Held::Changes,
+        Held::AnAuthor,
+        Held::AChangeThatWaitsForAnother,
+    ] {
+        let mut store = AutomergeStore::new();
+        layout(&mut store);
+        if held == Held::AnAuthor {
+            store.set_store_author(Some(b"someone"));
+        }
+        store.insert_text(1, "calm water").unwrap();
+        let shared = store.version();
+        let mut peer = AutomergeStore::load(&store.save().unwrap()).unwrap();
+        peer.insert_text(1, "very ").unwrap();
+        let first = peer.save_since(&shared).unwrap();
+        let after_first = peer.version();
+        peer.insert_text(1, "still ").unwrap();
+        let second = peer.save_since(&after_first).unwrap();
+        if held == Held::AChangeThatWaitsForAnother {
+            store.receive(&second).unwrap();
+        }
+        let whole = |store: &mut AutomergeStore| {
+            (
+                store.spans(),
+                store.element_ids(0..store.len()),
+                store.actor(),
+                store.waiting(),
+                store.version(),
+            )
+        };
+        let before = whole(&mut store);
+
+        store.insert_text(1, "x").unwrap();
+        store.begin_log();
+        store.delete(3, 4).unwrap();
+        store.take_patches();
+        store.begin_log();
+        store.insert_text(3, "y").unwrap();
+        store.abandon();
+        assert_eq!(whole(&mut store), before, "{held:?}");
+
+        store.insert_text(store.len(), " now").unwrap();
+        store.receive(&first).unwrap();
+        store.receive(&second).unwrap();
+        let mut loaded = AutomergeStore::load(&store.save().unwrap()).unwrap();
+        assert_eq!(loaded.spans(), store.spans(), "{held:?}");
+        assert!(!loaded.waiting(), "{held:?}");
+        assert!(
+            text(&store).contains("still very calm water now"),
+            "{held:?}"
+        );
+    }
+}

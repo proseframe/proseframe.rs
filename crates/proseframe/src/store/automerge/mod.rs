@@ -47,13 +47,19 @@ pub struct AutomergeStore {
     logging: bool,
     made: seek::Made,
     places: seek::Places,
-    undo_point: Option<Box<AutoCommit>>,
+    undo_point: Option<UndoPoint>,
     actor_wrote: Option<bool>,
     context: Option<ChangeContext>,
     waiting: Vec<Waiting>,
     received: u64,
     took_in: bool,
     marks_cleared: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone)]
+enum UndoPoint {
+    Copy(Box<AutoCommit>),
+    Heads(Vec<ChangeHash>),
 }
 
 #[derive(Debug, Clone)]
@@ -144,17 +150,19 @@ pub struct LookupPasses {
     pub slow_reads: usize,
     pub changes_read: usize,
     pub marks_read: usize,
+    pub copies: usize,
 }
 
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 pub fn take_lookup_passes() -> LookupPasses {
-    let [walks, slow_reads, changes_read, marks_read] = seek::take_passes();
+    let [walks, slow_reads, changes_read, marks_read, copies] = seek::take_passes();
     LookupPasses {
         walks,
         slow_reads,
         changes_read,
         marks_read,
+        copies,
     }
 }
 
@@ -357,28 +365,44 @@ impl AutomergeStore {
     }
 
     fn before_write(&mut self) {
-        if self.undo_point.is_some() || self.doc.pending_ops() > 0 {
+        if self.undo_point.is_some() {
             return;
         }
+        self.close_stamped();
         let wrote = match self.actor_wrote {
             Some(wrote) => wrote,
             None => *self
                 .actor_wrote
                 .insert(self.doc.get_last_local_change().is_some()),
         };
-        if !wrote {
-            self.undo_point = Some(Box::new(self.doc.clone()));
-        }
+        self.undo_point = Some(if wrote && !self.waiting() {
+            UndoPoint::Heads(self.doc.get_heads())
+        } else {
+            seek::copied();
+            UndoPoint::Copy(Box::new(self.doc.clone()))
+        });
     }
 
     fn am(e: automerge::AutomergeError) -> StoreError {
         StoreError::Invariant(format!("automerge refused: {e}"))
     }
 
-    fn keep_undo_point(&mut self) {
-        if self.undo_point.is_none() && self.doc.pending_ops() > 0 {
-            self.undo_point = Some(Box::new(self.doc.clone()));
-        }
+    fn return_to(&mut self, point: UndoPoint) {
+        let doc = match point {
+            UndoPoint::Copy(doc) => *doc,
+            UndoPoint::Heads(heads) if heads == self.doc.get_heads() => return,
+            UndoPoint::Heads(heads) => {
+                let mut doc = self
+                    .doc
+                    .fork_at(&heads)
+                    .expect("the document still holds the changes the edit began with");
+                doc.set_author(self.doc.get_author().cloned());
+                doc.set_actor(self.doc.get_actor().clone());
+                doc
+            }
+        };
+        self.doc = doc;
+        self.actor_wrote = None;
     }
 
     fn shares_history_with(&self, other: &AutomergeStore) -> bool {
@@ -934,11 +958,10 @@ impl Store for AutomergeStore {
     }
 
     fn abandon(&mut self) -> Vec<Replaced> {
-        if let Some(point) = self.undo_point.take() {
-            self.doc = *point;
-            self.actor_wrote = None;
-        }
         self.doc.rollback();
+        if let Some(point) = self.undo_point.take() {
+            self.return_to(point);
+        }
         self.doc.reset_diff_cursor();
         self.logging = false;
         self.refresh_seq();
@@ -949,7 +972,6 @@ impl Store for AutomergeStore {
         if self.logging {
             return;
         }
-        self.keep_undo_point();
         self.close_stamped();
         self.doc.update_diff_cursor();
         self.logging = true;
@@ -961,7 +983,6 @@ impl Store for AutomergeStore {
         if !self.logging {
             return Vec::new();
         }
-        self.keep_undo_point();
         self.close_stamped();
         let since = std::mem::take(&mut self.took_in).then(|| self.doc.diff_cursor());
         let patches = self.doc.diff_incremental();

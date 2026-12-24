@@ -953,16 +953,6 @@ impl Document {
     }
 
     fn land(&mut self, gone: &[ElementId], after: Option<&ElementId>) {
-        let Some(first) = gone.first() else {
-            return;
-        };
-        let target = match after {
-            Some(after) => self.position(&Cursor::after(after)).ok(),
-            None => Some(self.store.len()),
-        };
-        if self.store.position(&Cursor::after(first)).ok() == target {
-            return;
-        }
         let after = after.map(|id| id.as_str().to_owned());
         for id in gone {
             let key = id.as_str().to_owned();
