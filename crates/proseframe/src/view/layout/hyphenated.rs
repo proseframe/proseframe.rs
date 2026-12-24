@@ -374,16 +374,9 @@ pub(super) fn greedy_line(
             break;
         };
         let row_start = start + shaped.fragments[row].byte_range.start;
-        let head = if row == 0 {
-            None
-        } else {
-            let piece = Piece::of(request, start..row_start);
-            let head = shape_line(shaper, &piece.request(request), now);
-            if head.fragments.len() != row {
-                out.append(Lines::of(shaped), (start, chars_to(start)));
-                break;
-            }
-            Some(head)
+        let Some(head) = rows_above(shaper, request, (&shaped, row), start, now) else {
+            out.append(Lines::of(shaped), (start, chars_to(start)));
+            break;
         };
         let piece = Piece::of(request, row_start..at);
         if !hyphen {
@@ -395,8 +388,8 @@ pub(super) fn greedy_line(
                 out.append(Lines::of(shaped), (start, chars_to(start)));
                 break;
             }
-            if let Some(head) = head {
-                out.append(Lines::of(head), (start, chars_to(start)));
+            for (rows, from) in head {
+                out.append(Lines::of(rows), (from, chars_to(from)));
             }
             out.append(Lines::of(alone), (row_start, chars_to(row_start)));
             in_a_row = 0;
@@ -419,8 +412,8 @@ pub(super) fn greedy_line(
             out.append(Lines::of(shaped), (start, chars_to(start)));
             break;
         };
-        if let Some(head) = head {
-            out.append(Lines::of(head), (start, chars_to(start)));
+        for (rows, from) in head {
+            out.append(Lines::of(rows), (from, chars_to(from)));
         }
         let hyphen_row = out.rows();
         out.append(Lines::of(alone), (row_start, chars_to(row_start)));
@@ -437,6 +430,42 @@ pub(super) fn greedy_line(
     out
 }
 
+fn rows_above(
+    shaper: &dyn Shaper,
+    request: &ShapeRequest<'_>,
+    (shaped, row): (&ShapedText, usize),
+    start: usize,
+    indent: Indent,
+) -> Option<Vec<(ShapedText, usize)>> {
+    let from = |row: usize| start + shaped.fragments[row].byte_range.start;
+    let cuts_a_word = |row: usize| splits_letters(request.text, from(row));
+    let word_row = (1..=row).rev().find(|&row| !cuts_a_word(row)).unwrap_or(0);
+    let mut out = Vec::new();
+    for rows in [0..word_row, word_row..row] {
+        if rows.is_empty() {
+            continue;
+        }
+        let indent = if rows.start == 0 {
+            indent
+        } else {
+            indent.after_first()
+        };
+        let piece = Piece::of(request, from(rows.start)..from(rows.end));
+        let set = shape_line(shaper, &piece.request(request), indent);
+        if set.fragments.len() != rows.len() {
+            return None;
+        }
+        out.push((set, from(rows.start)));
+    }
+    Some(out)
+}
+
+fn splits_letters(text: &str, at: usize) -> bool {
+    let before = text[..at].chars().next_back();
+    let after = text[at..].chars().next();
+    before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)
+}
+
 fn choose(
     shaped: &ShapedText,
     row: usize,
@@ -446,16 +475,17 @@ fn choose(
     hyphen_width: &dyn Fn(usize) -> f32,
 ) -> Option<Choice> {
     let frag = &shaped.fragments[row];
-    let next = shaped.fragments.get(row + 1)?;
+    let below = shaped
+        .fragments
+        .get(row + 1..)
+        .filter(|rows| !rows.is_empty())?;
     let row_start = start + frag.byte_range.start;
     let end = start + frag.byte_range.end;
-    let next_end = start + next.byte_range.end;
-    let before = text[..end].chars().next_back()?;
     let after = text[end..].chars().next()?;
     if after.is_whitespace() || frag.hard_break {
         return None;
     }
-    let cut = before.is_alphanumeric() && after.is_alphanumeric();
+    let cut = splits_letters(text, end);
     let word_end = text[end..]
         .find(char::is_whitespace)
         .map_or(text.len(), |at| end + at);
@@ -468,7 +498,15 @@ fn choose(
         let wide = if at <= end {
             x(frag, row_start, at)
         } else {
-            full + x(next, end, at)
+            let past = below
+                .iter()
+                .take_while(|next| start + next.byte_range.start < at);
+            full + past
+                .map(|next| {
+                    let from = start + next.byte_range.start;
+                    x(next, from, at.min(start + next.byte_range.end))
+                })
+                .sum::<f32>()
         };
         wide + hyphen_width(at) <= room + FITS
     };
@@ -476,7 +514,7 @@ fn choose(
         if cut {
             at > row_start && at <= end
         } else {
-            at > end && at < word_end && at <= next_end
+            at > end && at < word_end
         }
     });
     candidates.copied().find(|&at| fits(at)).map(|at| Choice {

@@ -49,7 +49,8 @@ layout internal made public; no host hook to register a dictionary.
    in order: if the shaper moved the next word whole to the next row, or cut a word too wide for
    a row, the row takes the latest break point of that word that fits with the hyphen's width
    (measured once per line with `Shaper::measure_run_text`). The rows above it are shaped again as
-   one piece, the row is shaped alone with the hyphen character added after its text, and the rest
+   one piece (two when the row is inside a word cut over several rows, so that word's rows stay
+   its own), the row is shaped alone with the hyphen character added after its text, and the rest
    of the line is wrapped again from the break with the hanging indent. When the row comes back
    wider than its room, or the rows above it come back as a different number of rows, the line
    keeps the shaper's rows from there. A row directly after `max_consecutive` hyphenated rows is
@@ -87,7 +88,7 @@ three when the line's first row has a first-line or hanging indent:
 | What | Calls, at most |
 | --- | --- |
 | the line's greedy wrap | one pass |
-| each row broken with a hyphen | two passes (the rows above it, the rest of the line) and one shape of the row with its hyphen |
+| each row broken with a hyphen | two passes (the rows above it, the rest of the line), one shape of the row with its hyphen, and one more when the row is inside a word too long for a row |
 | measuring the hyphen | one `measure_run_text` per line that has break points |
 | aligned rows | as before: the hyphen joins the row's last piece, no extra call |
 
