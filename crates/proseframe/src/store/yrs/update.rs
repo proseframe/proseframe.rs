@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::catch_unwind;
 use std::sync::Arc;
 
@@ -84,10 +84,14 @@ pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
 fn blocks_and_deletes(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
     let mut decoder = DecoderV1::new(Cursor::new(bytes));
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
     let clients: u32 = decoder.read_var().ok()?;
     for _ in 0..clients {
         let n: u32 = decoder.read_var().ok()?;
         let client = read_client(&mut decoder)?;
+        if !seen.insert(client) {
+            return None;
+        }
         let mut clock: u32 = decoder.read_var().ok()?;
         for _ in 0..n {
             let info = decoder.read_info().ok()?;
