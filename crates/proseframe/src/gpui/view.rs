@@ -903,20 +903,11 @@ impl EditorView {
     }
 
     fn took(&mut self, framed: &Framed) {
-        self.shown = self.generation();
-        let origin = framed.origin;
-        self.last_exposed = self
-            .view
-            .seam
-            .painting
+        let painting = self.view.seam.painting.clone();
+        let blocks = painting
             .as_ref()
-            .map_or_else(Vec::new, |painting| {
-                painting
-                    .blocks
-                    .iter()
-                    .map(|(i, (x, y), layout)| (*i, (origin.0 + x, origin.1 + y), layout.clone()))
-                    .collect()
-            });
+            .map_or(&[][..], |painting| &painting.blocks);
+        self.showed(blocks, framed.origin, &framed.nodes, framed.host_reveal);
         if self.collect_a11y_stats {
             let stats = view_a11y::stats(&view_a11y::text_runs(&self.last_exposed));
             self.view.front_end_mut().frame_state_mut().stats_mut().a11y = Some(stats);
@@ -924,13 +915,27 @@ impl EditorView {
         if let Some(accessible) = &framed.accessible {
             *self.a11y_frame.borrow_mut() = Some(accessible.clone());
         }
-        if framed.host_reveal.is_some() {
-            self.host_reveal = framed.host_reveal;
-        }
         if framed.host_scroll.is_some() {
             self.host_scroll = framed.host_scroll;
         }
-        self.last_nodes.clone_from(&framed.nodes);
+    }
+
+    fn showed(
+        &mut self,
+        blocks: &[(usize, (f32, f32), Rc<BlockLayout>)],
+        origin: (f32, f32),
+        nodes: &[crate::view::node::ExposedNode],
+        host_reveal: Option<Rect>,
+    ) {
+        self.shown = self.generation();
+        self.last_exposed = blocks
+            .iter()
+            .map(|(i, (x, y), layout)| (*i, (origin.0 + x, origin.1 + y), layout.clone()))
+            .collect();
+        self.last_nodes = nodes.to_vec();
+        if host_reveal.is_some() {
+            self.host_reveal = host_reveal;
+        }
     }
 
     /// One frame drawn headless into a list, in paint order: every
@@ -967,9 +972,45 @@ impl EditorView {
         surface.into_log()
     }
 
+    /// One live frame laid out headless and painted nowhere: the column is
+    /// centered, padded and scrolled in `bounds` as in a window, so
+    /// [`Self::pointer_event`] and [`Self::dispatch_key`] land where they
+    /// would there. For a test of an extension that paints through
+    /// [`GpuiPainter`](crate::extension::GpuiPainter), which
+    /// [`Self::draw_with`] cannot record. What the extensions asked for is
+    /// in the answer's `effects`, not applied.
+    #[cfg(feature = "testing")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
+    pub fn prepare_with(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        theme: Theme,
+        shaper: &dyn crate::view::shaper::Shaper,
+        focused: bool,
+    ) -> crate::view::frame::Prepared {
+        self.view.front_end_mut().set_theme(theme);
+        self.view.front_end_mut().set_focused(focused);
+        self.bounds = Some(bounds);
+        let at = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let (prepared, origin) = self.view.with_bound(|bound| {
+            let prepared = bound.prepare(shaper, size);
+            let origin = bound.place(at, size.0, prepared.viewport);
+            (prepared, origin)
+        });
+        self.showed(
+            &prepared.blocks,
+            origin,
+            &prepared.nodes,
+            prepared.host_reveal,
+        );
+        prepared
+    }
+
     /// Delivers a pointer event to the extensions headless and returns
     /// their answer. The view itself does nothing with the event. It
-    /// passes before the first frame, which [`Self::draw_with`] draws.
+    /// passes before the first frame ([`Self::draw_with`],
+    /// [`Self::prepare_with`]).
     #[cfg(feature = "testing")]
     #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
     pub fn pointer_event(
