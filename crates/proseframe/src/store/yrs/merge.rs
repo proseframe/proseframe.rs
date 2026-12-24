@@ -7,6 +7,7 @@ use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Assoc, DeepObservable, ID, IdSet, StickyIndex, Transact, Update};
 
+use crate::store::yrs::formats::cleared;
 use crate::store::yrs::update::{self, BlockIndex};
 use crate::store::yrs::{YrsStore, diff, obj_id_of, yerr};
 use crate::store::{Result, Store};
@@ -24,9 +25,12 @@ impl YrsStore {
     pub(super) fn merge_update(&mut self, bytes: &[u8]) -> Result<()> {
         let parts = update::read_parts(bytes);
         let updates = self.removals_of_own_keys_apart(bytes, parts.as_ref())?;
-        let overlapped = parts
+        let formats = parts
             .as_ref()
-            .and_then(|(blocks, _)| self.overlapped(blocks));
+            .map(|(blocks, _)| self.formats(blocks))
+            .unwrap_or_default();
+        let overlapped = self.overlapped(&formats);
+        self.marks_cleared.extend(cleared(&formats));
         let logged = self.log.wants();
         let before = logged.then(|| diff::Capture::read(self));
         let seq = self.seq_id();

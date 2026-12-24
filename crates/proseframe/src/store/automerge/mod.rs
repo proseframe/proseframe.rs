@@ -53,6 +53,7 @@ pub struct AutomergeStore {
     waiting: Vec<Waiting>,
     received: u64,
     took_in: bool,
+    marks_cleared: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +217,7 @@ impl AutomergeStore {
             waiting: Vec::new(),
             received: 0,
             took_in: false,
+            marks_cleared: BTreeSet::new(),
         }
     }
 
@@ -952,6 +954,7 @@ impl Store for AutomergeStore {
         self.doc.update_diff_cursor();
         self.logging = true;
         self.took_in = false;
+        self.marks_cleared.clear();
     }
 
     fn take_patches(&mut self) -> Vec<Patch> {
@@ -1091,6 +1094,12 @@ impl ReplicatedStore for AutomergeStore {
         receipt
     }
 
+    fn marks_cleared(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.marks_cleared)
+            .into_iter()
+            .collect()
+    }
+
     fn waiting(&mut self) -> bool {
         !self.doc.get_missing_deps(&[]).is_empty()
     }
@@ -1163,6 +1172,11 @@ impl AutomergeStore {
         let mut written: BTreeSet<(String, String)> = BTreeSet::new();
         for change in self.doc.get_changes(since) {
             for op in change.decode().operations {
+                if let OpType::MarkBegin(mark) = &op.action
+                    && mark.value == ScalarValue::Null
+                {
+                    self.marks_cleared.insert(mark.name.to_string());
+                }
                 let writes = matches!(op.action, OpType::Put(_) | OpType::Make(_));
                 if let (true, automerge::legacy::Key::Map(key)) = (writes, op.key) {
                     written.insert((op.obj.to_string(), key.to_string()));

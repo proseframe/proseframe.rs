@@ -439,30 +439,38 @@ fn undo_of_creating_an_annotation_a_teammate_resized_after_restoring_its_letter_
         return;
     }
     let cases = [
-        ("onto my surviving letters", 3..4, r(1, 3)),
-        ("onto my letters and theirs", 3..4, r(1, 9)),
-        ("off my first letter", 1..2, r(2, 4)),
+        ("onto my surviving letters", 3..4, Some(r(1, 3))),
+        ("onto my letters and theirs", 3..4, Some(r(1, 9))),
+        ("off my first letter", 1..2, Some(r(2, 4))),
+        ("nowhere", 3..4, None),
     ];
     for (what, restored, resized) in cases {
-        let mut a = common::doc_with("the quick brown fox jumps over the lazy dog");
-        let id = a.annotate(1..4, &meta("theme-1", "alice")).unwrap();
-        let mut b = a.fork().unwrap();
-        b.delete(restored).unwrap();
-        assert!(b.undo().unwrap());
-        sync(&mut a, &mut b);
-        b.move_annotation(&id, resized).unwrap();
-        sync(&mut a, &mut b);
+        for in_one_sync in [false, true] {
+            let what = format!("{what}, in one sync: {in_one_sync}");
+            let mut a = common::doc_with("the quick brown fox jumps over the lazy dog");
+            let id = a.annotate(1..4, &meta("theme-1", "alice")).unwrap();
+            let mut b = a.fork().unwrap();
+            b.delete(restored.clone()).unwrap();
+            assert!(b.undo().unwrap());
+            if !in_one_sync {
+                sync(&mut a, &mut b);
+            }
+            if let Some(resized) = resized {
+                b.move_annotation(&id, resized).unwrap();
+            }
+            sync(&mut a, &mut b);
 
-        assert!(a.undo().unwrap());
-        sync(&mut a, &mut b);
-        for d in [&a, &b] {
-            let kept = d.annotation(&id);
-            assert_eq!(
-                kept.as_ref().map(|k| (k.range, k.payload().str("label"))),
-                Some((Some(resized), Some("theme-1"))),
-                "{what}"
-            );
-            check_cache(d);
+            assert!(a.undo().unwrap());
+            sync(&mut a, &mut b);
+            for d in [&a, &b] {
+                let kept = d.annotation(&id);
+                assert_eq!(
+                    kept.as_ref().map(|k| (k.range, k.payload().str("label"))),
+                    resized.map(|resized| (Some(resized), Some("theme-1"))),
+                    "{what}"
+                );
+                check_cache(d);
+            }
         }
     }
 }

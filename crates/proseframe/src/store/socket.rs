@@ -771,6 +771,19 @@ pub trait ReplicatedStore: PersistentStore {
         Ok(false)
     }
 
+    /// The names of the marks the changes last taken in cleared somewhere,
+    /// once each, whether or not anything they cleared is left: a letter
+    /// put in, marked and cleared within them shows in no patch as one that
+    /// was marked. Asked after [`Store::take_patches`] has answered for the
+    /// merge, and forgotten once told.
+    ///
+    /// Undo asks this to keep an annotation another replica has moved.
+    /// A store that cannot say answers nothing, as this does unless
+    /// overridden, and undo then goes by the patches alone.
+    fn marks_cleared(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// True while the store holds back something it took in until what it
     /// builds on arrives.
     fn waiting(&mut self) -> bool;

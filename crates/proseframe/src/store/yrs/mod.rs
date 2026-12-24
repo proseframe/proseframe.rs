@@ -14,7 +14,7 @@ mod versions;
 
 use std::any::Any as StdAny;
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -229,6 +229,7 @@ pub struct YrsStore {
     dirty: bool,
     begun: Option<Begun>,
     closed_early: Vec<formats::ClosedEarly>,
+    marks_cleared: BTreeSet<String>,
     log: PatchLog,
 }
 
@@ -331,6 +332,7 @@ impl YrsStore {
             dirty: false,
             begun: None,
             closed_early: Vec::new(),
+            marks_cleared: BTreeSet::new(),
             log: PatchLog::default(),
         };
         store.refresh_seq();
@@ -1474,6 +1476,7 @@ impl Store for YrsStore {
     }
 
     fn begin_log(&mut self) {
+        self.marks_cleared.clear();
         self.log.begin();
     }
 
@@ -1552,6 +1555,12 @@ impl ReplicatedStore for YrsStore {
 
     fn settle_marks(&mut self) -> Result<bool> {
         self.reopen()
+    }
+
+    fn marks_cleared(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.marks_cleared)
+            .into_iter()
+            .collect()
     }
 
     fn waiting(&mut self) -> bool {

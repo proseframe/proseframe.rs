@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use yrs::block::ItemContent;
-use yrs::{ClientID, ID, ReadTxn, StateVector, Transact};
+use yrs::{ClientID, ID, ReadTxn, Transact};
 
 use crate::store::yrs::convert::{MarkVal, Marks, any_to_mark};
 use crate::store::yrs::update;
@@ -29,27 +29,33 @@ struct Ends {
     closed: Vec<Option<MarkVal>>,
 }
 
-fn formats(
-    blocks: &[update::Block],
-    known: &StateVector,
-) -> HashMap<(ClientID, u32), (Arc<str>, Option<MarkVal>)> {
-    let format = |block: &update::Block| {
-        let ItemContent::Format(name, value) = &block.item.as_ref()?.content else {
-            return None;
-        };
-        let value = (**value != Any::Null).then(|| any_to_mark(value));
-        (block.start >= known.get(&block.client))
-            .then(|| ((block.client, block.start), (Arc::clone(name), value)))
-    };
-    blocks.iter().filter_map(format).collect()
+type Formats = HashMap<(ClientID, u32), (Arc<str>, Option<MarkVal>)>;
+
+pub(super) fn cleared(formats: &Formats) -> impl Iterator<Item = String> + '_ {
+    let clears = |value: &Option<MarkVal>| value.as_ref().is_some_and(|v| v.value.is_none());
+    formats
+        .values()
+        .filter(move |(_, value)| clears(value))
+        .map(|(name, _)| name.to_string())
 }
 
 impl YrsStore {
-    pub(super) fn overlapped(&self, blocks: &[update::Block]) -> Option<Overlapped> {
+    pub(super) fn formats(&self, blocks: &[update::Block]) -> Formats {
         let known = self.doc.transact().state_vector();
-        let formats = formats(blocks, &known);
+        let format = |block: &update::Block| {
+            let ItemContent::Format(name, value) = &block.item.as_ref()?.content else {
+                return None;
+            };
+            let value = (**value != Any::Null).then(|| any_to_mark(value));
+            (block.start >= known.get(&block.client))
+                .then(|| ((block.client, block.start), (Arc::clone(name), value)))
+        };
+        blocks.iter().filter_map(format).collect()
+    }
+
+    pub(super) fn overlapped(&self, formats: &Formats) -> Option<Overlapped> {
         let mut names: HashMap<String, Ends> = HashMap::new();
-        for ((client, clock), (name, value)) in &formats {
+        for ((client, clock), (name, value)) in formats {
             let closes = clock
                 .checked_sub(1)
                 .and_then(|before| formats.get(&(*client, before)))

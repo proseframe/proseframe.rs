@@ -742,7 +742,9 @@ impl Document {
         if self.inserted {
             let patches = self.store.take_patches();
             if std::mem::take(&mut self.undo.taking_in) {
-                self.note_merged_writes(&patches);
+                let cleared = self.store.tier().replicated();
+                let cleared = cleared.map_or_else(Vec::new, |store| store.marks_cleared());
+                self.note_merged_writes(&patches, cleared);
                 self.note_merged_marks(&patches);
             }
             if let Some(snapshot) = self.snapshot.take() {

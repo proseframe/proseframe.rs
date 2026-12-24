@@ -438,6 +438,10 @@ impl ReplicatedStore for FailingStore {
         self.switch.count_call();
         self.inner_replicated().settle_marks()
     }
+    fn marks_cleared(&mut self) -> Vec<String> {
+        self.switch.count_call();
+        self.inner_replicated().marks_cleared()
+    }
     fn waiting(&mut self) -> bool {
         self.switch.count_call();
         self.inner_replicated().waiting()

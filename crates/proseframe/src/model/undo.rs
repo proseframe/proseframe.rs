@@ -407,6 +407,7 @@ pub(crate) struct WrittenSince {
     keys: HashMap<(ObjectId, String), u64>,
     inside: HashMap<ObjectId, u64>,
     extents: HashMap<String, u64>,
+    cleared: HashMap<String, u64>,
     arrived_marked: HashMap<String, Vec<(u64, ElementId)>>,
     everything: u64,
     prune_at: usize,
@@ -429,6 +430,10 @@ impl WrittenSince {
         self.everything > since || self.extents.get(name).is_some_and(|&at| at > since)
     }
 
+    fn cleared(&self, name: &str, since: u64) -> bool {
+        self.cleared.get(name).is_some_and(|&at| at > since)
+    }
+
     fn arrived_marked_since<'a>(
         &'a self,
         name: &str,
@@ -446,6 +451,7 @@ impl WrittenSince {
         self.keys.len()
             + self.inside.len()
             + self.extents.len()
+            + self.cleared.len()
             + self.arrived_marked.values().map(Vec::len).sum::<usize>()
     }
 
@@ -3226,7 +3232,8 @@ impl Document {
             let extent_built_on = self.undo.written.extent(key, marked_at)
                 && (self.marked_text(key) != self.unmoved_text(key, ids, marked_at)
                     || self.marked_markers(key) != self.live_markers(ids));
-            if payload_built_on || extent_built_on {
+            let moved = self.undo.written.cleared(key, marked_at);
+            if payload_built_on || extent_built_on || moved {
                 built_on.insert((obj.clone(), key.clone()));
             }
         }
@@ -3467,8 +3474,12 @@ impl Document {
             && self.current_saved_value(wrote) == self.kept_saved_value(key, now)
     }
 
-    pub(crate) fn note_merged_writes(&mut self, patches: &[Patch]) {
+    pub(crate) fn note_merged_writes(&mut self, patches: &[Patch], cleared: Vec<String>) {
         let at = self.undo.written.epoch + 1;
+        for name in cleared {
+            self.undo.written.extents.insert(name.clone(), at);
+            self.undo.written.cleared.insert(name, at);
+        }
         for patch in patches {
             if matches!(patch.action, PatchAction::Reset) {
                 self.undo.written.everything = at;
@@ -3614,6 +3625,7 @@ impl Document {
                 written.keys.retain(|_, at| *at > floor);
                 written.inside.retain(|_, at| *at > floor);
                 written.extents.retain(|_, at| *at > floor);
+                written.cleared.retain(|_, at| *at > floor);
                 written.arrived_marked.retain(|_, ids| {
                     ids.retain(|(at, _)| *at > floor);
                     !ids.is_empty()
@@ -3623,6 +3635,7 @@ impl Document {
                 written.keys.clear();
                 written.inside.clear();
                 written.extents.clear();
+                written.cleared.clear();
                 written.arrived_marked.clear();
             }
         }
