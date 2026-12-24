@@ -29,6 +29,8 @@
 //! }
 //! ```
 
+use std::rc::Rc;
+
 use crate::model::{ChangeMark, Contents};
 
 const STATES_KEPT: usize = 2;
@@ -46,14 +48,38 @@ struct State<T> {
     mark: ChangeMark,
     blocks: Vec<Slot<T>>,
     command: Option<u64>,
+    scratch: bool,
+}
+
+impl<T> Clone for State<T> {
+    fn clone(&self) -> State<T> {
+        State {
+            mark: self.mark,
+            blocks: self.blocks.clone(),
+            command: self.command,
+            scratch: self.scratch,
+        }
+    }
 }
 
 enum Slot<T> {
-    Answer(T),
-    DuringCommand(T),
-    Stale(T),
+    Answer(Rc<T>),
+    DuringCommand(Rc<T>),
+    Stale(Rc<T>),
     Changed,
     Forgotten,
+}
+
+impl<T> Clone for Slot<T> {
+    fn clone(&self) -> Slot<T> {
+        match self {
+            Slot::Answer(answer) => Slot::Answer(answer.clone()),
+            Slot::DuringCommand(answer) => Slot::DuringCommand(answer.clone()),
+            Slot::Stale(answer) => Slot::Stale(answer.clone()),
+            Slot::Changed => Slot::Changed,
+            Slot::Forgotten => Slot::Forgotten,
+        }
+    }
 }
 
 impl<T> Slot<T> {
@@ -189,7 +215,12 @@ impl<T> BlockCache<T> {
             .position(|state| doc.changes_since(state.mark).is_some());
         let mut state = match found {
             Some(i) => {
-                let mut state = self.states.remove(i);
+                let mut state = if self.states[i].scratch == doc.is_scratch() {
+                    self.states.remove(i)
+                } else {
+                    self.states[i].clone()
+                };
+                state.scratch = doc.is_scratch();
                 state.follow_command(doc);
                 let records = doc.changes_since(state.mark).unwrap_or_default();
                 let named = doc.touches_since(state.mark).unwrap_or_default();
@@ -207,6 +238,7 @@ impl<T> BlockCache<T> {
                 mark: doc.change_mark(),
                 blocks: Vec::new(),
                 command: None,
+                scratch: doc.is_scratch(),
             },
         };
         let count = doc.block_count();
@@ -237,7 +269,7 @@ impl<T> BlockCache<T> {
         }
         let command = doc.running_command();
         for &block in &asked {
-            let answer = read(doc, block);
+            let answer = Rc::new(read(doc, block));
             state.blocks[block] = match command {
                 Some(_) => Slot::DuringCommand(answer),
                 None => Slot::Answer(answer),
@@ -245,6 +277,9 @@ impl<T> BlockCache<T> {
         }
         if command.is_some() && !asked.is_empty() {
             state.command = command;
+        }
+        if state.scratch {
+            self.states.retain(|kept| !kept.scratch);
         }
         self.states.insert(0, state);
         self.states.truncate(self.kept);
@@ -275,6 +310,7 @@ impl<T> BlockCache<T> {
     /// forget is not a change, so no other block's answer is asked for it.
     /// They are numbered as the document stood at the last update.
     pub fn forget(&mut self, blocks: std::ops::Range<usize>) {
+        self.states.retain(|state| !state.scratch);
         self.states.truncate(1);
         if let Some(state) = self.states.first_mut() {
             let end = blocks.end.min(state.blocks.len());

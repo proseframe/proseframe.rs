@@ -55,6 +55,15 @@ pub(crate) struct Taken {
 }
 
 impl Pending {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.blocks.is_none()
+            && !self.structure
+            && !self.objects_unknown
+            && !self.annotations_unknown
+            && self.object_names.is_empty()
+            && self.marked_instances.is_empty()
+    }
+
     pub(crate) fn note_object(&mut self, name: &str) {
         if !self.object_names.contains(name) {
             self.object_names.insert(name.to_owned());

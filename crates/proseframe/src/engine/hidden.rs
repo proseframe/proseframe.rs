@@ -284,13 +284,8 @@ impl HiddenText for HideAnnotations {
 /// ```
 pub struct HideMarks {
     kind: HiddenKind,
-    hides: Hides,
+    hides: MarksPredicate,
     reads: RefCell<crate::engine::block_cache::BlockCache<BlockSpans>>,
-}
-
-enum Hides {
-    Named(BTreeSet<String>),
-    Weighed(MarksPredicate),
 }
 
 type MarksPredicate = Box<dyn Fn(&BTreeSet<Mark>) -> bool>;
@@ -303,15 +298,13 @@ impl HideMarks {
     pub fn new(kind: HiddenKind, hides: impl Fn(&BTreeSet<Mark>) -> bool + 'static) -> HideMarks {
         HideMarks {
             kind,
-            hides: Hides::Weighed(Box::new(hides)),
+            hides: Box::new(hides),
             reads: RefCell::new(crate::engine::block_cache::BlockCache::new()),
         }
     }
 
     /// Hide the text carrying any mark named in `names`, whatever its
-    /// value, copying it as `kind` says. It reads the marks through
-    /// [`Contents::mark_ranges_of`], as a hider of the application's own
-    /// can.
+    /// value, copying it as `kind` says.
     ///
     /// ```
     /// use proseframe::engine::hidden::{HiddenKind, HideMarks};
@@ -324,14 +317,13 @@ impl HideMarks {
         I: IntoIterator<Item = T>,
         T: Into<String>,
     {
-        HideMarks {
-            kind,
-            hides: Hides::Named(names.into_iter().map(Into::into).collect()),
-            reads: RefCell::new(crate::engine::block_cache::BlockCache::new()),
-        }
+        let names: BTreeSet<String> = names.into_iter().map(Into::into).collect();
+        HideMarks::new(kind, move |marks| {
+            marks.iter().any(|mark| names.contains(&mark.name))
+        })
     }
 
-    fn read_block(&self, hides: &MarksPredicate, doc: &Contents, index: usize) -> BlockSpans {
+    fn read_block(&self, doc: &Contents, index: usize) -> BlockSpans {
         let mut out = BlockSpans::new();
         let Some(runs) = doc.block_runs(index) else {
             return out;
@@ -340,7 +332,7 @@ impl HideMarks {
         let mut at = 0;
         for run in runs.iter() {
             let end = at + run.len();
-            if hides(&run.formatting) {
+            if (self.hides)(&run.formatting) {
                 match out.last_mut() {
                     Some(last) if last.end == at => last.end = end,
                     _ => out.push(at..end),
@@ -362,22 +354,8 @@ impl std::fmt::Debug for HideMarks {
 
 impl HiddenText for HideMarks {
     fn hidden(&self, doc: &Contents) -> Vec<HiddenRange> {
-        let hides = match &self.hides {
-            Hides::Named(names) => {
-                return doc
-                    .mark_ranges_of(names)
-                    .into_iter()
-                    .map(|(_, range)| HiddenRange {
-                        range,
-                        kind: self.kind,
-                        placeholder: None,
-                    })
-                    .collect();
-            }
-            Hides::Weighed(hides) => hides,
-        };
         let mut reads = self.reads.borrow_mut();
-        reads.update(doc, |doc, index| self.read_block(hides, doc, index));
+        reads.update(doc, |doc, index| self.read_block(doc, index));
         let mut out = Vec::new();
         for (index, spans) in reads.iter() {
             if spans.is_empty() {
@@ -562,6 +540,15 @@ pub struct Hidden {
     stamp: Option<(ChangeMark, u64)>,
     shown: Option<Vec<ShownSpan>>,
     left: Vec<usize>,
+    ranges: Vec<HiddenRange>,
+    len: usize,
+    since: Option<Since>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Since {
+    before: (ChangeMark, u64),
+    pub(crate) blocks: std::ops::Range<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -582,17 +569,7 @@ impl Hidden {
     /// Resolve `ranges` against `doc`: merge them, find the blocks they hide
     /// whole and the placeholders that can be shown.
     pub fn resolve(doc: &Contents, ranges: Vec<HiddenRange>) -> Hidden {
-        let len = doc.len();
-        let mut ranges: Vec<HiddenRange> = ranges
-            .into_iter()
-            .map(|mut hidden| {
-                let (a, b) = (hidden.range.start.min(len), hidden.range.end.min(len));
-                hidden.range = Range::new(a, b);
-                hidden
-            })
-            .filter(|hidden| !hidden.range.is_empty())
-            .collect();
-        ranges.sort_by_key(|hidden| hidden.range.start);
+        let ranges = in_order(doc, ranges);
         let spans = merged(ranges.iter().map(|hidden| hidden.range));
         let omitted = merged(
             ranges
@@ -657,7 +634,108 @@ impl Hidden {
             stamp: None,
             shown: None,
             left: Vec::new(),
+            ranges,
+            len: doc.len(),
+            since: None,
         }
+    }
+
+    fn resolve_after(before: &Hidden, doc: &Contents, ranges: Vec<HiddenRange>) -> Hidden {
+        let ranges = in_order(doc, ranges);
+        match before.edited_to(doc, &ranges) {
+            Some(hidden) => Hidden { ranges, ..hidden },
+            None => Hidden::resolve(doc, ranges),
+        }
+    }
+
+    fn edited_to(&self, doc: &Contents, ranges: &[HiddenRange]) -> Option<Hidden> {
+        let (mark, generation) = self.stamp?;
+        let changes = doc.changes_since(mark)?;
+        if changes.iter().any(|change| change.structure_changed) {
+            return None;
+        }
+        let first = changes.iter().map(|change| change.blocks.start).min()?;
+        let end = changes.iter().map(|change| change.blocks.end).max()?;
+        if first >= end || end > doc.block_count() {
+            return None;
+        }
+        let in_table = |block| doc.cache.block_parts(block).0.cell_table().is_some();
+        if (first..end).any(in_table) {
+            return None;
+        }
+        let marker = doc.cache.block_start(first);
+        let (_, text_end) = doc.cache.text_bounds(end - 1);
+        let shift = Shift {
+            from: self.len,
+            to: doc.len(),
+        };
+        let was_end = shift.back(text_end)?;
+        let before = |ranges: &[HiddenRange]| ranges.partition_point(|h| h.range.start <= marker);
+        let through =
+            |ranges: &[HiddenRange], end| ranges.partition_point(|h| h.range.start <= end);
+        let (was, now) = (&self.ranges, ranges);
+        let (was_from, now_from) = (before(was), before(now));
+        let (was_to, now_to) = (through(was, was_end), through(now, text_end));
+        let kept = was[..was_from] == now[..now_from]
+            && was[..was_from].iter().all(|h| h.range.end <= marker)
+            && was[was_from..was_to].iter().all(|h| h.range.end <= was_end)
+            && now[now_from..now_to]
+                .iter()
+                .all(|h| h.range.end <= text_end)
+            && was.len() - was_to == now.len() - now_to
+            && was[was_to..].iter().zip(&now[now_to..]).all(|(was, now)| {
+                shift.range(was.range) == now.range
+                    && was.kind == now.kind
+                    && was.placeholder == now.placeholder
+            });
+        if !kept {
+            return None;
+        }
+        let edited = Hidden::resolve(doc, now[now_from..now_to].to_vec());
+        let spans = |was: &[Range], edited: Vec<Range>| {
+            let from = was.partition_point(|span| span.start <= marker);
+            let to = was.partition_point(|span| span.start <= was_end);
+            let after = was[to..].iter().map(|span| shift.range(*span));
+            let mut out = Vec::with_capacity(from + edited.len() + was.len() - to);
+            out.extend_from_slice(&was[..from]);
+            out.extend(edited);
+            out.extend(after);
+            out
+        };
+        let shown = |was: &[ShownPlaceholder], edited: Vec<ShownPlaceholder>| {
+            let from = was.partition_point(|shown| shown.range.start <= marker);
+            let to = was.partition_point(|shown| shown.range.start <= was_end);
+            let after = was[to..].iter().map(|shown| shift.placeholder(shown));
+            (was[..from].iter().cloned())
+                .chain(edited)
+                .chain(after)
+                .collect()
+        };
+        let mut whole = self.whole.clone();
+        let from = whole.partition_point(|&block| block < first);
+        let to = whole.partition_point(|&block| block < end);
+        whole.splice(from..to, edited.whole);
+        Some(Hidden {
+            spans: spans(&self.spans, edited.spans),
+            omitted: spans(&self.omitted, edited.omitted),
+            whole,
+            inline: shown(&self.inline, edited.inline),
+            bands: shown(&self.bands, edited.bands),
+            stamp: None,
+            shown: None,
+            left: Vec::new(),
+            ranges: Vec::new(),
+            len: doc.len(),
+            since: Some(Since {
+                before: (mark, generation),
+                blocks: first..end,
+            }),
+        })
+    }
+
+    pub(crate) fn edited_since(&self, before: &Hidden) -> Option<std::ops::Range<usize>> {
+        let since = self.since.as_ref()?;
+        (before.stamp == Some(since.before)).then(|| since.blocks.clone())
     }
 
     pub(crate) fn left(&self) -> &[usize] {
@@ -872,6 +950,46 @@ impl Hidden {
     }
 }
 
+fn in_order(doc: &Contents, mut ranges: Vec<HiddenRange>) -> Vec<HiddenRange> {
+    let len = doc.len();
+    ranges.retain_mut(|hidden| {
+        let (a, b) = (hidden.range.start.min(len), hidden.range.end.min(len));
+        hidden.range = Range::new(a, b);
+        !hidden.range.is_empty()
+    });
+    ranges.sort_by_key(|hidden| hidden.range.start);
+    ranges
+}
+
+struct Shift {
+    from: usize,
+    to: usize,
+}
+
+impl Shift {
+    fn back(&self, pos: usize) -> Option<usize> {
+        (pos + self.from).checked_sub(self.to)
+    }
+
+    fn range(&self, range: Range) -> Range {
+        let at = |pos: usize| pos + self.to - self.from;
+        Range::new(at(range.start), at(range.end))
+    }
+
+    fn placeholder(&self, shown: &ShownPlaceholder) -> ShownPlaceholder {
+        ShownPlaceholder {
+            anchor: match shown.anchor {
+                PlaceholderAnchor::Inline(at) => {
+                    PlaceholderAnchor::Inline(at + self.to - self.from)
+                }
+                block => block,
+            },
+            range: self.range(shown.range),
+            placeholder: shown.placeholder.clone(),
+        }
+    }
+}
+
 fn shown_spans(
     doc: &Contents,
     ranges: &[HiddenRange],
@@ -933,20 +1051,18 @@ fn merged(ranges: impl Iterator<Item = Range>) -> Vec<Range> {
 }
 
 fn inline_line(doc: &Contents, ranges: &[HiddenRange], span: Range) -> Option<usize> {
-    if doc.is_block(span.start) {
+    let from = ranges.partition_point(|hidden| hidden.range.start < span.start);
+    let placeholder = ranges[from..]
+        .iter()
+        .take_while(|hidden| hidden.range.start == span.start)
+        .find_map(|hidden| hidden.placeholder.as_ref())?;
+    if !matches!(placeholder.size, PlaceholderSize::Inline(_)) || doc.is_block(span.start) {
         return None;
     }
     let block = doc.cache.block_index_at(span.start);
-    if doc.cache.block_start(block) + 1 != span.start
-        || doc.cache.block_parts(block).0.cell_table().is_some()
-    {
-        return None;
-    }
-    let placeholder = ranges
-        .iter()
-        .filter(|hidden| hidden.range.start == span.start)
-        .find_map(|hidden| hidden.placeholder.as_ref())?;
-    matches!(placeholder.size, PlaceholderSize::Inline(_)).then_some(block)
+    (doc.cache.block_start(block) + 1 == span.start
+        && doc.cache.block_parts(block).0.cell_table().is_none())
+    .then_some(block)
 }
 
 fn whole_blocks(doc: &Contents, spans: &[Range]) -> Vec<usize> {
@@ -1121,8 +1237,11 @@ impl Hiding {
         }
         let stamp = (doc.change_mark(), self.providers.generation());
         let drawn_at = self.drawing.asked_count();
+        let unedited = |mark| doc.changes_since(mark).is_some_and(<[_]>::is_empty);
         if let Some((hidden, at)) = self.cache.borrow().as_ref()
-            && hidden.stamp == Some(stamp)
+            && hidden
+                .stamp
+                .is_some_and(|(mark, generation)| generation == stamp.1 && unedited(mark))
             && *at == drawn_at
             && covers(&hidden.left, first)
         {
@@ -1161,7 +1280,16 @@ impl Hiding {
                     .map(HiddenRange::omitted),
             );
         }
-        let mut hidden = Hidden::resolve(doc, ranges);
+        let before = self
+            .cache
+            .borrow()
+            .as_ref()
+            .map(|(before, _)| before.clone())
+            .filter(|before| before.stamp.is_some_and(|(_, at)| at == stamp.1));
+        let mut hidden = match before {
+            Some(before) => Hidden::resolve_after(&before, doc, ranges),
+            None => Hidden::resolve(doc, ranges),
+        };
         hidden.stamp = Some(stamp);
         hidden.shown = shown;
         hidden.left = left;
@@ -1211,7 +1339,7 @@ impl Hiding {
     pub(crate) fn detached(&self) -> Hiding {
         Hiding {
             providers: self.providers.detached(),
-            cache: RefCell::new(None),
+            cache: self.cache.clone(),
             empty: self.empty.clone(),
             drawing: self.drawing.detached(),
         }
@@ -1431,7 +1559,7 @@ mod tests {
     }
 
     #[test]
-    fn typing_a_letter_with_hide_marks_re_reads_the_runs_of_its_block_alone() {
+    fn typing_and_asking_with_hide_marks_re_read_the_runs_of_their_block_alone() {
         use crate::engine::{Command, Editor, Selection, SurfaceConfig};
         let mut doc = crate::model::testing::fresh();
         let bold = Mark::flag(crate::model::builtin::BOLD);
@@ -1452,15 +1580,27 @@ mod tests {
         );
         let _ = ed.hidden();
 
-        MARKS_RUNS_READ.with(|n| n.set(0));
         let at = ed.document().block(10).unwrap().range.start + 2;
         ed.set_selection(Selection::caret(at)).unwrap();
-        ed.execute(Command::InsertText("x".into())).unwrap();
-        let _ = ed.hidden();
-        assert_eq!(
-            MARKS_RUNS_READ.with(|n| n.get()),
-            ed.document().block_runs(10).unwrap().len()
-        );
+        let runs = ed.document().block_runs(10).unwrap().len();
+        let read = |ed: &mut Editor, act: &dyn Fn(&mut Editor)| {
+            MARKS_RUNS_READ.with(|n| n.set(0));
+            act(ed);
+            let _ = ed.hidden();
+            MARKS_RUNS_READ.with(|n| n.get())
+        };
+        let type_a_letter = |ed: &mut Editor| {
+            ed.execute(Command::InsertText("x".into())).unwrap();
+        };
+        assert_eq!(read(&mut ed, &type_a_letter), runs);
+        let asked = read(&mut ed, &|ed| {
+            for _ in 0..3 {
+                assert!(ed.can(&Command::SplitBlock));
+                assert!(ed.can(&Command::InsertText("y".into())));
+            }
+        });
+        assert!(asked <= 6 * 2 * runs, "six dry runs read {asked} runs");
+        assert_eq!(read(&mut ed, &type_a_letter), runs, "after the dry runs");
     }
 
     #[test]

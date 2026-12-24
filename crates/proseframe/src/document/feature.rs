@@ -971,7 +971,7 @@ mod tests {
     use super::{Feature, Kit};
     use crate::document::testing::Chosen;
     use crate::document::{Document, Initial, Look, Session};
-    use crate::engine::hidden::{HiddenKind, HiddenRange, HiddenText, HideMarks};
+    use crate::engine::hidden::{HiddenRange, HiddenText};
     use crate::engine::{Command, Selection};
     use crate::model::spans::{INSTANCES_READ, RUNS_READ};
     use crate::model::{Annotation, Fragment, Mark, MarkSpec, Range};
@@ -1070,13 +1070,23 @@ mod tests {
         assert_eq!(runs, runs_of_the_middle(&doc));
     }
 
+    struct FillerMarks;
+
+    impl HiddenText for FillerMarks {
+        fn hidden(&self, doc: &crate::model::Contents) -> Vec<HiddenRange> {
+            let ranges = doc.mark_ranges_of(&BTreeSet::from(["filler".into()]));
+            let ranges = ranges.into_iter().map(|(_, range)| range);
+            ranges.map(HiddenRange::omitted).collect()
+        }
+    }
+
     #[test]
-    fn a_hider_by_mark_name_reads_again_only_the_paragraph_typed_in() {
+    fn a_hider_by_mark_ranges_reads_again_only_the_paragraph_typed_in() {
         let kit = Kit::rich_text()
             .with(
                 Feature::new("fillers")
                     .mark(MarkSpec::flag("filler"), Look::plain())
-                    .hide(HideMarks::named(HiddenKind::Omitted, ["filler"])),
+                    .hide(FillerMarks),
             )
             .unwrap();
         let doc = twenty_paragraphs(&kit);

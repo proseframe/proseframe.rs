@@ -202,6 +202,7 @@ pub struct Document {
     changes_first: u64,
     changes_taken: u64,
     change_log: u64,
+    scratch_of: Option<ChangeMark>,
     commands: Commands,
     asking: std::cell::RefCell<Asking>,
     pub(crate) snapshot: Option<SpanCache>,
@@ -394,6 +395,7 @@ impl Document {
             changes_first: 0,
             changes_taken: 0,
             change_log: new_change_log(),
+            scratch_of: None,
             commands: Commands::default(),
             asking: std::cell::RefCell::new(Asking::default()),
             snapshot: None,
@@ -479,6 +481,14 @@ impl Document {
                 changes_first: 0,
                 changes_taken: 0,
                 change_log: new_change_log(),
+                scratch_of: Some(if self.pending.is_empty() {
+                    self.change_mark()
+                } else {
+                    ChangeMark {
+                        log: new_change_log(),
+                        count: 0,
+                    }
+                }),
                 commands: Commands::default(),
                 asking: std::cell::RefCell::new(Asking::default()),
                 snapshot: None,
@@ -1063,7 +1073,14 @@ impl Document {
             })
     }
 
+    pub(crate) fn is_scratch(&self) -> bool {
+        self.scratch_of.is_some()
+    }
+
     fn record_index(&self, mark: ChangeMark) -> Option<usize> {
+        if self.scratch_of == Some(mark) {
+            return (self.changes_first == 0).then_some(0);
+        }
         if mark.log != self.change_log || mark.count < self.changes_first {
             return None;
         }

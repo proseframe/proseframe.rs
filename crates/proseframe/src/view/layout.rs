@@ -3138,13 +3138,7 @@ impl DocumentLayout {
 
     fn apply_drawn(&mut self, drawn: Rc<Drawn>) {
         let before = std::mem::replace(&mut self.hide.drawn, drawn.clone());
-        if drawn.is_empty()
-            && before.is_empty()
-            && self
-                .slots
-                .iter()
-                .all(|s| s.drawn.is_empty() && s.shown.is_empty() && s.preview.is_none())
-        {
+        if drawn.is_empty() && before.is_empty() {
             return;
         }
         let stamp = self.tally.invalidations + 1;
@@ -3213,7 +3207,7 @@ impl DocumentLayout {
 
     fn apply_hidden(&mut self, doc: &Document, hidden: Rc<Hidden>) {
         let schema = doc.schema();
-        self.hide.stale = false;
+        let every = std::mem::take(&mut self.hide.stale);
         let generation = |h: &Hidden| h.stamp().map(|(_, g)| g);
         let theirs =
             |before: &Hidden| hidden.stamp().is_none() || generation(&hidden) != generation(before);
@@ -3231,8 +3225,12 @@ impl DocumentLayout {
         let mut dropped = false;
         let mut heights: Vec<usize> = Vec::new();
         let mut replaced: Vec<(usize, Place, Rc<BlockLayout>)> = Vec::new();
-        let mut start = 0;
-        for (index, slot) in self.slots.iter_mut().enumerate() {
+        let blocks = hidden
+            .edited_since(&before)
+            .filter(|blocks| !every && blocks.end <= self.slots.len())
+            .unwrap_or(0..self.slots.len());
+        let mut start = self.starts.before(blocks.start);
+        for (index, slot) in (blocks.clone()).zip(&mut self.slots[blocks]) {
             let at = start;
             start += 1 + slot.chars;
             let wanted = hidden.block_hiding(index, at, slot.chars);
