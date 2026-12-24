@@ -1097,7 +1097,7 @@ impl ReplicatedStore for AutomergeStore {
 
     fn merge_saved(&mut self, bytes: &[u8]) -> Result<()> {
         self.commit();
-        let loaded = load_incremental(&mut self.doc, bytes);
+        let loaded = load_incremental(&mut self.doc, bytes, &self.waiting);
         self.took_in = true;
         self.refresh_seq();
         self.keep_what_waits(bytes);
@@ -1108,7 +1108,7 @@ impl ReplicatedStore for AutomergeStore {
         let pieces = read_packet(bytes)?;
         check_lineage(&self.doc, self.seq.as_ref(), &pieces)?;
         self.commit();
-        let receipt = take_packet(&mut self.doc, pieces);
+        let receipt = take_packet(&mut self.doc, pieces, &self.waiting);
         self.took_in = true;
         self.refresh_seq();
         self.keep_what_waits(bytes);
@@ -1163,7 +1163,7 @@ impl BackgroundMergeStore for AutomergeStore {
         } = *detached;
         for waiting in &self.waiting {
             if waiting.seq >= received {
-                let _ = load_incremental(&mut doc, &waiting.bytes);
+                let _ = load_incremental(&mut doc, &waiting.bytes, &[]);
             }
         }
         self.doc = doc;
@@ -1277,7 +1277,7 @@ impl Detached for DetachedDoc {
     }
 
     fn merge_saved(&mut self, bytes: &[u8]) -> Result<()> {
-        let loaded = load_incremental(&mut self.doc, bytes);
+        let loaded = load_incremental(&mut self.doc, bytes, &self.waiting);
         let mut seq = 0;
         keep_what_waits(&mut self.doc, &mut self.waiting, bytes, &mut seq);
         loaded
@@ -1286,7 +1286,7 @@ impl Detached for DetachedDoc {
     fn receive(&mut self, bytes: &[u8]) -> Result<Receipt> {
         let pieces = read_packet(bytes)?;
         check_lineage(&self.doc, seq_of(&self.doc).as_ref(), &pieces)?;
-        let receipt = take_packet(&mut self.doc, pieces);
+        let receipt = take_packet(&mut self.doc, pieces, &self.waiting);
         let mut seq = 0;
         keep_what_waits(&mut self.doc, &mut self.waiting, bytes, &mut seq);
         receipt
@@ -1415,7 +1415,7 @@ fn check_lineage(doc: &AutoCommit, seq: Option<&ExId>, pieces: &Pieces) -> Resul
     Ok(())
 }
 
-fn take_packet(doc: &mut AutoCommit, pieces: Pieces) -> Result<Receipt> {
+fn take_packet(doc: &mut AutoCommit, pieces: Pieces, waiting: &[Waiting]) -> Result<Receipt> {
     let Pieces {
         mut changes,
         replicas,
@@ -1436,16 +1436,14 @@ fn take_packet(doc: &mut AutoCommit, pieces: Pieces) -> Result<Receipt> {
         .map(|change| (change.hash(), change.deps().to_vec()))
         .collect();
     let before = doc.get_heads();
-    let applied =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.apply_changes(changes)));
-    match applied {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
+    match taking_in(doc, waiting, |doc| doc.apply_changes(changes)) {
+        Some(Ok(())) => {}
+        Some(Err(e)) => {
             return Err(StoreError::InvalidData(format!(
                 "Automerge refused the changes: {e}"
             )));
         }
-        Err(_) => {
+        None => {
             return Err(StoreError::InvalidData(
                 "changes Automerge could not apply: it panicked applying them".into(),
             ));
@@ -1485,16 +1483,52 @@ fn take_packet(doc: &mut AutoCommit, pieces: Pieces) -> Result<Receipt> {
     })
 }
 
-fn load_incremental(doc: &mut AutoCommit, bytes: &[u8]) -> Result<()> {
-    let loaded =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.load_incremental(bytes)));
-    match loaded {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(StoreError::InvalidData(format!(
+fn load_incremental(doc: &mut AutoCommit, bytes: &[u8], waiting: &[Waiting]) -> Result<()> {
+    match taking_in(doc, waiting, |doc| doc.load_incremental(bytes)) {
+        Some(Ok(_)) => Ok(()),
+        Some(Err(e)) => Err(StoreError::InvalidData(format!(
             "not Automerge changes of this document: {e}"
         ))),
-        Err(_) => Err(StoreError::InvalidData(
+        None => Err(StoreError::InvalidData(
             "bytes Automerge could not read: it panicked loading them".into(),
         )),
     }
+}
+
+fn taking_in<T>(
+    doc: &mut AutoCommit,
+    waiting: &[Waiting],
+    take: impl FnOnce(&mut AutoCommit) -> T,
+) -> Option<T> {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let heads = doc.get_heads();
+    let cursor = doc.diff_cursor();
+    let taken = catch_unwind(AssertUnwindSafe(|| take(doc))).ok();
+    if taken.is_none()
+        && let Ok(Ok(mut whole)) =
+            catch_unwind(AssertUnwindSafe(|| as_it_was(doc, &heads, &cursor)))
+    {
+        for waiting in waiting {
+            let _ = catch_unwind(AssertUnwindSafe(|| whole.load_incremental(&waiting.bytes)));
+        }
+        *doc = whole;
+    }
+    taken
+}
+
+fn as_it_was(
+    doc: &mut AutoCommit,
+    heads: &[ChangeHash],
+    cursor: &[ChangeHash],
+) -> std::result::Result<AutoCommit, automerge::AutomergeError> {
+    let mut whole = doc.fork_at(heads)?;
+    if !cursor.is_empty() {
+        let mut since = doc.fork_at(cursor)?;
+        since.update_diff_cursor();
+        since.merge(&mut whole)?;
+        whole = since;
+    }
+    whole.set_author(doc.get_author().cloned());
+    whole.set_actor(doc.get_actor().clone());
+    Ok(whole)
 }

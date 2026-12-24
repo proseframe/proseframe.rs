@@ -291,8 +291,7 @@ impl YrsStore {
     fn from_update(bytes: &[u8], client: u64, versions: Option<Versions>) -> Result<YrsStore> {
         let doc = make_doc(client);
         {
-            let update = Update::decode_v1(bytes)
-                .map_err(|e| StoreError::InvalidData(format!("not a Yjs update: {e}")))?;
+            let update = update::decode(bytes)?;
             let mut txn = doc.transact_mut();
             txn.apply_update(update)
                 .map_err(|e| StoreError::InvalidData(format!("Yrs refused the update: {e}")))?;

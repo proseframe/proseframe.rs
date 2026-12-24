@@ -301,6 +301,10 @@ fn yrs_updates_a_fuzz_target_crashed_on_are_refused() {
             "010100006201000000010000",
         ),
         ("a deletion past the last clock", "00010501ffffffff0f05"),
+        (
+            "a number longer than 64 bits",
+            "0101010008010161017dffffffffffffffffffffff0100",
+        ),
     ] {
         assert!(
             YrsStore::load(&yrs_seal(&from_hex(update))).is_err(),
@@ -310,16 +314,38 @@ fn yrs_updates_a_fuzz_target_crashed_on_are_refused() {
 }
 
 #[test]
-fn a_change_automerge_cannot_write_out_again_is_merged_without_a_panic() {
-    let store = AutomergeStore::load(&note()).unwrap();
-    let mut doc = Document::open(Box::new(store), schema()).unwrap();
-    let change = "856f4a83861214ca01740150bfbbca681de0897df63e23dd471a22373860dfb928a0310a1c\
-        fe4421d7a49010020202020202020202020202020202020136000001100101010101010101010101010000\
-        00000000000202110213043401420256027002710273040701070207017f0c06010707030700070107017f\
-        0c0601";
-    let _ = doc.merge_saved(&from_hex(change));
-    doc.verify_cache().unwrap();
-    assert!(doc.text().contains("second line"));
+fn damaged_changes_a_fuzz_target_crashed_on_leave_the_document_as_its_store_is() {
+    for (what, change) in [
+        (
+            "a change Automerge cannot write out again",
+            "856f4a83861214ca01740150bfbbca681de0897df63e23dd471a22373860dfb928a0310a1c\
+             fe4421d7a49010020202020202020202020202020202020136000001100101010101010101010101010000\
+             00000000000202110213043401420256027002710273040701070207017f0c06010707030700070107017f\
+             0c0601",
+        ),
+        (
+            "a change Automerge panics partway through",
+            "856f4a830bd8fdfe01750150bfbbca681de0897df63e23dd471a22373860dfb928a0310a1c\
+             fe4421d7a49010020202020202020202020202020202020135000001100101010101010101010101\
+             010101010109010202021104130534024202560257057002050105027f0104007e0c2a0301000505\
+             010516776f7264200500",
+        ),
+    ] {
+        let change = from_hex(change);
+        for detached in [false, true] {
+            let store = AutomergeStore::load(&note()).unwrap();
+            let mut doc = Document::open(Box::new(store), schema()).unwrap();
+            if detached {
+                let mut copy = doc.detach_for_merge().unwrap();
+                let _ = copy.merge_saved(&change);
+                doc.attach_merged(copy).unwrap();
+            } else {
+                let _ = doc.merge_saved(&change);
+            }
+            doc.verify_cache().unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(doc.text().contains("second line"), "{what}");
+        }
+    }
 }
 
 #[test]
@@ -355,7 +381,6 @@ mod foreign {
 
     use super::YrsStore;
     use crate::untrusted::{rich_document, schema};
-    use proseframe::adapter::store::PersistentStore;
     use proseframe::model::Document;
 
     fn encode(doc: &Doc) -> Vec<u8> {

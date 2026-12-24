@@ -1,6 +1,6 @@
 use automerge::ActorId;
+use proseframe::adapter::store::PersistentStore;
 use proseframe::adapter::store::{At, Entry, Expand, Kind, ObjectId, Segment, Side, Store};
-use proseframe::adapter::store::{PersistentStore, ReplicatedStore};
 use proseframe::model::{Annotation, BlockType, Document, Mark, MarkSpec, Schema, builtin};
 use proseframe::store::automerge::AutomergeStore;
 use proseframe::store::testing::Replicas;

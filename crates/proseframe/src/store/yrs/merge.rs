@@ -85,7 +85,7 @@ impl YrsStore {
         bytes: &[u8],
         parts: Option<&(Vec<update::Block>, usize)>,
     ) -> Result<Vec<Update>> {
-        let whole = Update::decode_v1(bytes).map_err(yerr)?;
+        let whole = update::decode(bytes)?;
         let Some((blocks, deletes_at)) = parts else {
             return Ok(vec![whole]);
         };

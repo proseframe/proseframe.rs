@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::panic::catch_unwind;
 use std::sync::Arc;
 
 use yrs::block::{
@@ -7,9 +8,10 @@ use yrs::block::{
 };
 use yrs::encoding::read::{Cursor, Read};
 use yrs::types::TypeRef;
-use yrs::updates::decoder::{Decoder, DecoderV1};
-use yrs::{Any, ClientID, ID};
+use yrs::updates::decoder::{Decode, Decoder, DecoderV1};
+use yrs::{Any, ClientID, ID, Update};
 
+use crate::store::StoreError;
 use crate::store::read::MAX_NESTING;
 
 pub(super) enum Parent {
@@ -59,7 +61,21 @@ pub(super) fn read(bytes: &[u8]) -> Option<Vec<Block>> {
     read_parts(bytes).map(|(blocks, _)| blocks)
 }
 
+pub(super) fn decode(bytes: &[u8]) -> crate::store::Result<Update> {
+    match catch_unwind(|| Update::decode_v1(bytes)) {
+        Ok(Ok(update)) => Ok(update),
+        Ok(Err(e)) => Err(StoreError::InvalidData(format!("not a Yjs update: {e}"))),
+        Err(_) => Err(StoreError::InvalidData(
+            "bytes Yrs could not read: it panicked reading them".into(),
+        )),
+    }
+}
+
 pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
+    catch_unwind(|| blocks_and_deletes(bytes)).ok().flatten()
+}
+
+fn blocks_and_deletes(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
     let mut decoder = DecoderV1::new(Cursor::new(bytes));
     let mut out = Vec::new();
     let clients: u32 = decoder.read_var().ok()?;
