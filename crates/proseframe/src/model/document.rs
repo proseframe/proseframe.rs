@@ -643,7 +643,14 @@ impl Document {
     }
 
     fn settle_merge(&mut self, merged: Result<()>) -> Result<()> {
-        let given = give_leading_text_a_block(self.store.as_mut(), &self.schema);
+        let store = self.store.as_mut();
+        let settled = store
+            .tier()
+            .replicated()
+            .map_or(Ok(false), |store| store.settle_marks());
+        let given = settled
+            .map_err(ModelError::from)
+            .and_then(|wrote| Ok(give_leading_text_a_block(store, &self.schema)? | wrote));
         if given.as_ref().is_ok_and(|wrote| *wrote) {
             self.note_store_write();
         }

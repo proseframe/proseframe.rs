@@ -736,6 +736,64 @@ pub fn a_peers_mark_on_a_marker_survives_a_delete_beside_it(store: &mut dyn Stor
     }
 }
 
+/// Two replicas that give one mark the same value, or clear it, over
+/// ranges that overlap at once agree on it over both ranges, whichever
+/// merges first and whoever carries the changes: the end of one's range
+/// ends nothing of the other's.
+pub fn overlapping_marks_made_at_once_cover_both_ranges(store: &mut dyn Store) {
+    if !store.capabilities().merge {
+        return;
+    }
+    let bold = |on: bool| on.then_some(Scalar::Bool(true));
+    for (first, second) in [(1..6, 4..9), (1..9, 4..6), (1..6, 1..9), (1..6, 6..9)] {
+        for (on, mine_first) in [(true, true), (true, false), (false, true), (false, false)] {
+            let case = format!("{first:?} and {second:?}, on {on}, mine first {mine_first}");
+            let mut mine = store.clone_with_new_actor();
+            layout(&mut *mine);
+            mine.insert_text(1, "hello world").unwrap();
+            if !on {
+                mine.mark(1..12, "bold", bold(true), Expand::After).unwrap();
+            }
+            mine.commit();
+            let mut peer = mine.fork().unwrap();
+            let mut relay = mine.fork().unwrap();
+            for (replica, range) in [(&mut mine, &first), (&mut peer, &second)] {
+                replica
+                    .mark(range.clone(), "bold", bold(on), Expand::After)
+                    .unwrap();
+                replica.commit();
+            }
+            let merge = |into: &mut dyn Store, from: &mut dyn Store| {
+                into.merge(from).unwrap();
+                let settled = into.replicated().unwrap().settle_marks();
+                settled.unwrap();
+                into.commit();
+            };
+            if mine_first {
+                merge(&mut *relay, &mut *peer);
+                merge(&mut *mine, &mut *relay);
+                merge(&mut *peer, &mut *mine);
+            } else {
+                merge(&mut *relay, &mut *mine);
+                merge(&mut *peer, &mut *relay);
+                merge(&mut *mine, &mut *peer);
+            }
+            merge(&mut *relay, &mut *peer);
+            merge(&mut *relay, &mut *mine);
+            merge(&mut *mine, &mut *relay);
+            merge(&mut *peer, &mut *relay);
+            for replica in [&*mine, &*peer, &*relay] {
+                for pos in 1..12 {
+                    let covered = first.contains(&pos) || second.contains(&pos);
+                    let got = effective(&replica.marks_at(pos)).contains_key("bold");
+                    assert_eq!(got, covered == on, "{case}: at {pos}");
+                }
+                check_spans(replica);
+            }
+        }
+    }
+}
+
 fn expansion_case(store: &mut dyn Store, expand: Expand, start: bool, end: bool) {
     layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -3380,6 +3438,7 @@ pub fn all() -> Vec<(&'static str, ConformanceCase)> {
         a_cleared_sub_range_across_a_marker_is_absent_from_it,
         deleting_text_beside_a_marker_keeps_the_markers_marks,
         a_peers_mark_on_a_marker_survives_a_delete_beside_it,
+        overlapping_marks_made_at_once_cover_both_ranges,
         expand_none_keeps_boundary_inserts_outside,
         expand_before_joins_inserts_at_the_start,
         expand_after_joins_inserts_at_the_end,

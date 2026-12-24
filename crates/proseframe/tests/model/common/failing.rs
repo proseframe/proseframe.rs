@@ -434,6 +434,10 @@ impl ReplicatedStore for FailingStore {
         self.switch.count_call();
         self.inner_replicated().receive(bytes)
     }
+    fn settle_marks(&mut self) -> Result<bool> {
+        self.switch.count_call();
+        self.inner_replicated().settle_marks()
+    }
     fn waiting(&mut self) -> bool {
         self.switch.count_call();
         self.inner_replicated().waiting()

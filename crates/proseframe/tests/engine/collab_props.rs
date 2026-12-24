@@ -599,6 +599,11 @@ fn concurrent_marks_block_types_splits_and_joins_merge_into_one_reading() {
         ),
         (
             (1, 5, bold()),
+            (4, 5, bold()),
+            &[r#"doc(p(strong("hello wo"), "rld"), p("second line"))"#],
+        ),
+        (
+            (1, 5, bold()),
             (4, 5, italic()),
             &[r#"doc(p(strong("hel"), strong(em("lo")), em(" wo"), "rld"), p("second line"))"#],
         ),

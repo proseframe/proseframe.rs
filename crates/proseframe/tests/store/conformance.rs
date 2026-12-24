@@ -27,6 +27,7 @@ macro_rules! conformance {
             a_cleared_sub_range_across_a_marker_is_absent_from_it,
             deleting_text_beside_a_marker_keeps_the_markers_marks,
             a_peers_mark_on_a_marker_survives_a_delete_beside_it,
+            overlapping_marks_made_at_once_cover_both_ranges,
             expand_none_keeps_boundary_inserts_outside,
             expand_before_joins_inserts_at_the_start,
             expand_after_joins_inserts_at_the_end,

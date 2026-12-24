@@ -754,6 +754,23 @@ pub trait ReplicatedStore: PersistentStore {
     /// for another document's.
     fn receive(&mut self, bytes: &[u8]) -> Result<Receipt>;
 
+    /// Put back the marks the last merge cut short, and say whether that
+    /// wrote anything. The document calls this after each merge, and what it
+    /// writes goes to the other replicas as an edit of this one's.
+    ///
+    /// Only a store whose marks end at a marker every open mark of that name
+    /// stops at needs this: there, two replicas marking overlapping ranges
+    /// at once lose the part past the first end. A store that keeps each
+    /// range whole has nothing to put back, which is what this answers
+    /// unless overridden.
+    ///
+    /// # Errors
+    ///
+    /// The store's own refusals.
+    fn settle_marks(&mut self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// True while the store holds back something it took in until what it
     /// builds on arrives.
     fn waiting(&mut self) -> bool;

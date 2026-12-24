@@ -5,6 +5,7 @@
 
 mod convert;
 mod diff;
+mod formats;
 mod merge;
 mod sealed;
 mod seq;
@@ -227,6 +228,7 @@ pub struct YrsStore {
     versions: Versions,
     dirty: bool,
     begun: Option<Begun>,
+    closed_early: Vec<formats::ClosedEarly>,
     log: PatchLog,
 }
 
@@ -328,6 +330,7 @@ impl YrsStore {
             versions,
             dirty: false,
             begun: None,
+            closed_early: Vec::new(),
             log: PatchLog::default(),
         };
         store.refresh_seq();
@@ -1545,6 +1548,10 @@ impl ReplicatedStore for YrsStore {
             usize::from(!changed),
             usize::from(changed && waiting),
         ))
+    }
+
+    fn settle_marks(&mut self) -> Result<bool> {
+        self.reopen()
     }
 
     fn waiting(&mut self) -> bool {

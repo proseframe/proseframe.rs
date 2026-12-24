@@ -24,6 +24,9 @@ impl YrsStore {
     pub(super) fn merge_update(&mut self, bytes: &[u8]) -> Result<()> {
         let parts = update::read_parts(bytes);
         let updates = self.removals_of_own_keys_apart(bytes, parts.as_ref())?;
+        let overlapped = parts
+            .as_ref()
+            .and_then(|(blocks, _)| self.overlapped(blocks));
         let logged = self.log.wants();
         let before = logged.then(|| diff::Capture::read(self));
         let seq = self.seq_id();
@@ -53,6 +56,7 @@ impl YrsStore {
         self.rebuild_parents();
         let changed = applied.inspect_err(|_| self.log.reset())?;
         self.dirty |= changed;
+        self.closed_early = overlapped.map_or_else(Vec::new, |marks| self.closed_early(marks));
         if self.seq_id() != seq {
             self.log.reset();
         } else if let Some(before) = before {
