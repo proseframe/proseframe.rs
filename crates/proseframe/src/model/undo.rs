@@ -2104,6 +2104,11 @@ impl Document {
 
     pub(crate) fn reinsert(&mut self, pos: usize, content: &[Captured]) -> Result<Vec<ElementId>> {
         let mut pos = pos;
+        if pos == 0 && matches!(content.first(), Some(Captured::Text { .. })) {
+            let block = crate::model::repair::leading_text_block(&self.schema);
+            self.p_split_block(0, &block)?;
+            pos = 1;
+        }
         let mut fresh: Vec<ElementId> = Vec::with_capacity(content.len());
         let mut restores: Vec<(Range, &[(String, Scalar)])> = Vec::new();
         let mut pending_text = String::new();
