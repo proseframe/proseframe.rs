@@ -203,6 +203,7 @@ pub(crate) fn by(actor: u8, mut store: AutomergeStore) -> AutomergeStore {
 pub(crate) const UPSTREAM: &[(&str, &str)] = &[
     ("MissingOps", "op_set2/change/collector.rs"),
     ("MissingDep", "op_set2/change/collector.rs"),
+    ("a save: ", "error inflating document chunk ops"),
 ];
 
 pub(crate) fn is_upstream(panic: &str) -> bool {
