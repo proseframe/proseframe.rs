@@ -8,7 +8,7 @@ use yrs::block::{
 use yrs::encoding::read::{Cursor, Read};
 use yrs::types::TypeRef;
 use yrs::updates::decoder::{Decoder, DecoderV1};
-use yrs::{Any, ClientID, ID, OffsetKind};
+use yrs::{Any, ClientID, ID};
 
 use crate::store::read::MAX_NESTING;
 
@@ -24,6 +24,17 @@ pub(super) struct Item {
     pub parent: Parent,
     pub parent_sub: Option<Arc<str>>,
     pub content: ItemContent,
+}
+
+fn clocks_of(content: &ItemContent) -> Option<u32> {
+    let clocks = match content {
+        ItemContent::Deleted(deleted) => return Some(*deleted),
+        ItemContent::String(text) => text.encode_utf16().count(),
+        ItemContent::Any(values) => values.len(),
+        ItemContent::JSON(values) => values.len(),
+        _ => 1,
+    };
+    u32::try_from(clocks).ok()
 }
 
 pub(super) struct Block {
@@ -85,7 +96,7 @@ pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
                         (parent, sub)
                     };
                     let content = ItemContent::decode(&mut decoder, info).ok()?;
-                    let len = content.len(OffsetKind::Utf16);
+                    let len = clocks_of(&content)?;
                     (
                         len,
                         Some(Item {
