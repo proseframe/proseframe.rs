@@ -1,14 +1,17 @@
 name: Fuzz
 
-# The long random sweeps (ci/fuzz.sh), a job of their own. Pull requests run
-# every property suite on a fixed seed, so they draw the same cases each
-# time; this runs them all with a fresh seed at a higher case count, on every
-# store, and the store sweeps from a fresh first seed, on a schedule and on
-# demand. The log starts with the seed, so a run's cases can be drawn again
-# (`PROPTEST_RNG_SEED=<seed> ci/fuzz.sh <cases>`). A property failure shrinks
-# to a case that proptest writes into the suite's tests/*.proptest-regressions
-# file; the run uploads those files, so they can be committed as they are,
-# and from then on every run replays the case first.
+# The long random sweeps: the property tests (ci/fuzz.sh) and the
+# coverage-guided fuzz targets (ci/fuzz-targets.sh), a job each.
+#
+# Pull requests run every property suite on a fixed seed, so they draw the
+# same cases each time; this runs them all with a fresh seed at a higher case
+# count, on every store, and the store sweeps from a fresh first seed, on a
+# schedule and on demand. The log starts with the seed, so a run's cases can
+# be drawn again (`PROPTEST_RNG_SEED=<seed> ci/fuzz.sh <cases>`). A property
+# failure shrinks to a case that proptest writes into the suite's
+# tests/*.proptest-regressions file; the run uploads those files, so they can
+# be committed as they are, and from then on every run replays the case first.
+# A fuzz target's failing input is uploaded as a file to run again.
 on:
   schedule:
     # Mondays, 06:17 UTC.
@@ -19,6 +22,10 @@ on:
         description: proptest cases per property
         required: false
         default: "1000"
+      seconds:
+        description: seconds per fuzz target
+        required: false
+        default: "900"
 
 permissions:
   contents: read
@@ -65,12 +72,48 @@ jobs:
           path: crates/proseframe/**/*.proptest-regressions
           if-no-files-found: ignore
 
+  targets:
+    name: fuzz targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-build-env
+        with:
+          cache-key: fuzz-targets
+          system-deps: "false"
+
+      - name: Install the nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo install cargo-fuzz --version 0.13.2 --locked
+
+      # What earlier runs learned, so coverage grows from week to week.
+      - name: Restore the corpus
+        uses: actions/cache@v4
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+
+      - name: ci/fuzz-targets.sh
+        run: ci/fuzz-targets.sh "${{ github.event.inputs.seconds || '900' }}"
+
+      - name: Keep the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/**
+          if-no-files-found: ignore
+
   # A scheduled run that fails or runs out of time opens an issue, or adds to
   # the one still open, so a find doesn't wait for someone to look.
   report:
     name: open an issue for a failed scheduled run
-    needs: props
-    if: always() && github.event_name == 'schedule' && needs.props.result != 'success'
+    needs: [props, targets]
+    if: always() && github.event_name == 'schedule' && (needs.props.result != 'success' || needs.targets.result != 'success')
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -81,14 +124,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RESULT: ${{ needs.props.result }}
+          TARGETS: ${{ needs.targets.result }}
           SEED: ${{ needs.props.outputs.seed }}
           SHA: ${{ github.sha }}
         run: |
           title="Weekly fuzz run failed"
-          body="The scheduled fuzz run on \`${SHA:0:8}\` ended with **${RESULT}**: ${RUN}
+          body="The scheduled fuzz run on \`${SHA:0:8}\` ended with **${RESULT}** for the property tests and **${TARGETS}** for the fuzz targets: ${RUN}
 
           - Seed: \`${SEED:-unknown}\`. Draw the same cases again with \`PROPTEST_RNG_SEED=${SEED:-<seed>} ci/fuzz.sh 1000\`.
           - A property failure's shrunk case is in the run's \`proptest-regressions\` artifact. Commit those files as they are, and every run replays the case first.
+          - A fuzz target's failing input is in the run's \`fuzz-artifacts\` artifact. \`ci/fuzz-targets.sh\` says how to run it again and make it smaller.
           - To fix: a test for the find first, then the fix."
           open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$open" ]; then
