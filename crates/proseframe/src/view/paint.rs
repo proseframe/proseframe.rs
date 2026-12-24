@@ -337,11 +337,12 @@ pub struct Decorations {
 pub struct ClampCut {
     /// The last line shown: its top and its bottom.
     pub line: (f32, f32),
-    /// Where that line is cut, when it is one row of text: what is left of
-    /// it shows, what is right of it is its tail. `None` for a line shown
-    /// whole.
-    pub cut_x: Option<f32>,
-    /// The ellipsis after the cut.
+    /// The stretch of that line that shows, from its left x to its right,
+    /// when it is one row of text: the rest of the line is its tail. It
+    /// reaches past the view on the side the line begins, which is the
+    /// right in a right-to-left paragraph. `None` for a line shown whole.
+    pub shown: Option<(f32, f32)>,
+    /// The ellipsis beside the cut.
     pub ellipsis: Option<Ellipsis>,
     /// The ellipsis' opacity: 1 at rest.
     pub ellipsis_opacity: f32,
@@ -367,6 +368,8 @@ pub struct Ellipsis {
 }
 
 const FAR: f32 = 1.0e7;
+
+pub(crate) const WIDE: f32 = 1.0e5;
 
 fn push_block(
     out: &mut Vec<Step>,
@@ -423,15 +426,13 @@ fn push_clamped(
         parts.push(clip(Rect::new(-FAR, -FAR, 2.0 * FAR, line_top + FAR)));
     }
     let height = line_bottom - line_top;
-    match clamp.cut_x {
-        Some(x) => {
-            parts.push(clip(Rect::new(-FAR, line_top, x + FAR, height)));
-            parts.extend(fade(
-                clamp.tail,
-                vec![clip(Rect::new(x, line_top, FAR, height))],
-            ));
+    let across = |left: f32, right: f32| clip(Rect::new(left, line_top, right - left, height));
+    let (left, right) = clamp.shown.unwrap_or((-WIDE, WIDE));
+    parts.push(across(left, right));
+    for (left, right) in [(-WIDE, left), (right, WIDE)] {
+        if left < right {
+            parts.extend(fade(clamp.tail, vec![across(left, right)]));
         }
-        None => parts.push(clip(Rect::new(-FAR, line_top, 2.0 * FAR, height))),
     }
     if bottom > line_bottom {
         parts.extend(fade(

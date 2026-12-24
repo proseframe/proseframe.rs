@@ -299,8 +299,8 @@ character under the point, selections paint one piece per visual segment, and pa
 carry `dir`. Left and Right move on screen; Shift-arrows, word moves and Cmd-arrows move through
 the text, read through the paragraph's direction. Accessibility runs are cut where the direction
 changes and report it. egui draws Hebrew and Arabic words right to left and reads their glyphs
-back to their letters. Left open: the line clamp's ellipsis and the margin rail's word
-measurements read a right-to-left row as left to right ([bidi.md](bidi.md#open)).
+back to their letters. A line clamp cuts a right-to-left paragraph's last line on
+its left.
 
 As the audit read it: "Left to right only" (`crates/proseframe/src/extension/layout.rs:40`). On
 GPUI, CoreText drew right-to-left glyphs in their visual order, but the caret, clicks and selection

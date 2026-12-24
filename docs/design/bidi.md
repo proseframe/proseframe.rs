@@ -276,13 +276,14 @@ byte-identical before and after both changes.
   start of the next.
 - The `\n` ending a block in the accessibility runs reads as its last character does.
 
-## Open
+## Line clamp
 
-- The line clamp's ellipsis (`view/fit.rs:551`) cuts a row at an x and keeps what is left of it:
-  `ClampCut::cut_x` (`view/paint.rs:271`) says "what is left of it shows". A right-to-left row is
-  cut on its left and keeps its right, and a mixed row's kept text is not one stretch on screen, so
-  this needs `ClampCut` to say more than one x.
-- The margin rail's word measurements (`annotate/src/layout_rows.rs:119`) read `xs` as positions,
-  and the selection seed that uses them (`contours/src/selection_boundary.rs:689`) grows a first
-  row's piece from the left; in a right-to-left row both sides change, which is the selection
-  motion's design.
+A line clamp cuts its last line where the paragraph ends, as a browser's `text-overflow: ellipsis`
+does: on the right, or on the left of a right-to-left paragraph. The cut is made on screen, not in
+the text's order, so what stays is one stretch even in a row of mixed direction, and
+`ClampCut::shown` is that stretch. `LineBox::rtl` tells the host which side the line ends on.
+
+## Fonts
+
+A host whose documents hold Hebrew or Arabic adds a face that has the letters. egui's default fonts
+do not have them, and no Proseframe crate bundles one.

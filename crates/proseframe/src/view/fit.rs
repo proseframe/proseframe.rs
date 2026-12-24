@@ -23,8 +23,8 @@
 //! ```
 
 use crate::engine::Editor;
-use crate::view::layout::{BlockLayout, DocumentLayout, Place};
-use crate::view::paint::{ClampCut, Ellipsis};
+use crate::view::layout::{BlockLayout, DocumentLayout, Place, bidi};
+use crate::view::paint::{ClampCut, Ellipsis, WIDE};
 use crate::view::shaper::Shaper;
 use crate::view::theme::Theme;
 
@@ -148,8 +148,9 @@ pub struct LineClamp {
     /// The most lines shown; at least one.
     pub lines: usize,
     /// How much of the last line shown, in logical pixels from the content
-    /// column's right edge, the ellipsis keeps clear: where the host's
-    /// control goes. Zero by default.
+    /// column's edge, the ellipsis keeps clear: where the host's control
+    /// goes. The edge is the one the line ends at: the right, or the left
+    /// for a right-to-left paragraph ([`LineBox::rtl`]). Zero by default.
     pub trailing_room: f32,
     /// The clamp easing open or closed: `None` at rest.
     pub transition: Option<ClampTransition>,
@@ -205,8 +206,13 @@ pub struct LineBox {
     /// How tall it is.
     pub height: f32,
     /// Where what it shows ends: its text's last glyph without the white
-    /// space after it, or the ellipsis a clamp ended it with.
+    /// space after it, or the ellipsis a clamp ended it with. The right
+    /// end of it, or the left end where [`Self::rtl`].
     pub end_x: f32,
+    /// Whether the line belongs to a right-to-left paragraph, so that it
+    /// ends on its left and a control after it goes to the left of
+    /// [`Self::end_x`].
+    pub rtl: bool,
 }
 
 /// What fitting a view to its content measured.
@@ -302,6 +308,7 @@ pub(crate) fn fitted(
         top: line.top + offset.1,
         height: line.bottom - line.top,
         end_x: end_x + offset.0,
+        rtl: line_is_rtl(line),
     };
     let clamped = fit
         .line_clamp
@@ -426,7 +433,7 @@ fn clamp_lines(
     };
     let mut cut = ClampCut {
         line: (line.top, line.bottom),
-        cut_x: None,
+        shown: None,
         ellipsis: None,
         ellipsis_opacity,
         tail,
@@ -445,22 +452,30 @@ fn clamp_lines(
         let ink = layout.theme().text;
         let width = shaper.shape_label(ELLIPSIS, None, font_size, ink).width;
         let left = place.x + block.text_x;
-        let budget = content_width - clamp.trailing_room.max(0.0) - left;
-        let x = cut_x(block, *row, budget - width);
+        let room = clamp.trailing_room.max(0.0) + width;
         let top = place.y + block.text_y + block.row_top(*row);
-        cut.cut_x = Some(left + x);
+        let ellipsis_x = if block.visual.rtl {
+            let x = left + row_end(block, *row, room - left);
+            cut.shown = Some((x, WIDE));
+            end_x = x - width;
+            x - width
+        } else {
+            let x = left + row_end(block, *row, content_width - room - left);
+            cut.shown = Some((-WIDE, x));
+            end_x = x + width;
+            x
+        };
         cut.ellipsis = Some(Ellipsis {
-            origin: (left + x, top),
+            origin: (ellipsis_x, top),
             font_size,
             line_height: block.style.line_height,
             color: ink,
         });
-        end_x = left + x + width;
     }
     Some((line, end_x, Cut { cut, transition }))
 }
 
-fn cut_x(block: &BlockLayout, row: usize, limit: f32) -> f32 {
+fn row_end(block: &BlockLayout, row: usize, limit: f32) -> f32 {
     let Some(fragment) = block.fragments.get(row) else {
         return 0.0;
     };
@@ -468,50 +483,69 @@ fn cut_x(block: &BlockLayout, row: usize, limit: f32) -> f32 {
         .text
         .get(fragment.byte_range.clone())
         .unwrap_or_default();
-    let chars: Vec<(usize, char)> = text
-        .char_indices()
-        .map(|(at, c)| (fragment.byte_range.start + at, c))
-        .collect();
     let glyph_starts: std::collections::HashSet<usize> =
         crate::view::glyphs::row_glyphs(block, 0.0, row)
             .map(|glyph| glyph.byte_index)
             .collect();
-    let every = glyph_starts.is_empty();
-    let edge = |k: usize| k == chars.len() || every || glyph_starts.contains(&chars[k].0);
-    let x = |k: usize| fragment.xs.get(k).copied().unwrap_or(0.0);
-    let mut k = chars.len();
-    loop {
-        while k > 0 && chars[k - 1].1.is_whitespace() {
-            k -= 1;
+    let mut clusters: Vec<(f32, f32, bool)> = Vec::new();
+    for (k, (at, c)) in text.char_indices().enumerate() {
+        let (left, right) = bidi::char_edges(
+            fragment,
+            block.visual.row(row),
+            fragment.char_range.start + k,
+        );
+        let starts =
+            glyph_starts.is_empty() || glyph_starts.contains(&(fragment.byte_range.start + at));
+        match clusters.last_mut() {
+            Some(cluster) if !starts && !c.is_whitespace() => {
+                *cluster = (cluster.0.min(left), cluster.1.max(right), true);
+            }
+            _ => clusters.push((left, right, !c.is_whitespace())),
         }
-        if k == 0 || (edge(k) && x(k) <= limit + 0.01) {
-            break;
-        }
-        k -= 1;
     }
-    x(k)
+    let first = fragment.xs.first().copied().unwrap_or(0.0);
+    let inked = clusters.iter().filter(|cluster| cluster.2);
+    if block.visual.rtl {
+        inked
+            .map(|cluster| cluster.0)
+            .filter(|left| *left >= limit - 0.01)
+            .min_by(f32::total_cmp)
+            .unwrap_or_else(|| clusters.iter().map(|c| c.1).fold(first, f32::max))
+    } else {
+        inked
+            .map(|cluster| cluster.1)
+            .filter(|right| *right <= limit + 0.01)
+            .max_by(f32::total_cmp)
+            .unwrap_or(first)
+    }
+}
+
+fn line_is_rtl(line: &Line) -> bool {
+    line.rows.iter().all(|row| row.layout.visual.rtl)
 }
 
 fn line_end_x(line: &Line) -> f32 {
-    line.rows
-        .iter()
-        .map(|row| match row.row {
-            Some(r) => {
-                let left = row.place.x + row.layout.text_x;
-                let Some(fragment) = row.layout.fragments.get(r) else {
-                    return left;
+    let rtl = line_is_rtl(line);
+    let ends = line.rows.iter().map(|row| {
+        let (place, block) = (&row.place, &row.layout);
+        match row.row {
+            Some(r) if block.visual.rtl == rtl => {
+                let limit = if rtl {
+                    f32::NEG_INFINITY
+                } else {
+                    f32::INFINITY
                 };
-                let text = row
-                    .layout
-                    .text
-                    .get(fragment.byte_range.clone())
-                    .unwrap_or_default();
-                let trimmed = text.trim_end().chars().count();
-                left + fragment.xs.get(trimmed).copied().unwrap_or(0.0)
+                place.x + block.text_x + row_end(block, r, limit)
             }
-            None => row.place.x + row.place.width,
-        })
-        .fold(f32::NEG_INFINITY, f32::max)
+            _ if rtl => place.x,
+            _ => place.x + place.width,
+        }
+    });
+    if rtl {
+        ends.fold(f32::INFINITY, f32::min)
+    } else {
+        ends.fold(f32::NEG_INFINITY, f32::max)
+    }
 }
 
 pub(crate) fn measure(
