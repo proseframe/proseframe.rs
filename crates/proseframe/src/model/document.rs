@@ -15,7 +15,7 @@ use crate::model::error::{ModelError, Result};
 use crate::model::instances::InstanceId;
 use crate::model::patches::Pending;
 use crate::model::range::Range;
-use crate::model::repair::{Scope, give_leading_text_a_block};
+use crate::model::repair::{Scope, drop_a_block_given_twice, give_leading_text_a_block};
 use crate::model::schema::Schema;
 use crate::model::spans::SpanCache;
 use crate::model::undo::{Step, StepMap, UndoState};
@@ -650,7 +650,8 @@ impl Document {
             .map_or(Ok(false), |store| store.settle_marks());
         let given = settled
             .map_err(ModelError::from)
-            .and_then(|wrote| Ok(give_leading_text_a_block(store, &self.schema)? | wrote));
+            .and_then(|wrote| Ok(give_leading_text_a_block(store, &self.schema)? | wrote))
+            .and_then(|wrote| Ok(drop_a_block_given_twice(store, &self.schema)? | wrote));
         if given.as_ref().is_ok_and(|wrote| *wrote) {
             self.note_store_write();
         }

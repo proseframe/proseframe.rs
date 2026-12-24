@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::store::{Element, Map, Store};
+use crate::store::{At, Element, Entry, Map, Scalar, Store, Value};
 
 use crate::model::blocks::Block;
 use crate::model::document::{Change, Document};
@@ -20,6 +20,8 @@ pub(crate) enum Scope {
     Blocks(Range<usize>),
 }
 
+const GIVEN_TO: &str = "givenTo";
+
 pub(crate) fn leading_text_block(schema: &Schema) -> Map {
     Block::new(schema.default_block_name()).to_map()
 }
@@ -28,8 +30,48 @@ pub(crate) fn give_leading_text_a_block(store: &mut dyn Store, schema: &Schema) 
     if matches!(store.element_at(0), Some((Element::Block(_), _))) {
         return Ok(false);
     }
-    store.insert_block(0, &leading_text_block(schema))?;
+    let mut block = leading_text_block(schema);
+    if let Some((_, letter)) = store.element_at(0) {
+        block.insert(GIVEN_TO.to_owned(), Value::from(letter.as_str()));
+    }
+    store.insert_block(0, &block)?;
     Ok(true)
+}
+
+pub(crate) fn drop_a_block_given_twice(store: &mut dyn Store, schema: &Schema) -> Result<bool> {
+    let given = |store: &dyn Store, pos: usize| -> Option<(Scalar, bool)> {
+        let Some((Element::Block(marker), _)) = store.element_at(pos) else {
+            return None;
+        };
+        let Some(Entry::Scalar(letter)) = store.get(&marker, At::Key(GIVEN_TO)) else {
+            return None;
+        };
+        let Ok(Value::Map(mut now)) = store.hydrate(&marker) else {
+            return None;
+        };
+        now.remove(GIVEN_TO);
+        Some((letter, now == leading_text_block(schema)))
+    };
+    let mut dropped = false;
+    while let Some((letter, first_plain)) = given(store, 0) {
+        let next = (1..store.len())
+            .find(|&pos| matches!(store.element_at(pos), Some((Element::Block(_), _))));
+        let Some((next, (_, next_plain))) = next.and_then(|next| {
+            let twice = given(store, next).filter(|(of, _)| *of == letter)?;
+            Some((next, twice))
+        }) else {
+            break;
+        };
+        if next_plain {
+            store.delete(next, 1)?;
+        } else if first_plain && next == 1 {
+            store.delete(0, 1)?;
+        } else {
+            break;
+        }
+        dropped = true;
+    }
+    Ok(dropped)
 }
 
 fn table_of<'a>(schema: &Schema, block: &'a Block) -> Option<&'a str> {
