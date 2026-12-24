@@ -19,6 +19,10 @@
 # gigabytes to open, which a few bytes that stand for a very long column do.
 set -uo pipefail
 
+case "${1-}" in
+  -h | --help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+esac
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root/fuzz"
 

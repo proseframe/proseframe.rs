@@ -1,6 +1,3 @@
-//! What each fuzz target does with the bytes libFuzzer hands it, and the
-//! inputs each starts from. `ci/fuzz-targets.sh` runs them.
-
 #[allow(dead_code)]
 #[path = "../../crates/proseframe/tests/store/untrusted.rs"]
 mod untrusted;
@@ -42,15 +39,11 @@ fn guarded(body: impl FnOnce()) {
     }
 }
 
-/// Loads the bytes into an Automerge store, reads and edits it, merges it
-/// into a fresh replica and opens it as a document. The checksum of every
-/// chunk is written afresh first, or no changed byte would get past it.
 pub fn load_automerge(data: &[u8]) {
     let bytes = resealed(data);
     guarded(|| load(&bytes, AutomergeStore::load, AutomergeStore::new));
 }
 
-/// As [`load_automerge`], for a Yrs store.
 pub fn load_yrs(data: &[u8]) {
     let bytes = untrusted::yrs_seal(data);
     guarded(|| load(&bytes, YrsStore::load, YrsStore::new));
@@ -70,9 +63,6 @@ fn load<S: ReplicatedStore + 'static>(
     untrusted::edit_as_document(Box::new(again()));
 }
 
-/// Merges the bytes into a document as a teammate's changes, on the
-/// document or on a copy detached for the merge (the first byte says), then
-/// reads, edits, saves and opens the result.
 pub fn merge_saved(data: &[u8]) {
     let Some((how, data)) = data.split_first() else {
         return;
@@ -104,8 +94,6 @@ fn open(bytes: &[u8]) -> Document {
     Document::open(Box::new(store), untrusted::schema()).expect("a document")
 }
 
-/// Pastes the bytes as HTML into a note with a heading, lists, a quote and
-/// a table, over the selection the first four bytes give.
 pub fn paste_html(data: &[u8]) {
     let Some((at, html)) = data.split_first_chunk::<4>() else {
         return;
@@ -169,7 +157,6 @@ fn chunk(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     Some((typ, data, after))
 }
 
-/// The inputs a target starts from, by the target's name.
 pub fn seeds() -> Vec<(&'static str, Vec<Vec<u8>>)> {
     let note = |html: &str| [&[1, 0, 1, 0], html.as_bytes()].concat();
     vec![
