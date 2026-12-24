@@ -472,6 +472,11 @@ fn pasted_whitespace_collapses_outside_code_and_entities_become_their_characters
         ),
         (
             EMPTY,
+            "<p>&nbsp;one&nbsp;&nbsp;two \u{a0} three&#160;four&nbsp;</p><p>&nbsp;</p><p>five</p>",
+            r#"doc(p("one two three four"), p(), p("five<a>"))"#,
+        ),
+        (
+            EMPTY,
             "<p>a &lt;b&gt; &amp; &quot;c&quot; &#233; &#x1F600; &copy; &bogus;</p>",
             "doc(p(\"a <b> & \\\"c\\\" é 😀 © &bogus;<a>\"))",
         ),
@@ -952,7 +957,7 @@ fn each_source_apps_paste_arrives_with_its_headings_lists_marks_and_tabs() {
             "Word",
             include_str!("fixtures/html/word.html"),
             "doc(p(\"The quarterly report is \", strong(\"ready\"), \" for \", strong(\"review\"), \".\"), \
-             p(\"\u{a0}\"), ul(li(p(\"First\u{a0}item\"), ul(li(p(\"A nested bullet\"))))), \
+             p(), ul(li(p(\"First item\"), ul(li(p(\"A nested bullet\"))))), \
              ol(li(p(\"A numbered item\"))), p(\"Signed, \", em(\"the management\")))",
         ),
         (

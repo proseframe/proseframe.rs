@@ -3578,7 +3578,7 @@ fn trim_trailing(runs: &mut Vec<FragmentRun>, chars: &[char]) {
 }
 
 fn is_space(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\u{c}')
+    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\u{c}' | '\u{a0}')
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
