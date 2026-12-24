@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use crate::model::TextDirection;
 use crate::view::Rect;
 use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::fonts::{FontDescriptor, FontWeight};
