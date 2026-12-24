@@ -1191,8 +1191,15 @@ impl AutomergeStore {
             })
             .collect();
         let mut written: BTreeSet<(String, String)> = BTreeSet::new();
-        for change in self.doc.get_changes(since) {
-            for op in change.decode().operations {
+        let changes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.doc
+                .get_changes(since)
+                .iter()
+                .map(automerge::Change::decode)
+                .collect::<Vec<_>>()
+        }));
+        for change in changes.unwrap_or_default() {
+            for op in change.operations {
                 if let OpType::MarkBegin(mark) = &op.action
                     && mark.value == ScalarValue::Null
                 {

@@ -41,3 +41,6 @@ mod yrs;
 
 #[cfg(all(feature = "automerge", feature = "yrs"))]
 mod load_robustness;
+
+#[cfg(all(feature = "automerge", feature = "yrs"))]
+mod untrusted;

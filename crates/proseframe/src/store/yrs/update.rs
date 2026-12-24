@@ -125,8 +125,9 @@ pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
         read_client(&mut decoder)?;
         let ranges: u32 = decoder.read_var().ok()?;
         for _ in 0..ranges {
-            let _clock: u32 = decoder.read_var().ok()?;
-            let _len: u32 = decoder.read_var().ok()?;
+            let clock: u32 = decoder.read_var().ok()?;
+            let len: u32 = decoder.read_var().ok()?;
+            clock.checked_add(len)?;
         }
     }
     Some((out, deletes_at))
@@ -168,6 +169,14 @@ impl<'a> BlockIndex<'a> {
 }
 
 pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
+    let json =
+        |b: &&Block| matches!(&b.item, Some(item) if matches!(item.content, ItemContent::JSON(_)));
+    if let Some(b) = blocks.iter().find(json) {
+        let at = ID::new(b.client, b.start);
+        return Err(format!(
+            "item {at} is of a kind Yrs does not write back as it read it"
+        ));
+    }
     let index = BlockIndex::new(blocks);
     let mut holders: Vec<Option<Holder>> = vec![None; blocks.len()];
     let mut on_chain = vec![false; blocks.len()];
