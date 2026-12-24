@@ -8,6 +8,7 @@ use proseframe::model::{Schema, builtin};
 
 type Paste = (&'static str, &'static str, &'static str);
 type Copy = (&'static str, &'static str);
+type WordItem = (u8, &'static str, &'static str);
 
 const EMPTY: &str = r#"doc(p("<a>"))"#;
 
@@ -888,7 +889,7 @@ fn word_item(list: &str, level: u8, glyph: &str, text: &str) -> String {
 
 #[test]
 fn a_word_list_keeps_its_levels_whether_each_is_numbered_or_bulleted() {
-    let cases: [(&[(u8, &str, &str)], &str); 3] = [
+    let cases: [(&[WordItem], &str); 3] = [
         (
             &[(1, "6.", "Oats"), (2, "a.", "Rolled"), (3, "i.", "By hand")],
             r#"doc(ol(li(p("Oats"), ol(li(p("Rolled"), ol(li(p("By hand"))))))))"#,

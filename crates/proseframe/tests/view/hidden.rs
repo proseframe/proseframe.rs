@@ -451,11 +451,13 @@ fn rows_beside_a_room(
     block.fragments.iter().map(row).collect()
 }
 
+type DrawnRow = (&'static str, f32);
+
 #[test]
 fn a_line_breaks_beside_an_inline_placeholders_room_only_where_it_says() {
     use PlaceholderBreaks::{After, Before, Both, Neither};
     let short = "the hoses._Okay then";
-    let cases: [(&str, f32, PlaceholderBreaks, f32, &[(&str, f32)]); 8] = [
+    let cases: [(&str, f32, PlaceholderBreaks, f32, &[DrawnRow]); 8] = [
         (
             short,
             40.0,
