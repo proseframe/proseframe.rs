@@ -663,13 +663,13 @@ impl Document {
         let maps = std::mem::take(&mut self.step_maps);
         if self.undo.unrecorded {
             if writes_after != writes_before {
-                if let Some((_, log)) = &mut self.undo.unrecorded_log {
-                    log.extend(steps.iter().cloned());
-                }
                 self.undo.prev = None;
                 self.undo.last_tx = None;
                 self.undo.merges += 1;
-                self.note_unrecorded_writes(&steps);
+                match &mut self.undo.unrecorded_log {
+                    Some((_, log)) => log.extend(steps),
+                    None => self.note_unrecorded_writes(&steps),
+                }
             }
             return Ok(out);
         }
@@ -816,7 +816,11 @@ impl Document {
     }
 
     pub(crate) fn end_unrecorded_log(&mut self) {
-        self.undo.unrecorded_log = None;
+        if let Some((_, steps)) = self.undo.unrecorded_log.take()
+            && !steps.is_empty()
+        {
+            self.note_unrecorded_writes(&steps);
+        }
     }
 
     pub(crate) fn roll_back_unrecorded_log(&mut self, error: ModelError) -> ModelError {
@@ -834,7 +838,10 @@ impl Document {
         };
         match self.invert_entry(&entry) {
             Ok(_) => error,
-            Err(rollback) => rollback,
+            Err(rollback) => {
+                self.note_unrecorded_writes(&entry.steps);
+                rollback
+            }
         }
     }
 
