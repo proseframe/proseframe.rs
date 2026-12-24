@@ -6,7 +6,8 @@ use proseframe::document::Feature;
 use proseframe::engine::{Keystroke, SurfaceConfig};
 use proseframe::extension::layout::RowRef;
 use proseframe::extension::{
-    CursorIcon, Extension, Handled, Host, InputOwner, PointerEvent, PointerInput, ViewGeometry,
+    Canvas, CursorIcon, Extension, GpuiPainter, Handled, Host, InputOwner, Layer, PointerEvent,
+    PointerInput, Slot, ViewGeometry,
 };
 use proseframe::gpui::EditorView;
 use proseframe::gpui::convert::color;
@@ -108,6 +109,50 @@ fn a_test_can_press_type_and_read_what_the_extensions_answered(cx: &mut TestAppC
     });
     let text = crate::mounted::model(&doc, |d| d.text());
     assert!(text.contains("axyc"), "{text:?}");
+}
+
+struct PaintingWithGpui;
+
+impl Extension for PaintingWithGpui {
+    fn slots(&self) -> Vec<Slot> {
+        vec![Slot::new(Layer::BelowText, 0)]
+    }
+
+    fn paint(&mut self, _slot: Slot, canvas: &mut Canvas<'_>) {
+        GpuiPainter::from(canvas.painter());
+    }
+}
+
+#[gpui::test]
+fn a_test_can_press_a_scrolled_page_whose_extension_paints_with_gpui(cx: &mut TestAppContext) {
+    let (doc, view) = view_over(cx, &["abc"; 60]);
+    doc.add_feature(Feature::new("painting").extension(|| PaintingWithGpui))
+        .unwrap();
+    doc.add_feature(Feature::new("copying").extension(|| Copying))
+        .unwrap();
+    view.update(cx, |view, _| {
+        let mut narrow = typography();
+        narrow.max_width = 200.0;
+        view.style_mut().set_typography(narrow);
+        let far = crate::mounted::model(&doc, |d| {
+            let start = d.block(50).unwrap().range.start + 1;
+            Range::new(start, start + 1)
+        });
+        let place = crate::mounted::model(&doc, |d| d.range_at(far));
+        view.reveal(&place).unwrap();
+        let at = Bounds::new(point(px(100.0), px(50.0)), size(px(600.0), px(400.0)));
+        let prepared = view.prepare_with(at, Theme::light(), &SHAPER, true);
+        assert_eq!(prepared.viewport.content_width, 200.0);
+        assert!(view.scroll_y() > 0.0);
+
+        let letter = view.glyph_rects_for_range_with(far, &SHAPER)[0].rect;
+        let left = 100.0 + (600.0 - 200.0) / 2.0;
+        let top = 50.0 + typography().padding - view.scroll_y();
+        let press = (left + letter.x + 1.0, top + letter.y + 10.0);
+        let pressed = view.pointer_event(PointerInput::down(press), &SHAPER);
+        let expected = format!("place {}", far.start);
+        assert_eq!(pressed.effects.clipboard(), Some(expected.as_str()));
+    });
 }
 
 #[gpui::test]
