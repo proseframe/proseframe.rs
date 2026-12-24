@@ -59,10 +59,6 @@ impl Chunked<Elem> {
         self.find(id, |e| e.id == *id).map(|(pos, _)| pos)
     }
 
-    pub(crate) fn units_of(&self, id: &ID) -> Option<u32> {
-        self.find(id, |e| e.id == *id).map(|(_, e)| e.units())
-    }
-
     pub(crate) fn set_mark(&mut self, range: Range<usize>, name: &str, value: Option<&MarkVal>) {
         let mut memo: Option<(Arc<Marks>, Arc<Marks>)> = None;
         for e in self.range_mut(range) {
