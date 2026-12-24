@@ -18,6 +18,8 @@ A store reports its merge, persistence and history capabilities. The trait's def
 
 `list_position` resolves a cursor on a list item, as `position` does in the sequence. Its default finds live items only, and Undo then puts a deleted item back before the item that followed it. A store that keeps deleted list items overrides it, so Undo puts the item back in its place among a peer's new items.
 
+Two optional methods of `ReplicatedStore` are about marks after a merge. `settle_marks` puts back what a merge cut short, for a store whose overlapping marks of one name end at the first end marker, as Yrs's do. `marks_cleared` names the marks the merged changes cleared, so Undo keeps an annotation a peer has moved. A store that wraps another passes both calls through.
+
 ## The change feed
 
 Patches describe text splices, sequence deletes, inserts, marks, map puts, map deletes and conflicts. A reset tells the cache to read everything again. Every patch names its object and the path from the root to it, and indices are running coordinates per object. A store may merge ops into one patch and drop ops that cancel, as long as the patches applied in order reproduce what it reads; a reset is allowed only after a merge.
