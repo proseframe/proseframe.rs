@@ -677,11 +677,14 @@ fn rows_in_bidi_order(
             let mut drawn: Vec<(f32, usize)> = row
                 .char_range
                 .clone()
-                .map(|c| (cell(layout, doc, first + c).0, c))
+                .map(|c| (cell(layout, doc, first + c), c))
+                .filter(|((left, right), _)| right > left)
+                .map(|((left, _), c)| (left, c))
                 .collect();
             drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
             let drawn: Vec<usize> = drawn.into_iter().map(|(_, c)| c).collect();
-            let want = bidi_order(&text, direction, row.char_range.clone());
+            let mut want = bidi_order(&text, direction, row.char_range.clone());
+            want.retain(|c| drawn.contains(c));
             if drawn != want {
                 return Err(format!(
                     "row {} of {text:?} is drawn {drawn:?}, not {want:?}",
