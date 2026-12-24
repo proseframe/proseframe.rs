@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::view::shaper::{LineFragment, ShapeRequest, Shaper};
+use crate::view::shaper::{LineFragment, ShapeRequest, Shaper, breaking_space};
 use crate::view::typography::{TextWrap, Typography};
 
 use super::hyphenated::{Hyphenating, Lines, greedy_line};
@@ -125,7 +125,9 @@ fn balanced(
     }
     let mut lo = lower_bound(&greedy.shaped.fragments, request, indent);
     let mut hi = request.wrap_width;
-    let cut = cuts(&greedy, request.text);
+    let openings = hyphenating.openings(request.text);
+    let cuts = |lines: &Lines| cuts(lines, request.text, &openings);
+    let cut = cuts(&greedy);
     let mut best = greedy;
     for _ in 0..STEPS {
         if hi - lo <= TOLERANCE {
@@ -141,7 +143,7 @@ fn balanced(
             indent,
             hyphenating,
         );
-        if shaped.rows() == rows && cuts(&shaped, request.text) <= cut {
+        if shaped.rows() == rows && cuts(&shaped) <= cut {
             hi = mid;
             best = shaped;
         } else {
@@ -170,6 +172,7 @@ fn pretty(
         return greedy;
     }
     let room = |row: usize| request.wrap_width - if row == 0 { indent.first } else { indent.rest };
+    let openings = hyphenating.openings(text);
     let mut longest: Option<(f32, usize, Vec<usize>)> = None;
     for tail in 2..=rows.min(PRETTY_ROWS) {
         let first = rows - tail;
@@ -177,7 +180,8 @@ fn pretty(
             continue;
         }
         let frags = &greedy.shaped.fragments[first..];
-        let Some((breaks, wide)) = rebreak(frags, request, |j| room(first + j), least) else {
+        let Some((breaks, wide)) = rebreak(frags, (request, &openings), |j| room(first + j), least)
+        else {
             continue;
         };
         let mut starts = vec![frags[0].byte_range.start];
@@ -222,7 +226,7 @@ fn letters(frags: &[LineFragment], text: &str) -> Vec<Letter> {
         for (i, (at, ch)) in text[frag.byte_range.clone()].char_indices().enumerate() {
             out.push(Letter {
                 byte: frag.byte_range.start + at,
-                blank: ch.is_whitespace(),
+                blank: breaking_space(ch),
                 from: along + x(i) - x(0),
                 to: along + x(i + 1) - x(0),
             });
@@ -234,7 +238,7 @@ fn letters(frags: &[LineFragment], text: &str) -> Vec<Letter> {
 
 fn rebreak(
     frags: &[LineFragment],
-    request: &ShapeRequest<'_>,
+    (request, openings): (&ShapeRequest<'_>, &[usize]),
     room: impl Fn(usize) -> f32,
     least: f32,
 ) -> Option<(Vec<usize>, f32)> {
@@ -244,9 +248,9 @@ fn rebreak(
     let letters = letters(frags, request.text);
     let mut points = vec![0];
     points.extend((1..letters.len()).filter(|&i| {
-        letters[i - 1].blank
-            && !letters[i].blank
-            && !crate::view::shaper::splits_no_break(letters[i].byte, request.no_break)
+        let opens = letters[i - 1].blank && !letters[i].blank;
+        opens && !crate::view::shaper::splits_no_break(letters[i].byte, request.no_break)
+            || openings.binary_search(&letters[i].byte).is_ok()
     }));
     points.push(letters.len());
     let ink = |a: usize, b: usize| {
@@ -334,7 +338,7 @@ fn reshaped(
     Some(out)
 }
 
-fn cuts(lines: &Lines, text: &str) -> usize {
+fn cuts(lines: &Lines, text: &str, openings: &[usize]) -> usize {
     let frags = &lines.shaped.fragments;
     frags
         .iter()
@@ -343,6 +347,7 @@ fn cuts(lines: &Lines, text: &str) -> usize {
         .filter(|(k, frag)| {
             !frag.hard_break
                 && lines.hyphen_after(*k).is_none()
+                && openings.binary_search(&frag.byte_range.end).is_err()
                 && splits_a_word(text, frag.byte_range.end)
         })
         .count()
@@ -383,7 +388,7 @@ fn ink(frag: &LineFragment, text: &str) -> f32 {
     let end = row
         .chars()
         .enumerate()
-        .filter(|(_, c)| !c.is_whitespace())
+        .filter(|(_, c)| !breaking_space(*c))
         .last()
         .map_or(0, |(i, _)| i + 1);
     let start = frag.xs.first().copied().unwrap_or(0.0);
@@ -397,7 +402,7 @@ fn widest_gap(frags: &[LineFragment], text: &str) -> f32 {
         let x = |i: usize| frag.xs.get(i).copied().unwrap_or(0.0);
         let mut from = None;
         for (i, c) in chars.iter().enumerate() {
-            if c.is_whitespace() {
+            if breaking_space(*c) {
                 space = space.max(x(i + 1) - x(i));
                 if let Some(from) = from.take() {
                     word = word.max(x(i) - x(from));

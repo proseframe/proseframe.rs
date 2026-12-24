@@ -30,6 +30,32 @@ pub enum PlaceholderSize {
     Block(f32),
 }
 
+/// Where a line may break beside an inline [`Placeholder`]'s room. The
+/// room itself is never cut in two.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlaceholderBreaks {
+    /// Nowhere: the room keeps to the words on both sides of it, as a
+    /// no-break space would.
+    #[default]
+    Neither,
+    /// Before the room, which then starts the next line at its full width.
+    Before,
+    /// After the room, so what follows it can start the next line.
+    After,
+    /// On either side.
+    Both,
+}
+
+impl PlaceholderBreaks {
+    pub(crate) fn before(self) -> bool {
+        matches!(self, PlaceholderBreaks::Before | PlaceholderBreaks::Both)
+    }
+
+    pub(crate) fn after(self) -> bool {
+        matches!(self, PlaceholderBreaks::After | PlaceholderBreaks::Both)
+    }
+}
+
 /// Room a hidden range asks the view to hold in its place: a fold marker,
 /// a toggle, a count of what is hidden.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +73,8 @@ pub struct Placeholder {
     /// [draws its selection](crate::extension::node::NodeView::draws_selection)
     /// does), so the view draws no selection fill over it.
     pub draws_own_selection: bool,
+    /// Room on a line only: where the line may break beside it.
+    pub breaks: PlaceholderBreaks,
 }
 
 impl Placeholder {
@@ -57,6 +85,7 @@ impl Placeholder {
             label: label.into(),
             key: 0,
             draws_own_selection: false,
+            breaks: PlaceholderBreaks::Neither,
         }
     }
 
@@ -68,6 +97,7 @@ impl Placeholder {
             label: label.into(),
             key: 0,
             draws_own_selection: false,
+            breaks: PlaceholderBreaks::Neither,
         }
     }
 
@@ -83,6 +113,14 @@ impl Placeholder {
     #[must_use]
     pub fn drawing_own_selection(mut self) -> Placeholder {
         self.draws_own_selection = true;
+        self
+    }
+
+    /// This room with the line free to break beside it, where `breaks`
+    /// says: for room in place of a space.
+    #[must_use]
+    pub fn with_breaks(mut self, breaks: PlaceholderBreaks) -> Placeholder {
+        self.breaks = breaks;
         self
     }
 

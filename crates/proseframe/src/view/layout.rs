@@ -11,7 +11,7 @@ use crate::model::{
 };
 
 use crate::engine::drawn::{Drawn, DrawnPreview, DrawnRun, TextEnd};
-use crate::engine::hidden::{BlockHiding, Hidden, Hiding, Placeholder};
+use crate::engine::hidden::{BlockHiding, Hidden, Hiding, Placeholder, PlaceholderBreaks};
 use crate::view::extension::{
     AtomInfo, BlockChange, BlockInfo, BlockParts, BlockRenderer, ColoredRange, InlineRenderer,
     MeasureText, Part, PartsBlock, ShaperText, TextBlock, TextColors,
@@ -6565,13 +6565,13 @@ impl DocumentLayout {
             .iter()
             .map(|token| (token.offset, token.placeholders))
             .collect();
-        let placeholder_at: HashMap<usize, usize> = placeholders
+        let placeholder_at: HashMap<usize, (usize, PlaceholderBreaks)> = placeholders
             .iter()
-            .map(|p| (p.offset, p.placeholders))
+            .map(|p| (p.offset, (p.placeholders, p.placeholder.breaks)))
             .collect();
         let width_of = |i: usize, ch: char| -> Option<usize> {
             if hiding.hides(i) {
-                return Some(placeholder_at.get(&i).copied().unwrap_or(0));
+                return Some(placeholder_at.get(&i).map_or(0, |(n, _)| *n));
             }
             if ch == hyphenated::SOFT_HYPHEN {
                 return Some(0);
@@ -6597,6 +6597,7 @@ impl DocumentLayout {
             Vec::with_capacity(atoms.len() + placeholders.len() + tokens.len());
         let mut sub_byte_of_real: Vec<usize> = Vec::with_capacity(text.len() + 1);
         let mut soft: Vec<usize> = Vec::new();
+        let mut openings: Vec<usize> = Vec::new();
         let recased_at: HashMap<usize, &str> = recased
             .iter()
             .map(|(at, shown)| (*at, shown.as_str()))
@@ -6623,6 +6624,10 @@ impl DocumentLayout {
                     let glue_end = substituted.len() - usize::from(space);
                     if glue_end > from {
                         no_break.push(from..glue_end);
+                    }
+                    if let Some((_, breaks)) = placeholder_at.get(&i) {
+                        openings.extend(breaks.before().then_some(from));
+                        openings.extend(breaks.after().then_some(glue_end));
                     }
                     sub_index += n;
                 }
@@ -6651,6 +6656,8 @@ impl DocumentLayout {
         if !tokens.is_empty() {
             no_break = token_glue(text, hiding, &tokens, &sub_byte_of_real, no_break);
         }
+        openings.dedup();
+        openings.retain(|&at| !crate::view::shaper::splits_no_break(at, &no_break));
         let mut sub_runs = Vec::with_capacity(runs.len());
         let mut byte = 0usize;
         let mut chars = 0usize;
@@ -6684,7 +6691,7 @@ impl DocumentLayout {
             shaper,
             &self.shape_request(style, &substituted, &sub_runs, wrap_width, &no_break),
             &sub_cuts,
-            (indent, setting.with_soft(&soft, &glued)),
+            (indent, setting.with_soft(&soft, &glued, &openings)),
         );
         let violations = crate::view::shaper::no_break_violations(&shaped, &no_break);
         shaped.fragments = real_fragments(&shaped.fragments, text, &sub_of_real);

@@ -43,6 +43,7 @@ impl<'a> Setting<'a> {
         self,
         soft: &'b [usize],
         glued: &'b [std::ops::Range<usize>],
+        openings: &'b [usize],
     ) -> Setting<'b>
     where
         'a: 'b,
@@ -51,7 +52,7 @@ impl<'a> Setting<'a> {
             alignment: self.alignment,
             widest_stretch: self.widest_stretch,
             wrapping: self.wrapping,
-            hyphenating: self.hyphenating.with_soft(soft, glued),
+            hyphenating: self.hyphenating.with_soft(soft, glued, openings),
             rtl: self.rtl,
             reorders: self.reorders,
             tabbing: self.tabbing,

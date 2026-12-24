@@ -896,6 +896,10 @@ pub fn splits_no_break(byte: usize, spans: &[Range<usize>]) -> bool {
         .is_some_and(|span| byte > span.start && byte < span.end)
 }
 
+pub(crate) fn breaking_space(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
+}
+
 /// The ranges of [`ShapeRequest::no_break`] that fall in one paragraph
 /// line, in that line's own byte coordinates.
 pub fn line_no_break_ranges(
@@ -1175,19 +1179,18 @@ pub(crate) fn logical_row_starts(
         0.0
     };
     let xs = advance_xs(&glyphs, count, width);
-    let breaking = |c: char| c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}');
     let opens = |i: usize| {
         i > 0
             && i < count
             && match breaks {
                 Some(breaks) => breaks.binary_search(&chars[i].0).is_ok(),
-                None => breaking(chars[i - 1].1) && !breaking(chars[i].1),
+                None => breaking_space(chars[i - 1].1) && !breaking_space(chars[i].1),
             }
             && !splits_no_break(chars[i].0, no_break)
     };
     let ink_end = |start: usize, end: usize| {
         let mut e = end;
-        while e > start && breaking(chars[e - 1].1) {
+        while e > start && breaking_space(chars[e - 1].1) {
             e -= 1;
         }
         xs[e] - xs[start]

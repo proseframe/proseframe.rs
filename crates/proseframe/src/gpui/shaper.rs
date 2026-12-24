@@ -20,8 +20,8 @@ use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::shaper::{
     FontFace, GlyphDetail, GlyphIndex, LineFragment, LineGlyph, LineMetrics, LineShape, MarkerInk,
     PaintGlyphs, PaintLine, RTL_MARK, RunPosition, ShapeRequest, ShapedLineData, ShapedLines,
-    ShapedMarker, ShapedText, Shaper, StyledRun, line_fragments, line_no_break_ranges,
-    needs_rtl_mark, splits_no_break,
+    ShapedMarker, ShapedText, Shaper, StyledRun, breaking_space, line_fragments,
+    line_no_break_ranges, needs_rtl_mark, splits_no_break,
 };
 use crate::view::theme::Color;
 use crate::view::theme::MarkColors;
@@ -840,10 +840,6 @@ fn runs_in(runs: &[TextRun], range: Range<usize>) -> Vec<TextRun> {
             (len > 0).then(|| TextRun { len, ..run.clone() })
         })
         .collect()
-}
-
-fn breaking_space(c: char) -> bool {
-    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
 }
 
 fn break_before_glue(

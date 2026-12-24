@@ -80,7 +80,8 @@ pub use editor::Editor;
 #[cfg(not(feature = "internals"))]
 pub(crate) use editor::Editor;
 pub use hidden::{
-    HiddenKind, HiddenRange, HiddenText, HideAnnotations, HideMarks, Placeholder, PlaceholderSize,
+    HiddenKind, HiddenRange, HiddenText, HideAnnotations, HideMarks, Placeholder,
+    PlaceholderBreaks, PlaceholderSize,
 };
 pub use html::{AtomCodecs, AtomElement, InlineText, InstanceCodec};
 #[cfg(feature = "internals")]

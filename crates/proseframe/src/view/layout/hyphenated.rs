@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use crate::view::shaper::{ShapeRequest, ShapedText, Shaper, StyledRun};
+use crate::view::shaper::{ShapeRequest, ShapedText, Shaper, StyledRun, breaking_space};
 use crate::view::typography::{Hyphenation, Hyphens};
 
 use super::hung::Ends;
@@ -99,6 +99,7 @@ pub(super) struct Hyphenating<'a> {
     dictionary: Option<Dictionary>,
     soft: &'a [usize],
     glued: &'a [std::ops::Range<usize>],
+    openings: &'a [usize],
     base: usize,
     ends: Ends<'a>,
 }
@@ -116,6 +117,7 @@ impl<'a> Hyphenating<'a> {
         dictionary: None,
         soft: &[],
         glued: &[],
+        openings: &[],
         base: 0,
         ends: Ends::OFF,
     };
@@ -131,6 +133,7 @@ impl<'a> Hyphenating<'a> {
             dictionary,
             soft: &[],
             glued: &[],
+            openings: &[],
             base: 0,
             ends: Ends::OFF,
         }
@@ -144,6 +147,7 @@ impl<'a> Hyphenating<'a> {
         self,
         soft: &'b [usize],
         glued: &'b [std::ops::Range<usize>],
+        openings: &'b [usize],
     ) -> Hyphenating<'b>
     where
         'a: 'b,
@@ -153,6 +157,7 @@ impl<'a> Hyphenating<'a> {
             dictionary: self.dictionary,
             soft,
             glued,
+            openings,
             base: self.base,
             ends: self.ends,
         }
@@ -167,6 +172,7 @@ impl<'a> Hyphenating<'a> {
             dictionary: self.dictionary,
             soft: self.soft,
             glued: self.glued,
+            openings: self.openings,
             base: self.base,
             ends,
         }
@@ -184,7 +190,7 @@ impl<'a> Hyphenating<'a> {
     }
 
     pub(super) fn is_off(&self) -> bool {
-        !self.hyphenates() && self.ends.is_off()
+        !self.hyphenates() && self.openings.is_empty() && self.ends.is_off()
     }
 
     fn hyphenates(&self) -> bool {
@@ -193,6 +199,14 @@ impl<'a> Hyphenating<'a> {
             Hyphens::Manual => !self.soft.is_empty(),
             Hyphens::Auto => !self.soft.is_empty() || self.dictionary.is_some(),
         }
+    }
+
+    pub(super) fn openings(&self, line: &str) -> Vec<usize> {
+        self.openings
+            .iter()
+            .filter(|&&at| at > self.base && at < self.base + line.len())
+            .map(|&at| at - self.base)
+            .collect()
     }
 
     fn points(&self, line: &str) -> Vec<usize> {
@@ -316,8 +330,9 @@ pub(super) fn greedy_line(
     hyphenating: Hyphenating<'_>,
 ) -> Lines {
     let points = hyphenating.points(request.text);
+    let openings = hyphenating.openings(request.text);
     let mut shaped = shape_line(shaper, request, indent);
-    if points.is_empty() && hyphenating.ends.is_off() {
+    if points.is_empty() && openings.is_empty() && hyphenating.ends.is_off() {
         return Lines::of(shaped);
     }
     let text = request.text;
@@ -357,14 +372,16 @@ pub(super) fn greedy_line(
             if let Some(pulled) = pull(&shaped, row, (request, start), hyphenating, room(row)) {
                 return Some(pulled);
             }
-            if !allowed(row, in_a_row) {
-                return None;
-            }
+            let points = if allowed(row, in_a_row) {
+                &points[..]
+            } else {
+                &[]
+            };
             choose(
                 &shaped,
                 row,
                 (text, start),
-                &points,
+                (points, &openings),
                 room(row),
                 &hyphen_width,
             )
@@ -470,7 +487,7 @@ fn choose(
     shaped: &ShapedText,
     row: usize,
     (text, start): (&str, usize),
-    points: &[usize],
+    (points, openings): (&[usize], &[usize]),
     room: f32,
     hyphen_width: &dyn Fn(usize) -> f32,
 ) -> Option<Choice> {
@@ -482,19 +499,32 @@ fn choose(
     let row_start = start + frag.byte_range.start;
     let end = start + frag.byte_range.end;
     let after = text[end..].chars().next()?;
-    if after.is_whitespace() || frag.hard_break {
+    if frag.hard_break {
         return None;
     }
-    let cut = splits_letters(text, end);
-    let word_end = text[end..]
-        .find(char::is_whitespace)
-        .map_or(text.len(), |at| end + at);
+    let word_end = |ends_word: fn(char) -> bool| {
+        text[end..]
+            .find(ends_word)
+            .map_or(text.len(), |at| end + at)
+    };
+    let hyphened = if after.is_whitespace() {
+        0..0
+    } else if splits_letters(text, end) {
+        row_start + 1..end + 1
+    } else {
+        end + 1..word_end(char::is_whitespace)
+    };
+    let opened = if text[..end].ends_with(breaking_space) {
+        end + 1..word_end(breaking_space)
+    } else {
+        row_start + 1..word_end(breaking_space).max(end + 1)
+    };
     let x = |frag: &crate::view::shaper::LineFragment, from: usize, at: usize| {
         let i = text[from..at].chars().count();
         frag.xs.get(i).copied().unwrap_or(0.0) - frag.xs[0]
     };
     let full = frag.xs.last().copied().unwrap_or(0.0) - frag.xs[0];
-    let fits = |at: usize| {
+    let fits = |at: usize, hyphen: bool| {
         let wide = if at <= end {
             x(frag, row_start, at)
         } else {
@@ -508,20 +538,26 @@ fn choose(
                 })
                 .sum::<f32>()
         };
-        wide + hyphen_width(at) <= room + FITS
+        let hyphen = if hyphen { hyphen_width(at) } else { 0.0 };
+        wide + hyphen <= room + FITS
     };
-    let candidates = points.iter().rev().filter(|&&at| {
-        if cut {
-            at > row_start && at <= end
-        } else {
-            at > end && at < word_end
-        }
-    });
-    candidates.copied().find(|&at| fits(at)).map(|at| Choice {
-        row,
-        at,
-        hyphen: true,
-    })
+    let last = |points: &[usize], reach: std::ops::Range<usize>, hyphen: bool| {
+        let at = points
+            .iter()
+            .rev()
+            .find(|&&at| reach.contains(&at) && fits(at, hyphen))?;
+        Some(Choice {
+            row,
+            at: *at,
+            hyphen,
+        })
+    };
+    let hyphened = last(points, hyphened, true);
+    let opened = last(openings, opened, false);
+    [hyphened, opened]
+        .into_iter()
+        .flatten()
+        .max_by_key(|choice| choice.at)
 }
 
 fn pull(

@@ -285,6 +285,7 @@ front_end_kit::cases! {
         a_click_ends_a_composition_and_keeps_what_was_composed,
         matches_take_the_extension_s_color_over_every_other_ink,
         hidden_text_takes_no_room_and_a_placeholder_holds_its_own,
+        a_line_breaks_before_a_placeholders_room_that_says_so,
         tokens_stay_on_their_contents_rows_at_every_width,
         a_room_that_breaks_after_ends_a_row_as_a_space_does_and_never_starts_one,
         an_inline_atom_is_whole_on_one_row_at_every_width,
