@@ -3,10 +3,11 @@ use gpui::{
     AppContext, Bounds, CursorStyle, Entity, TestAppContext, WindowAppearance, point, px, rgb, size,
 };
 use proseframe::document::Feature;
-use proseframe::engine::SurfaceConfig;
-use proseframe::extension::InputOwner;
+use proseframe::engine::{Keystroke, SurfaceConfig};
 use proseframe::extension::layout::RowRef;
-use proseframe::extension::{CursorIcon, Extension, ViewGeometry};
+use proseframe::extension::{
+    CursorIcon, Extension, Handled, Host, InputOwner, PointerEvent, PointerInput, ViewGeometry,
+};
 use proseframe::gpui::EditorView;
 use proseframe::gpui::convert::color;
 use proseframe::model::Range;
@@ -61,6 +62,52 @@ fn the_views_pointer_is_gpuis_cursor(cx: &mut TestAppContext) {
         view.draw_with(bounds(), Theme::light(), &SHAPER, true);
         assert_eq!(view.style().cursor_style(), CursorStyle::PointingHand);
     });
+}
+
+struct Copying;
+
+impl Extension for Copying {
+    fn mouse_down(&mut self, event: &PointerEvent, host: &mut Host<'_>) -> Handled {
+        host.write_clipboard(format!("place {}", event.pos));
+        Handled::Consumed
+    }
+
+    fn key_down(&mut self, key: &Keystroke, host: &mut Host<'_>) -> Handled {
+        if key.key != "c" {
+            return Handled::Pass;
+        }
+        host.write_clipboard("key");
+        Handled::Consumed
+    }
+}
+
+#[gpui::test]
+fn a_test_can_press_type_and_read_what_the_extensions_answered(cx: &mut TestAppContext) {
+    let (doc, view) = view_over(cx, &["abc"]);
+    doc.add_feature(Feature::new("copying").extension(|| Copying))
+        .unwrap();
+    view.update(cx, |view, _| {
+        let down = PointerInput::down((20.0, 10.0));
+        let early = view.pointer_event(down, &SHAPER);
+        assert_eq!(early.handled, Handled::Pass, "no frame yet");
+        view.draw_with(bounds(), Theme::light(), &SHAPER, true);
+
+        let pressed = view.pointer_event(down, &SHAPER);
+        assert_eq!(pressed.handled, Handled::Consumed);
+        assert_eq!(pressed.effects.clipboard(), Some("place 3"));
+        for (key, handled, copied) in [
+            ("c", Handled::Consumed, Some("key")),
+            ("x", Handled::Pass, None),
+        ] {
+            let answer = view.dispatch_key(&Keystroke::key(key), &SHAPER);
+            assert_eq!(answer.handled, handled, "{key}");
+            assert_eq!(answer.effects.clipboard(), copied, "{key}");
+        }
+
+        assert!(view.insert_from_input(Some(1..2), "xy"));
+    });
+    let text = crate::mounted::model(&doc, |d| d.text());
+    assert!(text.contains("axyc"), "{text:?}");
 }
 
 #[gpui::test]
