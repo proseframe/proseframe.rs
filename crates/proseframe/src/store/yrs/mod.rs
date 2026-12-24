@@ -109,9 +109,10 @@ fn attrs_exact(seq: &Seq, pos: usize, marks: &Marks) -> Attrs {
 }
 
 #[derive(Clone, Copy)]
-enum Upto {
+enum Upto<'a> {
     Now,
     Everything,
+    At(&'a Snapshot),
 }
 
 #[derive(Debug)]
@@ -228,7 +229,7 @@ pub struct YrsStore {
     versions: Versions,
     dirty: bool,
     begun: Option<Begun>,
-    closed_early: Vec<formats::ClosedEarly>,
+    meant: Vec<formats::Meant>,
     marks_cleared: BTreeSet<String>,
     log: PatchLog,
 }
@@ -331,7 +332,7 @@ impl YrsStore {
             versions,
             dirty: false,
             begun: None,
-            closed_early: Vec::new(),
+            meant: Vec::new(),
             marks_cleared: BTreeSet::new(),
             log: PatchLog::default(),
         };
@@ -496,10 +497,11 @@ impl YrsStore {
         }
     }
 
-    fn text_elems(&self, text: &TextRef, upto: Upto) -> Vec<Elem> {
+    fn text_elems(&self, text: &TextRef, upto: Upto<'_>) -> Vec<Elem> {
         let snapshot = match upto {
             Upto::Now => self.snapshot_now(),
             Upto::Everything => convert::everything(self.doc.transact().state_vector()),
+            Upto::At(snapshot) => snapshot.clone(),
         };
         let diffs = {
             let mut txn = self.doc.transact_mut();
@@ -1533,7 +1535,10 @@ impl ReplicatedStore for YrsStore {
         }
         let sv = self.doc.transact().state_vector();
         let update = other.doc.transact().encode_state_as_update_v1(&sv);
-        self.merge_update(&update)
+        let meant = self.meant(other, &update)?;
+        self.merge_update(&update)?;
+        self.meant = meant;
+        Ok(())
     }
 
     fn fork(&mut self) -> Result<Box<dyn Store>> {
@@ -1554,7 +1559,7 @@ impl ReplicatedStore for YrsStore {
     }
 
     fn settle_marks(&mut self) -> Result<bool> {
-        self.reopen()
+        self.mark_as_meant()
     }
 
     fn marks_cleared(&mut self) -> Vec<String> {

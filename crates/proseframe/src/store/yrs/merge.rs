@@ -5,9 +5,9 @@ use yrs::block::ItemContent;
 use yrs::types::{Event, TypeRef};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Assoc, DeepObservable, ID, IdSet, StickyIndex, Transact, Update};
+use yrs::{Assoc, DeepObservable, ID, IdSet, ReadTxn, StickyIndex, Transact, Update};
 
-use crate::store::yrs::formats::cleared;
+use crate::store::yrs::formats::{cleared, formats};
 use crate::store::yrs::update::{self, BlockIndex};
 use crate::store::yrs::{YrsStore, diff, obj_id_of, yerr};
 use crate::store::{Result, Store};
@@ -25,12 +25,10 @@ impl YrsStore {
     pub(super) fn merge_update(&mut self, bytes: &[u8]) -> Result<()> {
         let parts = update::read_parts(bytes);
         let updates = self.removals_of_own_keys_apart(bytes, parts.as_ref())?;
-        let formats = parts
-            .as_ref()
-            .map(|(blocks, _)| self.formats(blocks))
-            .unwrap_or_default();
-        let overlapped = self.overlapped(&formats);
-        self.marks_cleared.extend(cleared(&formats));
+        if let Some((blocks, _)) = &parts {
+            let known = self.doc.transact().state_vector();
+            self.marks_cleared.extend(cleared(&formats(blocks, &known)));
+        }
         let logged = self.log.wants();
         let before = logged.then(|| diff::Capture::read(self));
         let seq = self.seq_id();
@@ -60,7 +58,6 @@ impl YrsStore {
         self.rebuild_parents();
         let changed = applied.inspect_err(|_| self.log.reset())?;
         self.dirty |= changed;
-        self.closed_early = overlapped.map_or_else(Vec::new, |marks| self.closed_early(marks));
         if self.seq_id() != seq {
             self.log.reset();
         } else if let Some(before) = before {
