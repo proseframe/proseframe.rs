@@ -110,11 +110,7 @@ impl Editor {
         if !self.join_at(block.range.start)? {
             return Ok(None);
         }
-        let merged = self
-            .doc
-            .block(block.index - 1)
-            .expect("the block joined into");
-        self.move_selection(Selection::caret(merged.range.end));
+        self.move_selection(Selection::caret(block.range.start));
         Ok(Some(CommandStep::scroll()))
     }
 

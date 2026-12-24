@@ -66,6 +66,16 @@ fn backspace_at_the_start_of_a_block_joins_it_to_what_is_before() {
             r#"doc(blockquote(p("ab")), p("<a>cd"), blockquote(p("ef")))"#,
         ),
         (
+            r#"doc(blockquote(p("ab")), p("<a>cd"))"#,
+            "backspace",
+            r#"doc(blockquote(p("ab<a>cd")))"#,
+        ),
+        (
+            r#"doc(blockquote(p("ab")), h1("<a>cd"))"#,
+            "backspace",
+            r#"doc(blockquote(p("ab<a>cd")))"#,
+        ),
+        (
             r#"doc(section(p("ab")), p("<a>cd"))"#,
             "backspace",
             r#"doc(section(p("ab"), p("<a>cd")))"#,
