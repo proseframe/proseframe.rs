@@ -17,12 +17,13 @@ pub const SYSTEM_FAMILY: &str = ".SystemUIFont";
 /// the element it is placed in: one every installation of the platform
 /// has. GPUI has no name for "the platform's monospace" the way it has
 /// [`SYSTEM_FAMILY`], so this names it per platform.
-#[cfg(target_os = "macos")]
-pub const PLATFORM_MONO_FAMILY: &str = "Menlo";
-#[cfg(target_os = "windows")]
-pub const PLATFORM_MONO_FAMILY: &str = "Consolas";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub const PLATFORM_MONO_FAMILY: &str = "DejaVu Sans Mono";
+pub const PLATFORM_MONO_FAMILY: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
 
 /// Hand font files (OTF or TTF bytes) to the text system. The host
 /// application's hook for shipping its own families; pair it with a
