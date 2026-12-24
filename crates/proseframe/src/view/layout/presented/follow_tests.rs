@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use super::*;
 use crate::model::{BlockSpec, Range as Positions, builtin, testing};
-use crate::view::node::NodeView;
+use crate::view::extension::MeasureText;
+use crate::view::node::{NodeInfo, NodeView};
 use crate::view::presentation::{Gap, NodeLook};
 use crate::view::typography::Typography;
 
@@ -15,7 +16,6 @@ pub(super) fn reference() -> bool {
     REFERENCE.with(Cell::get)
 }
 
-/// The reference: the following as it was written before.
 impl DocumentLayout {
     pub(super) fn follow_presentation_reference(&mut self, doc: &Document) {
         let index_of = |key: u64| self.slots.iter().position(|slot| slot.key == key);
@@ -37,17 +37,17 @@ impl DocumentLayout {
             }
         });
         self.presented = presented;
-        for g in 0..self.gaps.len() {
-            let index = match self.gaps[g].anchor {
+        for g in 0..self.gap.placed.len() {
+            let index = match self.gap.placed[g].anchor {
                 GapAnchor::Block(key) => index_of(key),
                 GapAnchor::End => Some(self.slots.len()),
                 GapAnchor::Gone => unreachable!("the reference keeps every key"),
             };
             match index {
-                Some(index) => self.gaps[g].boundary.index = index,
-                None => self.gaps[g].boundary_block = None,
+                Some(index) => self.gap.placed[g].boundary.index = index,
+                None => self.gap.placed[g].boundary_block = None,
             }
-            if let Some(node) = self.gaps[g].node.clone() {
+            if let Some(node) = self.gap.placed[g].node.clone() {
                 let followed = index_of(node.first_key).and_then(|index| {
                     find(
                         doc,
@@ -59,11 +59,11 @@ impl DocumentLayout {
                 });
                 match followed {
                     Some((blocks, _)) => {
-                        if let Some(node) = &mut self.gaps[g].node {
+                        if let Some(node) = &mut self.gap.placed[g].node {
                             node.blocks = blocks;
                         }
                     }
-                    None => self.gaps[g].node = None,
+                    None => self.gap.placed[g].node = None,
                 }
             }
         }
@@ -73,10 +73,10 @@ impl DocumentLayout {
 
     pub(super) fn locate_gaps_reference(&mut self, doc: &Document) {
         let schema = doc.schema();
-        for g in 0..self.gaps.len() {
-            let to = self.gaps[g].boundary;
-            self.gaps[g].boundary_block = None;
-            self.gaps[g].measured = None;
+        for g in 0..self.gap.placed.len() {
+            let to = self.gap.placed[g].boundary;
+            self.gap.placed[g].boundary_block = None;
+            self.gap.placed[g].measured = None;
             if to.index > self.slots.len() {
                 continue;
             }
@@ -86,7 +86,7 @@ impl DocumentLayout {
             };
             let around = place.containers();
             let chain = place.chain.clone();
-            let node = match self.gaps[g].height {
+            let node = match self.gap.placed[g].height {
                 GapHeight::Px(_) => None,
                 GapHeight::Node(node) => {
                     let Some((blocks, level)) = find(doc, &node) else {
@@ -108,7 +108,7 @@ impl DocumentLayout {
                     (left, (self.width - left - right).max(0.0))
                 }
             };
-            let gap = &mut self.gaps[g];
+            let gap = &mut self.gap.placed[g];
             gap.boundary = place.boundary;
             gap.boundary_block = Some(to.index);
             gap.around = around;
@@ -117,8 +117,9 @@ impl DocumentLayout {
             gap.x = x;
             gap.width = width;
         }
-        self.gaps_unmeasured = self
-            .gaps
+        self.gap.unmeasured = self
+            .gap
+            .placed
             .iter()
             .any(|gap| gap.node.is_some() && gap.boundary_block.is_some());
         self.places_dirty = true;
@@ -133,17 +134,17 @@ impl NodeView for Card {
     }
 }
 
-struct Rng(u64);
+pub(in crate::view::layout) struct Rng(pub(in crate::view::layout) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(in crate::view::layout) fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(in crate::view::layout) fn below(&mut self, n: usize) -> usize {
         if n == 0 {
             0
         } else {
@@ -151,12 +152,12 @@ impl Rng {
         }
     }
 
-    fn chance(&mut self, one_in: usize) -> bool {
+    pub(in crate::view::layout) fn chance(&mut self, one_in: usize) -> bool {
         self.below(one_in) == 0
     }
 }
 
-fn schema() -> Schema {
+pub(in crate::view::layout) fn schema() -> Schema {
     let mut schema = Schema::builtin();
     schema
         .add_block(BlockSpec::container("aside").instanced())
@@ -187,7 +188,7 @@ fn some_block(rng: &mut Rng) -> Block {
     }
 }
 
-fn some_document(rng: &mut Rng, blocks: usize) -> Document {
+pub(in crate::view::layout) fn some_document(rng: &mut Rng, blocks: usize) -> Document {
     let mut doc = testing::fresh_with_schema(schema());
     for i in 0..blocks {
         let block = some_block(rng);
@@ -214,7 +215,7 @@ fn some_marker(rng: &mut Rng, doc: &Document) -> (usize, usize) {
     (index, doc.block(index).unwrap().range.start)
 }
 
-fn some_edit(rng: &mut Rng, doc: &mut Document) {
+pub(in crate::view::layout) fn some_edit(rng: &mut Rng, doc: &mut Document) {
     match rng.below(11) {
         0..=2 => {
             let at = somewhere(rng, doc);
@@ -255,7 +256,7 @@ fn some_edit(rng: &mut Rng, doc: &mut Document) {
     }
 }
 
-fn some_presentation(rng: &mut Rng, doc: &Document) -> Presentation {
+pub(in crate::view::layout) fn some_presentation(rng: &mut Rng, doc: &Document) -> Presentation {
     let mut presentation = Presentation::new();
     for _ in 0..rng.below(16) {
         let at = Boundary {
@@ -293,7 +294,8 @@ fn some_presentation(rng: &mut Rng, doc: &Document) -> Presentation {
 fn state(layout: &mut DocumentLayout) -> String {
     let frames = layout.gap_frames();
     let gaps: Vec<_> = layout
-        .gaps
+        .gap
+        .placed
         .iter()
         .map(|gap| {
             (
@@ -314,11 +316,11 @@ fn state(layout: &mut DocumentLayout) -> String {
     let slots: Vec<_> = layout
         .slots
         .iter()
-        .map(|slot| (slot.key, slot.place.y, slot.collapsed, slot.fade))
+        .map(|slot| (slot.key, layout.place_of(slot).y, slot.collapsed, slot.fade))
         .collect();
     format!(
         "gaps {gaps:?}\nnodes {:?}\nframes {frames:?}\nunmeasured {}\nslots {slots:?}",
-        layout.presented, layout.gaps_unmeasured
+        layout.presented, layout.gap.unmeasured
     )
 }
 
@@ -329,7 +331,7 @@ fn as_reference<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-fn layout() -> DocumentLayout {
+pub(in crate::view::layout) fn layout() -> DocumentLayout {
     let mut layout = DocumentLayout::new(Typography::default());
     layout.set_width(600.0);
     layout.set_node_view("callout", Rc::new(Card));

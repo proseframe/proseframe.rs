@@ -46,9 +46,7 @@ impl fmt::Debug for DeliveryId {
 /// Changes of one document on their way between replicas: what a batch's
 /// bytes decode to ([`Outgoing::bytes`], [`Packet::decode`]), a whole
 /// replica ([`Document::replica_packet`]), or a store's own bytes from a
-/// transport that keeps those ([`Document::packet_of`]). It names the
-/// document and the profile's format, so [`Document::receive`] refuses
-/// another document's. It can cross threads.
+/// transport that keeps those ([`Document::packet_of`]).
 pub struct Packet<B> {
     document: String,
     format: String,
@@ -374,8 +372,7 @@ pub enum Opening<'a, B> {
     /// A store already holding a document, taken as it is: nothing is
     /// saved or loaded. It must be the kind of store the backend makes. As
     /// for [`Self::Saved`], the first delivery hands on the whole
-    /// document. An Automerge document opens this way from its
-    /// `AutoCommit` (`Opening::from(doc)`).
+    /// document.
     InMemory(Box<dyn Store>),
 }
 
@@ -428,10 +425,7 @@ impl<'a, B> From<&'a Checkpoint<B>> for Opening<'a, B> {
 pub struct Here;
 
 /// Take a packet in on a private copy of the store, on a worker: only
-/// copying the store and putting it back run on the owner's thread. When
-/// the document changed while the worker ran, the copy is made again and
-/// the packet taken in again, between the owner's other work, so fast
-/// typing can hold it back until a pause.
+/// copying the store and putting it back run on the owner's thread.
 #[derive(Clone, Copy, Debug)]
 pub struct Background<W> {
     worker: W,
@@ -780,13 +774,7 @@ impl<B: Replicated> Document<B> {
     /// Take in a packet another replica of this document made: a batch it
     /// delivered ([`Packet::decode`] of [`Outgoing::bytes`]) or a whole
     /// replica ([`Self::replica_packet`]), [`Here`] or on a worker
-    /// ([`Background`]). Changes of this replica's own not yet handed on
-    /// are frozen into a batch first, so taking the packet in never
-    /// loses them; a repair the merge needs is written after it, as a
-    /// change of this replica's own that goes out in a later batch. The
-    /// selection and any composition follow the text they were on, and
-    /// observers are told what changed. The packet is only borrowed: on an
-    /// error it is still there to try again.
+    /// ([`Background`]).
     ///
     /// # Errors
     ///
@@ -804,11 +792,7 @@ impl<B: Replicated> Document<B> {
     /// Hand on the oldest batch no upload has confirmed: `send` gets it,
     /// and when `send` succeeds the document lets exactly that batch go.
     /// When no batch is waiting, the changes this replica made since the
-    /// last one are frozen into a new one first. Nothing is borrowed while
-    /// `send` runs, so editing and receiving go on; what they write goes in
-    /// later batches. An error from `send`, or dropping the call before it
-    /// ends, keeps the batch, with the same id and bytes, for the next
-    /// call. One call holds a batch at a time.
+    /// last one are frozen into a new one first.
     ///
     /// # Errors
     ///
@@ -899,12 +883,7 @@ impl<B: Replicated> Document<B> {
     /// A packet of this document holding `bytes`, a store's own bytes as
     /// [`Packet::payload`] gives them: for a transport that keeps the
     /// store's bytes rather than packets (a relay of Automerge's changes,
-    /// a store saved beside the document). It names this document and
-    /// this profile's format, as a packet a replica of it delivered does.
-    /// [`Self::receive`] holds it to the same rules as a decoded packet:
-    /// the store reads the bytes whole before it takes any, and refuses
-    /// them, taking nothing, when any part is not its own or not whole,
-    /// or when they are a whole replica of another document.
+    /// a store saved beside the document).
     ///
     /// # Errors
     ///

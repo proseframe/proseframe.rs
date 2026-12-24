@@ -27,6 +27,10 @@ mod support;
 #[cfg(any(feature = "automerge", feature = "yrs"))]
 mod saves;
 
+#[cfg(any(feature = "automerge", feature = "yrs"))]
+#[macro_use]
+mod conformance;
+
 mod memory;
 
 #[cfg(feature = "automerge")]
@@ -37,3 +41,6 @@ mod yrs;
 
 #[cfg(all(feature = "automerge", feature = "yrs"))]
 mod load_robustness;
+
+#[cfg(all(feature = "automerge", feature = "yrs"))]
+mod untrusted;

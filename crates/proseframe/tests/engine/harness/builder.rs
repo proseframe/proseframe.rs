@@ -29,10 +29,14 @@ pub fn container_spec(name: &str) -> Option<proseframe::model::BlockSpec> {
     use proseframe::model::{AttrKind, AttrSpec, BlockSpec};
     match name {
         "aside" => Some(
-            BlockSpec::container("aside").instanced().isolating().attr(
-                AttrSpec::new("tone", AttrKind::Enum(vec!["info".into(), "warn".into()]))
-                    .with_default("info"),
-            ),
+            BlockSpec::container("aside")
+                .instanced()
+                .isolating()
+                .attr(
+                    AttrSpec::new("tone", AttrKind::Enum(vec!["info".into(), "warn".into()]))
+                        .with_default("info"),
+                )
+                .attr(AttrSpec::new("label", AttrKind::Str).with_default("")),
         ),
         "section" => Some(
             BlockSpec::container("section")
@@ -1057,6 +1061,14 @@ fn notation_child(chars: &[char], at: &mut usize) -> Child {
         "aside" => Kind::Container("aside"),
         "section" => Kind::Container("section"),
         "callout" => Kind::Container("callout"),
+        "c11" | "h11" | "cEmpty" | "hEmpty" => {
+            let text = if name.ends_with("11") { "x" } else { "" };
+            let para = node(Kind::P, vec![Child::Text(text.to_owned())]);
+            return Child::Node(cell(
+                CellAttrs::new(name.starts_with('h')),
+                vec![Child::Node(para)],
+            ));
+        }
         "em" => return mark(builtin::ITALIC, children),
         "strong" => return mark(builtin::BOLD, children),
         "code" => return mark(builtin::CODE, children),

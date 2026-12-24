@@ -18,8 +18,6 @@ use crate::view::extension::BlockParts;
 use crate::view::inline::InlineNodeView;
 use crate::view::{BlockRenderer, Extension, InlineRenderer, Look, TextColors};
 
-pub(crate) type FeatureCommand = dyn Fn(&mut Edit<'_>, &CommandArgs) -> Result<CommandStep, Error>;
-
 type MakePlugin = Rc<dyn Fn() -> Box<dyn Hooks>>;
 type MakeExtension = Rc<dyn Fn() -> Box<dyn Extension>>;
 
@@ -27,17 +25,6 @@ type MakeExtension = Rc<dyn Fn() -> Box<dyn Extension>>;
 /// mark looks, its commands, keys and typing rules, its plugin, its hidden
 /// and drawn text, its atom codecs and what every view of the document
 /// draws it with.
-///
-/// An application lists its features once, in a [`Kit`], and the kit
-/// makes the [`Profile`] documents are created and opened under. So a
-/// comment kind is named once, and is in the schema, allowed on the
-/// surface and drawn by the view all together.
-/// [`crate::Document::remove_feature`] takes all of it off again;
-/// [`crate::Document::add_feature`] puts one on later.
-///
-/// A feature can be on many documents at once. What each document needs a
-/// copy of, its plugin and each view's extension, the feature makes from
-/// the function it is given, once per document and once per view.
 ///
 /// ```
 /// use proseframe::document::{Feature, Initial, Kit, Memory, Session};
@@ -61,8 +48,7 @@ pub struct Feature {
     blocks: Vec<BlockSpec>,
     marks: Vec<(MarkSpec, Look)>,
     codecs: Vec<(String, Rc<dyn InstanceCodec>)>,
-    commands: Vec<(CommandSpec, Rc<FeatureCommand>)>,
-    engine_commands: Vec<(CommandSpec, Rc<CustomCommand>)>,
+    commands: Vec<(CommandSpec, Rc<CustomCommand>)>,
     keys: Vec<(String, Command)>,
     input_rules: Vec<InputRule>,
     plugins: Vec<(&'static str, MakePlugin)>,
@@ -114,7 +100,6 @@ impl Feature {
             marks: Vec::new(),
             codecs: Vec::new(),
             commands: Vec::new(),
-            engine_commands: Vec::new(),
             keys: Vec::new(),
             input_rules: Vec::new(),
             plugins: Vec::new(),
@@ -188,12 +173,13 @@ impl Feature {
     /// the command's Undo entry; an error rolls the command back.
     #[must_use]
     pub fn command(
-        mut self,
+        self,
         spec: CommandSpec,
         run: impl Fn(&mut Edit<'_>, &CommandArgs) -> Result<CommandStep, Error> + 'static,
     ) -> Feature {
-        self.commands.push((spec, Rc::new(run)));
-        self
+        self.engine_command(spec, move |editor: &mut Editor, args: &CommandArgs| {
+            run(&mut Edit::new(editor), args).map_err(model_error)
+        })
     }
 
     pub(crate) fn engine_command(
@@ -201,7 +187,7 @@ impl Feature {
         spec: CommandSpec,
         run: impl Fn(&mut Editor, &CommandArgs) -> crate::model::Result<CommandStep> + 'static,
     ) -> Feature {
-        self.engine_commands.push((spec, Rc::new(run)));
+        self.commands.push((spec, Rc::new(run)));
         self
     }
 
@@ -332,11 +318,6 @@ impl Feature {
         out.extend(self.codecs.iter().map(|(f, _)| ("codec", f.clone())));
         out.extend(
             self.commands
-                .iter()
-                .map(|(c, _)| ("command", c.name().to_owned())),
-        );
-        out.extend(
-            self.engine_commands
                 .iter()
                 .map(|(c, _)| ("command", c.name().to_owned())),
         );
@@ -647,11 +628,6 @@ impl std::error::Error for FeatureError {
 /// ([`Kit::profile`]), and every view of those documents picks up the
 /// features' view parts when it mounts.
 ///
-/// [`Kit::with`] refuses a mistake before any document exists: two
-/// features that share a name, a block, a mark, a command, a key, a typing
-/// rule, a plugin or a renderer's type; a [`Look::painted`] in a feature
-/// with no extension; a renderer for a type the schema does not declare.
-///
 /// ```
 /// use proseframe::document::{Feature, FeatureError, Kit};
 /// use proseframe::view::Look;
@@ -888,18 +864,6 @@ impl Placed {
             editor
                 .register(
                     spec.clone(),
-                    move |editor: &mut Editor, args: &CommandArgs| {
-                        run(&mut Edit::new(editor), args).map_err(model_error)
-                    },
-                )
-                .map_err(|_| taken(spec.name()))?;
-            self.commands.push(spec.name().to_owned());
-        }
-        for (spec, run) in &feature.engine_commands {
-            let run = run.clone();
-            editor
-                .register(
-                    spec.clone(),
                     move |editor: &mut Editor, args: &CommandArgs| run(editor, args),
                 )
                 .map_err(|_| taken(spec.name()))?;
@@ -1007,7 +971,7 @@ mod tests {
     use super::{Feature, Kit};
     use crate::document::testing::Chosen;
     use crate::document::{Document, Initial, Look, Session};
-    use crate::engine::hidden::{HiddenKind, HiddenRange, HiddenText, HideMarks};
+    use crate::engine::hidden::{HiddenRange, HiddenText};
     use crate::engine::{Command, Selection};
     use crate::model::spans::{INSTANCES_READ, RUNS_READ};
     use crate::model::{Annotation, Fragment, Mark, MarkSpec, Range};
@@ -1106,13 +1070,23 @@ mod tests {
         assert_eq!(runs, runs_of_the_middle(&doc));
     }
 
+    struct FillerMarks;
+
+    impl HiddenText for FillerMarks {
+        fn hidden(&self, doc: &crate::model::Contents) -> Vec<HiddenRange> {
+            let ranges = doc.mark_ranges_of(&BTreeSet::from(["filler".into()]));
+            let ranges = ranges.into_iter().map(|(_, range)| range);
+            ranges.map(HiddenRange::omitted).collect()
+        }
+    }
+
     #[test]
-    fn a_hider_by_mark_name_reads_again_only_the_paragraph_typed_in() {
+    fn a_hider_by_mark_ranges_reads_again_only_the_paragraph_typed_in() {
         let kit = Kit::rich_text()
             .with(
                 Feature::new("fillers")
                     .mark(MarkSpec::flag("filler"), Look::plain())
-                    .hide(HideMarks::named(HiddenKind::Omitted, ["filler"])),
+                    .hide(FillerMarks),
             )
             .unwrap();
         let doc = twenty_paragraphs(&kit);

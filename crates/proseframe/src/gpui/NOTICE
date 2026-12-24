@@ -27,9 +27,8 @@ What was copied, and where:
   src/adapter/front_end/tree.rs  crates/base/src/table.rs -- the tree the
                     GPUI view pushes (`push_tree` in src/gpui/view.rs)
                     sets the copied properties on an `accesskit::Node`
-                    through `set_text_run_properties`
-                    (src/accesskit_runs.rs, shared with the egui front
-                    end): row_index, column_index, row_span, column_span
+                    through `set_text_run_properties` (in the same
+                    file, shared with the egui front end): row_index, column_index, row_span, column_span
                     and the cell's description. The *nesting* is not
                     copied, because this GPUI rev's `A11ySubtreeBuilder`
                     can only push leaves.

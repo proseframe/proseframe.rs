@@ -8,6 +8,7 @@ use proseframe::model::{Schema, builtin};
 
 type Paste = (&'static str, &'static str, &'static str);
 type Copy = (&'static str, &'static str);
+type WordItem = (u8, &'static str, &'static str);
 
 const EMPTY: &str = r#"doc(p("<a>"))"#;
 
@@ -361,6 +362,16 @@ fn pasted_lists_keep_their_kind_and_nesting_and_a_word_list_loses_its_typed_mark
         (EMPTY, "<li>lonely</li>", r#"doc(ul(li(p("lonely<a>"))))"#),
         (
             EMPTY,
+            "<table><tr><td>one<li>dot</li></td><td>two</td></tr></table>",
+            r#"doc(table(tr(td(p("one"), ul(li(p("dot")))), td(p("two<a>")))), p())"#,
+        ),
+        (
+            EMPTY,
+            "<blockquote>one<li>dot</li></blockquote>",
+            r#"doc(blockquote(p("one"), ul(li(p("dot<a>")))))"#,
+        ),
+        (
+            EMPTY,
             "<ul><li>a<ol><li>b<ul><li>c</li></ul></li></ol></li><li>d</li></ul><ol><li>e</li></ol>",
             r#"doc(ul(li(p("a"), ol(li(p("b"), ul(li(p("c")))))), li(p("d"))), ol(li(p("e<a>"))))"#,
         ),
@@ -469,6 +480,11 @@ fn pasted_whitespace_collapses_outside_code_and_entities_become_their_characters
             EMPTY,
             "<div>\n  <p>\n    one\n    two\t three   four\n  </p>\n  <p>five</p>\n</div>\n",
             r#"doc(p("one two three four"), p("five<a>"))"#,
+        ),
+        (
+            EMPTY,
+            "<p>&nbsp;one&nbsp;&nbsp;two \u{a0} three&#160;four&nbsp;</p><p>&nbsp;</p><p>five</p>",
+            r#"doc(p("one two three four"), p(), p("five<a>"))"#,
         ),
         (
             EMPTY,
@@ -882,6 +898,42 @@ fn word_item(list: &str, level: u8, glyph: &str, text: &str) -> String {
 }
 
 #[test]
+fn a_word_list_keeps_its_levels_whether_each_is_numbered_or_bulleted() {
+    let cases: [(&[WordItem], &str); 3] = [
+        (
+            &[(1, "6.", "Oats"), (2, "a.", "Rolled"), (3, "i.", "By hand")],
+            r#"doc(ol(li(p("Oats"), ol(li(p("Rolled"), ol(li(p("By hand"))))))))"#,
+        ),
+        (
+            &[
+                (1, "1.", "Oats"),
+                (2, "a.", "Rolled"),
+                (2, "b.", "Steel cut"),
+                (3, "\u{b7}", "By hand"),
+                (1, "2.", "Rye"),
+            ],
+            r#"doc(ol(li(p("Oats"), ol(li(p("Rolled")), li(p("Steel cut"), ul(li(p("By hand")))))), li(p("Rye"))))"#,
+        ),
+        (
+            &[
+                (1, "\u{b7}", "Oats"),
+                (2, "1.", "Rolled"),
+                (3, "\u{b7}", "By hand"),
+            ],
+            r#"doc(ul(li(p("Oats"), ol(li(p("Rolled"), ul(li(p("By hand"))))))))"#,
+        ),
+    ];
+    for (items, want) in cases {
+        let html: String = items
+            .iter()
+            .map(|(level, glyph, text)| word_item("1", *level, glyph, text))
+            .collect();
+        let ed = paste_html(EMPTY, &html);
+        assert_eq!(render(ed.document(), None), want);
+    }
+}
+
+#[test]
 fn a_lists_start_its_items_values_and_its_marker_styles_survive_a_paste_and_the_next_copy() {
     let word = [
         word_item("1", 1, "4.", "Fourth"),
@@ -952,7 +1004,7 @@ fn each_source_apps_paste_arrives_with_its_headings_lists_marks_and_tabs() {
             "Word",
             include_str!("fixtures/html/word.html"),
             "doc(p(\"The quarterly report is \", strong(\"ready\"), \" for \", strong(\"review\"), \".\"), \
-             p(\"\u{a0}\"), ul(li(p(\"First\u{a0}item\"), ul(li(p(\"A nested bullet\"))))), \
+             p(), ul(li(p(\"First item\"), ul(li(p(\"A nested bullet\"))))), \
              ol(li(p(\"A numbered item\"))), p(\"Signed, \", em(\"the management\")))",
         ),
         (

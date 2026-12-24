@@ -10,76 +10,6 @@
 //! that file's, name for name. What changed is where the grid comes
 //! from and what happens to a table that does not fit it; `SCHEMA.md`
 //! §10e records every departure.
-//!
-//! # Built from ids, never from order
-//!
-//! prosemirror-tables derives a table's width by counting cells per row
-//! and places each cell in the next free slot, so the grid *is* the
-//! document order. Here the grid is the two Automerge lists `rows` and
-//! `cols` in the table's side object, and each cell names the row and
-//! column it belongs to. Cells are normally laid out row-major in the
-//! text, but a concurrent edit can put a cell's block anywhere, and two
-//! replicas must derive the same grid from the same document — so
-//! nothing here looks at the order the cells arrive in except to break
-//! ties within one cell (the cell-start rule: the first block in
-//! document order carries the cell's spans).
-//!
-//! # Normalization is a derivation, never a repair
-//!
-//! prosemirror-tables' `fixTables` *writes*: it appends cells to short
-//! rows, shrinks colliding colspans and deletes zero-sized tables. Two
-//! replicas that both ran it would each write their own repair, and the
-//! repairs would merge into a third thing. So the same normalization
-//! happens here on **read**, as the grid is derived.
-//! The rules, in the order they run:
-//!
-//! 1. **Duplicate ids** in an order list keep their first occurrence;
-//!    later ones are dropped from the grid ([`Problem::DuplicateId`]).
-//!    The grid is `cols.len()` wide and `rows.len()` high after that.
-//! 2. A cell whose `row` or `col` is **not in the lists** is an
-//!    [`Problem::Orphan`]: it is not in the grid at all, and its text is
-//!    kept exactly as a dangling annotation's payload is. The editor's
-//!    own edits leave one only through a merge (a peer typed in a row or
-//!    a column this replica removed), and the replica's merge repair
-//!    takes it out of the table right after the merge (see below), so a
-//!    reader meets one in a document another app wrote, or one whose
-//!    repair the store refused.
-//! 3. Every remaining cell **owns its origin slot**. Origins are unique
-//!    (a cell *is* its `(row, col)` pair), so this can never conflict.
-//! 4. Cells then **extend** over their stored spans, in row-major order
-//!    of their origins, into slots that are still free. A span is
-//!    clamped by the edge of the grid and by any slot another cell
-//!    already holds; the extension stays rectangular, so a blocked
-//!    column stops the column growth and a blocked row stops the row
-//!    growth ([`Problem::SpanClamped`]). A cell never loses its origin,
-//!    so no cell and no text can be normalized away.
-//! 5. Slots nothing reached are **phantom** empty cells
-//!    ([`Problem::Phantom`], [`Cell::phantom`]): the grid is always
-//!    rectangular and every slot always answers with a cell, which is
-//!    what every query below relies on. A phantom takes the header role
-//!    of its row's first stored cell, as `fixTable` does for a cell it
-//!    adds to a short row.
-//! 6. A table with no rows or no columns is [`Problem::ZeroSized`] and
-//!    is **not deleted**, where `fixTable` deletes it: only the
-//!    application knows whether an empty table should go, and a replica
-//!    that deleted the last row must not race one that typed in a cell.
-//!    Rules 3 to 5 have nothing to place, so a zero-sized table is all
-//!    orphans (rule 2) and they are still reported.
-//! 7. Order lists that name more slots than [`MAX_GRID_SLOTS`] lay out
-//!    **no grid** ([`Problem::Oversized`]): a grid costs one entry per
-//!    slot whatever its cells hold, and a peer can write lists of any
-//!    length. Such a table reads as a zero-sized one does, every cell an
-//!    orphan with its text kept, and nothing is deleted.
-//!
-//! The input decides the output completely, so two replicas that have
-//! merged agree without either of them writing anything.
-//!
-//! An orphan a merge left is the one problem a replica writes away, and
-//! not here: the merge repair that runs right after the merge, and when
-//! a document is opened, takes the orphan's blocks out of the table where
-//! they stand ([`crate::model::Contents::validate`] lists what it repairs). It rewrites
-//! their markers alone, so every replica that repairs the same merge
-//! writes the same values and the writes merge into one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -162,10 +92,6 @@ pub enum Axis {
 }
 
 /// A cell's identity: the row and the column it starts in.
-///
-/// This is what a document position is in prosemirror-tables. It is
-/// stable across every edit that does not delete the row or the column,
-/// which is what lets a cell selection survive a concurrent insert.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CellRef {
     /// The row id.
@@ -530,12 +456,13 @@ impl TableMap {
             }
 
             let mut owner: Vec<Option<CellRef>> = vec![None; width * height];
+            let mut header_rows: Vec<Option<bool>> = vec![None; height];
             for key in &placed {
-                let index = row_index[key.row.as_str()] * width + col_index[key.col.as_str()];
-                owner[index] = Some(key.clone());
+                let row = row_index[key.row.as_str()];
+                owner[row * width + col_index[key.col.as_str()]] = Some(key.clone());
+                header_rows[row].get_or_insert(merged[key].header);
             }
 
-            let mut rects: BTreeMap<CellRef, CellRect> = BTreeMap::new();
             for key in &placed {
                 let stored = &merged[key];
                 let top = row_index[key.row.as_str()];
@@ -566,19 +493,11 @@ impl TableMap {
                         effective: (rowspan, colspan),
                     });
                 }
-                rects.insert(
-                    key.clone(),
-                    CellRect::new(left, top, left + colspan, top + rowspan),
-                );
-            }
-
-            for key in &placed {
-                let stored = &merged[key];
                 cells.insert(
                     key.clone(),
                     Cell {
                         cell: key.clone(),
-                        rect: rects[key],
+                        rect: CellRect::new(left, top, left + colspan, top + rowspan),
                         stored_colspan: stored.colspan.max(1),
                         stored_rowspan: stored.rowspan.max(1),
                         header: stored.header,
@@ -586,13 +505,6 @@ impl TableMap {
                         phantom: false,
                     },
                 );
-            }
-            let mut header_rows: Vec<Option<bool>> = vec![None; height];
-            for key in &placed {
-                let first = &mut header_rows[row_index[key.row.as_str()]];
-                if first.is_none() {
-                    *first = Some(merged[key].header);
-                }
             }
             for (row, header_row) in header_rows.into_iter().enumerate() {
                 let header_row = header_row.unwrap_or(false);

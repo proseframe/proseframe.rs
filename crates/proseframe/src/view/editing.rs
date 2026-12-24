@@ -109,6 +109,17 @@ struct CellDrag {
     head: Option<CellRef>,
 }
 
+impl CellDrag {
+    fn pressed(editor: &Editor, (table, anchor): (TableId, CellRef), pos: usize) -> CellDrag {
+        CellDrag {
+            table,
+            anchor,
+            anchor_pos: Held::new(editor, pos),
+            head: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct LeafPress {
     pos: Held,
@@ -118,27 +129,6 @@ struct LeafPress {
 pub(crate) const CLICK_SLOP: f32 = 4.0;
 
 /// A column-resize drag in progress.
-///
-/// prosemirror-tables' `columnresizing.ts`: the width is previewed in
-/// the layout while the button is down
-/// ([`DocumentLayout::set_column_width_preview`], its
-/// `displayColumnWidth`) and written to the document once, on release
-/// (`updateColumnWidth`), so the whole drag is one undo entry rather
-/// than one per pixel.
-///
-/// **The rule the drag obeys**: dragging an edge by `d` moves *that*
-/// edge by `d`. The column to its left changes by `d`, every other column
-/// keeps the width it had on screen, and the table's own width changes
-/// by `d`. What the drag previews is exactly what is written at release.
-///
-/// That is why [`ColumnResize::widths`] exists. A column with no stored
-/// width shares what the sized columns leave, so giving *one* column a
-/// width — which is all prosemirror-tables' `updateColumnWidth` writes —
-/// only redistributes the rest: on a fresh table the dragged edge would
-/// stay where it is and the other columns would move instead. So the drag
-/// holds the width every column had on screen when it began and previews
-/// the whole vector, and a release that had to pin them writes them all,
-/// as **one** undo entry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColumnResize {
     /// The table being resized.
@@ -153,9 +143,7 @@ pub struct ColumnResize {
     pub width: f32,
     /// One width per column: what every column had on screen when the
     /// drag began, rounded to whole pixels, with `column`'s replaced by
-    /// [`ColumnResize::width`]. Whole pixels because that is what the
-    /// document stores, so the preview is the committed layout and not
-    /// half a pixel from it.
+    /// [`ColumnResize::width`].
     pub widths: Vec<f32>,
     /// True when some column had no stored width when the drag began,
     /// so the release has to write them all to keep the others still.
@@ -305,11 +293,10 @@ impl EditState {
                     },
                 )?;
                 self.drag = None;
+                let pressed = CellDrag::pressed(editor, (table.clone(), anchor), anchor_pos);
                 self.cell_drag = Some(CellDrag {
-                    table: table.clone(),
-                    anchor,
-                    anchor_pos: Held::new(editor, anchor_pos),
                     head: cell.map(|c| c.1),
+                    ..pressed
                 });
                 return Ok(outcome);
             }
@@ -352,12 +339,7 @@ impl EditState {
                         origin: HeldRange::new(editor, editor.selection().range()),
                     });
                 }
-                self.cell_drag = cell.map(|(table, anchor)| CellDrag {
-                    table,
-                    anchor,
-                    anchor_pos: Held::new(editor, pos),
-                    head: None,
-                });
+                self.cell_drag = cell.map(|cell| CellDrag::pressed(editor, cell, pos));
                 return Ok(outcome);
             }
         }
@@ -372,12 +354,7 @@ impl EditState {
             HeldRange::of_ends(editor, selection.first_end(), selection.last_end())
         };
         self.drag = Some(Drag { mode, origin });
-        self.cell_drag = cell.map(|(table, anchor)| CellDrag {
-            table,
-            anchor,
-            anchor_pos: Held::new(editor, pos),
-            head: None,
-        });
+        self.cell_drag = cell.map(|cell| CellDrag::pressed(editor, cell, pos));
         Ok(outcome)
     }
 
@@ -501,8 +478,7 @@ impl EditState {
     /// `handleSingleClick` → `selectClickedLeaf`:
     /// [`Command::SelectNode`]) -- which the press already did, so this
     /// is prosemirror-view's `updateSelection` finding the selection equal
-    /// and dispatching nothing. `None` when there was no such click, or
-    /// the engine found nothing selectable there any more.
+    /// and dispatching nothing.
     ///
     /// # Errors
     ///
@@ -584,12 +560,6 @@ impl EditState {
 
     /// Begin a column resize if the point grabs an edge. False when it
     /// does not, in which case the press is an ordinary one.
-    ///
-    /// The press itself pins every column of the table at the width it
-    /// has on screen, rounded to whole pixels — prosemirror-tables'
-    /// `handleMouseDown` likewise calls `displayColumnWidth` before the
-    /// pointer has moved at all, for the dragged column. From here the
-    /// only column that can change is the dragged one.
     pub fn begin_resize(&mut self, layout: &mut DocumentLayout, x: f32, y: f32) -> bool {
         let Some((table, column)) = self.column_edge_at(layout, x, y) else {
             return false;
@@ -628,12 +598,6 @@ impl EditState {
 
     /// The pointer moved while a resize drag is on: preview the widths
     /// in the layout, without writing anything. True when they moved.
-    ///
-    /// prosemirror-tables' `draggedWidth`: the start width plus the
-    /// offset, never below `cellMinWidth`. The offset is taken whole, so
-    /// the dragged edge is under the pointer at every step and never
-    /// jumps; rounding to a whole pixel is the only thing between them,
-    /// and it is what makes this preview the committed layout.
     pub fn resize_to(&mut self, layout: &mut DocumentLayout, x: f32) -> bool {
         let Some(resize) = self.resize.as_mut() else {
             return false;
@@ -655,22 +619,6 @@ impl EditState {
     /// The button came up on a resize: write the widths to the document,
     /// one undo entry, and drop the preview. True when a width was
     /// written.
-    ///
-    /// The widths are a **document** write rather than a command: the
-    /// engine's table commands all act on the selection, and a resize is
-    /// not a selection-relative operation — the column a drag grabs need
-    /// not be the one the caret is in.
-    ///
-    /// What is written is what was previewed. A table that already had a
-    /// width on every column gets the dragged column's alone, which is
-    /// prosemirror-tables' `updateColumnWidth` exactly. A table with any
-    /// unsized column gets **all** of them, because that is the only way
-    /// the columns the drag did not touch can keep the widths they had
-    /// on screen; the writes go in one
-    /// `crate::model::Document::begin_undo_group`, so the whole drag
-    /// is still one press of Undo and one Undo puts the fresh, unsized
-    /// table back. A surface with tables off cannot reshape one, so
-    /// nothing is written there.
     ///
     /// # Errors
     ///
@@ -718,13 +666,6 @@ impl EditState {
 
     /// True while the pointer is selecting *anything*: a text drag or a
     /// cell rectangle.
-    ///
-    /// The two are not the same flag. Promoting a drag to a rectangle
-    /// clears `drag` ([`drag_to`](Self::drag_to)), so
-    /// [`is_dragging`](Self::is_dragging) is false for the rest of a
-    /// gesture that is still very much down and still moving. Anything
-    /// that must live for the whole gesture -- the autoscroll, the
-    /// button-up -- asks this.
     pub fn is_drag_selecting(&self) -> bool {
         self.is_dragging() || self.is_selecting_cells()
     }
@@ -797,8 +738,18 @@ impl EditState {
                 x
             }
         };
-        let (end, affinity) =
-            layout.move_vertical_end(editor.document(), head, affinity, goal, delta, shaper);
+        let to = layout.move_vertical_end(editor.document(), head, affinity, goal, delta, shaper);
+        self.move_toward_goal(editor, layout, shaper, to, (goal, extend))
+    }
+
+    fn move_toward_goal(
+        &mut self,
+        editor: &mut Editor,
+        layout: &mut DocumentLayout,
+        shaper: &dyn Shaper,
+        (end, affinity): (TextEnd, Affinity),
+        (goal, extend): (f32, bool),
+    ) -> Result<Outcome> {
         let end = nearest_stop(editor, layout, shaper, end, affinity, Some(goal));
         self.set_affinity(affinity);
         let outcome = execute(editor, layout, Command::MoveToEnd { end, extend })?;
@@ -833,28 +784,12 @@ impl EditState {
             -viewport_height
         };
         let y = caret.y + caret.line_height * 0.5 + dy;
-        let (end, affinity) = layout.hit_test_end(editor.document(), goal, y, shaper);
-        let end = nearest_stop(editor, layout, shaper, end, affinity, Some(goal));
-        self.set_affinity(affinity);
-        let outcome = execute(editor, layout, Command::MoveToEnd { end, extend })?;
-        self.goal_x = Some(goal);
-        Ok(outcome)
+        let to = layout.hit_test_end(editor.document(), goal, y, shaper);
+        self.move_toward_goal(editor, layout, shaper, to, (goal, extend))
     }
 
     /// `Mod-Left` / `Mod-Right`: prosemirror-view's backdrop first, the
     /// row's edge after.
-    ///
-    /// `captureKeyDown`'s Left and Right branches run for an arrow key
-    /// **whatever the modifier** (`selectHorizontally` looks only at Shift;
-    /// its Meta exemption is Mac-only and the port follows the non-Mac
-    /// browser profile, see `crate::engine::capture_keys`), so Mod-Left
-    /// beside a rule or an image selects it exactly as Left does. Only
-    /// when that declines does the key mean "the edge of this visual row".
-    /// Home and End go straight to [`Self::move_to_row_edge`]:
-    /// `captureKeyDown` has no branch for them.
-    ///
-    /// prosemirror-tables is *not* asked: its keymap binds `ArrowLeft`
-    /// and `ArrowRight`, which `Mod-ArrowLeft` is not.
     ///
     /// # Errors
     ///
@@ -912,7 +847,7 @@ impl EditState {
         use crate::engine::{Direction, MoveUnit};
         let head = editor.selection().head_end();
         let (block, laid_out, _) = layout.reading_block(editor.document(), head, shaper)?;
-        if !laid_out.reorders() || !laid_out.drawn.is_empty() {
+        if !laid_out.drawn.is_empty() {
             return None;
         }
         let direction = if right != laid_out.visual.rtl {
@@ -920,10 +855,23 @@ impl EditState {
         } else {
             Direction::Backward
         };
-        let caret = editor.selection().is_collapsed()
-            && matches!(editor.selection(), crate::engine::Selection::Text { .. });
+        let steps = unit == MoveUnit::Grapheme && !extend && is_text_caret(editor);
+        if !laid_out.reorders() {
+            let enters_reordered = steps
+                && head == block_edge(editor, block, direction)?
+                && beside(editor, block, direction).is_some_and(|next| {
+                    layout
+                        .visual_entry_at(editor.document(), next, right, shaper)
+                        .is_some()
+                });
+            if !enters_reordered {
+                return None;
+            }
+            self.goal_x = None;
+            return Some(self.leave_block(editor, layout, shaper, (block, direction, right)));
+        }
         self.goal_x = None;
-        if unit != MoveUnit::Grapheme || extend || !caret {
+        if !steps {
             let outcome = execute(
                 editor,
                 layout,
@@ -940,32 +888,7 @@ impl EditState {
         let Some((end, landed)) =
             layout.visual_step_at(editor.document(), (head, affinity), right, shaper)
         else {
-            let range = editor.document().block(block)?.range;
-            let edge = match direction {
-                Direction::Forward => range.end - 1,
-                Direction::Backward => range.start + 1,
-            };
-            if let Err(error) = execute(
-                editor,
-                layout,
-                Command::MoveToEnd {
-                    end: crate::engine::drawn::TextEnd::at(edge),
-                    extend: false,
-                },
-            ) {
-                return Some(Err(error));
-            }
-            let outcome = execute(
-                editor,
-                layout,
-                Command::MoveBy {
-                    unit,
-                    direction,
-                    extend: false,
-                },
-            );
-            self.set_affinity(Affinity::Downstream);
-            return Some(outcome);
+            return Some(self.leave_block(editor, layout, shaper, (block, direction, right)));
         };
         let stepped = if end.pos > head.pos || (end.pos == head.pos && end.inner > head.inner) {
             Direction::Forward
@@ -998,6 +921,53 @@ impl EditState {
         Some(outcome)
     }
 
+    fn leave_block(
+        &mut self,
+        editor: &mut Editor,
+        layout: &mut DocumentLayout,
+        shaper: &dyn Shaper,
+        (block, direction, right): (usize, crate::engine::Direction, bool),
+    ) -> Result<Outcome> {
+        let from = editor.selection().head_end();
+        let affinity = self.caret_affinity(editor, layout, shaper);
+        let go = |editor: &mut Editor, layout: &mut DocumentLayout, end: TextEnd| {
+            execute(editor, layout, Command::MoveToEnd { end, extend: false })
+        };
+        if let Some(edge) = block_edge(editor, block, direction)
+            && edge != from
+        {
+            go(editor, layout, edge)?;
+        }
+        let outcome = execute(
+            editor,
+            layout,
+            Command::MoveBy {
+                unit: crate::engine::MoveUnit::Grapheme,
+                direction,
+                extend: false,
+            },
+        )?;
+        self.set_affinity(Affinity::Downstream);
+        if !is_text_caret(editor) {
+            return Ok(outcome);
+        }
+        let head = editor.selection().head_end();
+        let Some((landed, ..)) = layout.reading_block(editor.document(), head, shaper) else {
+            return Ok(outcome);
+        };
+        let (end, affinity) = if landed == block {
+            (from, affinity)
+        } else {
+            match layout.visual_entry_at(editor.document(), landed, right, shaper) {
+                Some(entry) => entry,
+                None => return Ok(outcome),
+            }
+        };
+        let outcome = go(editor, layout, end)?;
+        self.set_affinity(affinity);
+        Ok(outcome)
+    }
+
     /// Move to the start (`end` false) or end of the caret's visual row.
     ///
     /// # Errors
@@ -1012,11 +982,8 @@ impl EditState {
         end: bool,
         extend: bool,
     ) -> Result<Outcome> {
-        let head = editor.selection().head_end();
-        let affinity = self.caret_affinity(editor, layout, shaper);
-        let (start, stop) = layout.row_extent_ends(editor.document(), head, affinity, shaper);
+        let (_, to) = self.row_edge(editor, layout, shaper, end);
         self.goal_x = None;
-        let to = if end { stop } else { start };
         self.set_affinity(if end {
             Affinity::Upstream
         } else {
@@ -1025,17 +992,21 @@ impl EditState {
         execute(editor, layout, Command::MoveToEnd { end: to, extend })
     }
 
+    fn row_edge(
+        &self,
+        editor: &Editor,
+        layout: &mut DocumentLayout,
+        shaper: &dyn Shaper,
+        end: bool,
+    ) -> (TextEnd, TextEnd) {
+        let head = editor.selection().head_end();
+        let affinity = self.caret_affinity(editor, layout, shaper);
+        let (start, stop) = layout.row_extent_ends(editor.document(), head, affinity, shaper);
+        (head, if end { stop } else { start })
+    }
+
     /// Delete from the caret to the start (`end` false) or the end of its
     /// visual row: macOS's `cmd-backspace` / `cmd-delete`, and `ctrl-k`.
-    ///
-    /// The engine has no notion of a row, so the view selects the range
-    /// and lets the engine delete the selection, which is one undo entry;
-    /// with hidden text in the range, it asks the engine to delete the
-    /// range's visible text instead ([`Command::DeleteVisibleText`]).
-    /// At the edge already, the key falls back to a plain character
-    /// delete, so `cmd-backspace` at the start of a block still joins it
-    /// to the block above (as macOS does) and `ctrl-k` at the end of a
-    /// block still pulls the next one up (as Emacs does).
     ///
     /// # Errors
     ///
@@ -1058,11 +1029,8 @@ impl EditState {
                 Command::DeleteBackward(Granularity::Grapheme),
             );
         }
-        let head = selection.head_end();
-        let affinity = self.caret_affinity(editor, layout, shaper);
-        let (start, stop) = layout.row_extent_ends(editor.document(), head, affinity, shaper);
+        let (head, target) = self.row_edge(editor, layout, shaper, end);
         self.set_affinity(Affinity::Downstream);
-        let target = if end { stop } else { start };
         if target == head {
             let command = if end {
                 Command::DeleteForward(Granularity::Grapheme)
@@ -1115,16 +1083,7 @@ impl EditState {
 
     /// The gap cursor's line, in document space, when the selection is a
     /// gap cursor: prosemirror-gapcursor's `drawGapCursor` widget as its
-    /// stylesheet places it. The widget is a zero-height block between
-    /// the two blocks' elements, at the left of its parent's content box,
-    /// and its `:after` is a short line a little above that, sized by
-    /// [`crate::view::typography::GapCursorStyle`] (whose default is that
-    /// stylesheet's 20 px, 1 px line 2 px up). So: `x` is where a paragraph in the
-    /// gap's parent would start its text (the parent's inset), `y` is
-    /// the rise above where the parent puts the next thing it holds, kept
-    /// below the sibling before the gap ([`DocumentLayout::gap_top`]). A
-    /// node view's frame the gap is outside of, insets and chrome, is
-    /// never under the line.
+    /// stylesheet places it.
     pub fn gap_cursor_rect(&self, editor: &Editor, layout: &mut DocumentLayout) -> Option<Rect> {
         let gap = editor.gap_cursor_context()?;
         let schema = editor.document().schema();
@@ -1198,4 +1157,30 @@ fn cell_position(editor: &Editor, table: &TableId, cell: &CellRef) -> Option<usi
     let map = editor.document().table(table)?;
     let index = map.cell(cell)?.first_block()?;
     Some(editor.document().block(index)?.range.start + 1)
+}
+
+fn is_text_caret(editor: &Editor) -> bool {
+    let selection = editor.selection();
+    selection.is_collapsed() && matches!(selection, crate::engine::Selection::Text { .. })
+}
+
+fn block_edge(
+    editor: &Editor,
+    block: usize,
+    direction: crate::engine::Direction,
+) -> Option<TextEnd> {
+    let range = editor.document().block(block)?.range;
+    Some(TextEnd::at(match direction {
+        crate::engine::Direction::Forward => range.end,
+        crate::engine::Direction::Backward => range.start + 1,
+    }))
+}
+
+fn beside(editor: &Editor, block: usize, direction: crate::engine::Direction) -> Option<usize> {
+    match direction {
+        crate::engine::Direction::Forward => {
+            (block + 1 < editor.document().block_count()).then_some(block + 1)
+        }
+        crate::engine::Direction::Backward => block.checked_sub(1),
+    }
 }

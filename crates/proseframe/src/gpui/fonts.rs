@@ -1,25 +1,5 @@
 //! The GPUI half of the font story: the text system's own names, and font
 //! files handed to it through `TextSystem::add_fonts`.
-//!
-//! The view needs no fonts loaded: [`EditorView::new`] sets its text in
-//! the family of the GPUI element it is placed in and its code in
-//! [`PLATFORM_MONO_FAMILY`]; it loads none of the font files the crate
-//! ships (those are the egui front end's). A host that
-//! ships its own faces hands their bytes to [`register_fonts`] and either
-//! names the family on an element around the view (`div().font_family(..)`)
-//! or builds a [`Typography`] naming
-//! it for [`ViewStyleMut::set_typography`](crate::gpui::ViewStyleMut::set_typography). An extension that cuts glyph
-//! outlines finds a face's bytes in a
-//! [`FontRegistry`](crate::view::fonts::FontRegistry) the host fills as it
-//! registers them.
-//!
-//! What a face *is* --- [`FontWeight`](crate::view::fonts::FontWeight),
-//! [`FontDescriptor`](crate::view::fonts::FontDescriptor),
-//! [`FontRegistry`](crate::view::fonts::FontRegistry) --- needs no window
-//! and lives in [`crate::view::fonts`].
-//!
-//! [`EditorView::new`]: crate::gpui::EditorView::new
-//! [`ViewStyleMut::set_typography`](crate::gpui::ViewStyleMut::set_typography): crate::gpui::EditorView::set_typography
 
 use std::borrow::Cow;
 use std::sync::RwLock;
@@ -30,41 +10,25 @@ use crate::view::typography::Typography;
 
 /// The platform's UI font, and GPUI's spelling of it: the text system's
 /// own name for the system font, which `gpui::font` maps to the
-/// platform's UI family (SF on macOS, Segoe on Windows). It is also
-/// GPUI's default text style's family, so it is what a view made with
-/// [`EditorView::new`](crate::gpui::EditorView::new) sets its text
-/// in until an element around it names another. It is a text-system name,
-/// not an editor one, so it lives on this side of the seam.
+/// platform's UI family (SF on macOS, Segoe on Windows).
 pub const SYSTEM_FAMILY: &str = ".SystemUIFont";
 
 /// The monospace family code is set in when the view takes its fonts from
 /// the element it is placed in: one every installation of the platform
 /// has. GPUI has no name for "the platform's monospace" the way it has
 /// [`SYSTEM_FAMILY`], so this names it per platform.
-#[cfg(target_os = "macos")]
-pub const PLATFORM_MONO_FAMILY: &str = "Menlo";
-/// The monospace family code is set in when the view takes its fonts from
-/// the element it is placed in: one every installation of the platform
-/// has. GPUI has no name for "the platform's monospace" the way it has
-/// [`SYSTEM_FAMILY`], so this names it per platform.
-#[cfg(target_os = "windows")]
-pub const PLATFORM_MONO_FAMILY: &str = "Consolas";
-/// The monospace family code is set in when the view takes its fonts from
-/// the element it is placed in. GPUI has no name for "the platform's
-/// monospace" the way it has [`SYSTEM_FAMILY`], so this names the one most
-/// Linux distributions install; where it is missing the text system falls
-/// back as it does for any family.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub const PLATFORM_MONO_FAMILY: &str = "DejaVu Sans Mono";
+pub const PLATFORM_MONO_FAMILY: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
 
 /// Hand font files (OTF or TTF bytes) to the text system. The host
 /// application's hook for shipping its own families; pair it with a
 /// `font_family` on an element around the view, or with
-/// `Typography::with_family`. With the `skip-ink` feature the view keeps
-/// the bytes of each face too, for the outlines an underline that skips
-/// ink is cut around ([`crate::view::typography::DecorationStyle::skip_ink`]);
-/// text in a face only the platform has draws such an underline whole, as
-/// every underline is without the feature.
+/// `Typography::with_family`.
 ///
 /// # Errors
 ///
@@ -191,13 +155,6 @@ pub(crate) fn registered_face(
 /// builds from a typography passes through, in every editor; `None`
 /// takes it away. Answers the builder it replaced.
 ///
-/// What it is for: putting [`Typography::variations`] into a GPUI that
-/// has axis settings. Zed's GPUI and crates.io GPUI have none, so the
-/// front end cannot spell them itself and builds the same font on every
-/// GPUI; a program on a GPUI that has them says how, once, here. On a GPUI
-/// whose `Font` carries axis values as `variations` (a fork such as this
-/// repository's):
-///
 /// ```ignore
 /// proseframe::gpui::fonts::set_font_builder(Some(|request, font| {
 ///     let axes = request.typography.variations.iter().filter(|_| !request.mono);
@@ -206,13 +163,6 @@ pub(crate) fn registered_face(
 ///     ))
 /// }));
 /// ```
-///
-/// It may set anything else a `Font` carries (features, fallbacks) the
-/// same way. It is one for the process because what it spells is a fact
-/// of the GPUI the program links, not of an editor; what differs between
-/// editors is their typography, which the builder reads. Install it before
-/// the first frame: text an editor already shaped keeps its fonts until
-/// it is laid out again.
 pub fn set_font_builder(builder: Option<FontBuilder>) -> Option<FontBuilder> {
     let mut slot = FONT_BUILDER
         .write()

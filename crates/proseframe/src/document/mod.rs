@@ -1,45 +1,6 @@
 //! The document handle: one live document an application keeps in its
 //! state and shares with everything that works on it.
 //!
-//! A [`Document`] owns the model and the editor's state: the selection,
-//! Undo, the composition in progress and the plugins. Clones share all of
-//! it, so a window, a toolbar and code that writes from elsewhere all see
-//! and change the same document. It stays on the thread that made it.
-//!
-//! - [`Document::read`] lends the document for reading.
-//! - [`Document::can`] and [`Document::execute`] ask about and run a
-//!   command at the selection, as a key or a toolbar button does.
-//! - [`Document::edit`] writes from code, through a scoped writer
-//!   ([`Edit`]), with a reason, as one Undo entry of its own
-//!   ([`EditOptions::undoable`]), as maintenance with none
-//!   ([`EditOptions::maintenance`]), or as the person's edit that Undo
-//!   skips ([`EditOptions::outside_undo`]). It runs engine commands too
-//!   ([`Edit::execute`]).
-//! - [`Document::observe`] tells an observer what each operation changed.
-//! - [`Document::after_composition`] waits until a composed character is
-//!   finished.
-//! - [`Field`] binds a document as a field of another: its edits and its
-//!   Undo go to the outer document, and the outer value comes back in.
-//! - [`Document::receive`] takes in a teammate's [`Packet`], on this
-//!   thread ([`Here`]) or on a worker ([`Background`]).
-//! - [`Document::deliver`] hands this replica's oldest unconfirmed batch to
-//!   an upload, and lets it go only when the upload succeeds.
-//! - [`Document::checkpoint`] saves the document with what is still to go
-//!   out; [`Document::open`] takes it back.
-//!
-//! The [`Session`] gives the author of every change made here and one
-//! clock, sampled once per operation for both Undo grouping and the
-//! change's time. The [`Profile`] gives the schema, the editor's
-//! configuration and the application's name for the format. The backend
-//! ([`Memory`], `Automerge`, `Yrs`) makes the store, and its traits
-//! ([`Persistent`], [`Replicated`], [`BackgroundMerge`],
-//! [`RetainedHistory`]) say what else it can do.
-//!
-//! Calls do not nest. A call made while another is running on the same
-//! document (from inside an edit's closure, from a plugin running inside a
-//! command, or an edit from inside an observer) answers [`Error::Busy`]
-//! and does nothing.
-//!
 //! ```
 //! use proseframe::document::{EditOptions, Initial, Memory, Profile, Session};
 //! use proseframe::model::Schema;
@@ -111,9 +72,7 @@ use observe::Observers;
 pub enum Error {
     /// Another call on this document is running: the call was made from
     /// inside an edit's closure, from code a command runs, or as an edit
-    /// from inside an observer. Nothing was done. Code running inside a
-    /// view's callback reaches the document through that callback's own
-    /// arguments, not a captured handle.
+    /// from inside an observer. Nothing was done.
     Busy,
     /// The document is read-only ([`Access::ReadOnly`]): an edit from code
     /// was refused, and nothing was written.
@@ -285,11 +244,7 @@ impl<B: Backend> Document<B> {
     }
 
     /// A model document under a handle, for suites that build one through
-    /// the model (`internals`). The handle keeps `doc` as it stands: its
-    /// text, marks, metadata and selection, and its Undo history, closed,
-    /// so one Undo after the first change made through the handle takes
-    /// back only that change. On a backend that delivers, everything `doc`
-    /// holds goes out with the first delivery, as for a created document.
+    /// the model (`internals`).
     ///
     /// # Errors
     ///
@@ -414,12 +369,7 @@ impl<B: Backend> Document<B> {
     /// Write from code: `f` gets a writer ([`Edit`]) and its writes are
     /// recorded as `options` says, with its reason. An undoable edit is one
     /// Undo entry of its own; a maintenance or outside-Undo edit makes no
-    /// Undo entry. Whatever the door, a closure that fails rolls the edit
-    /// back whole. Afterwards
-    /// the selection and any composition in progress follow the text they
-    /// were on. The writer also runs engine commands ([`Edit::execute`]),
-    /// so a command made with a reason of its own, or joining the step
-    /// before it ([`EditOptions::joining`]), is one edit.
+    /// Undo entry.
     ///
     /// # Errors
     ///
@@ -492,8 +442,7 @@ impl<B: Backend> Document<B> {
     /// Put `feature` on the document, after its features: its plugin,
     /// commands, keys, typing rules, hidden and drawn text, codecs and the
     /// blocks and kinds it allows, and in every view of the document its
-    /// extension, renderers and looks. Every view is told
-    /// ([`Notice::Plugin`]).
+    /// extension, renderers and looks.
     ///
     /// # Errors
     ///
@@ -501,7 +450,6 @@ impl<B: Backend> Document<B> {
     /// the editor ([`FeatureError::NameTaken`]), blocks or marks the
     /// document's schema lacks ([`FeatureError::NotInSchema`]), and the
     /// refusals of [`Kit::with`]; nothing is put on.
-    /// [`Error::Busy`] when another call is running.
     pub fn add_feature(&self, feature: impl Into<Feature>) -> Result<(), Error> {
         let feature = feature.into();
         let shared = &*self.shared;
@@ -680,18 +628,13 @@ impl<B: Backend> Document<B> {
     pub fn watch(&self) -> Result<Watch, Error> {
         let editor = self.shared.editor.try_borrow().map_err(|_| Error::Busy)?;
         Ok(Watch {
-            mark: editor.document().record_mark(),
+            mark: editor.document().change_mark(),
         })
     }
 
     /// What changed since `watch` last looked, by block id, and move
     /// `watch` on to now. It reads only the records made since, so a
     /// reader that looks every frame pays for one change at a time.
-    ///
-    /// [`Changed::TooLongAgo`] when those records are gone: the watch
-    /// looked too long ago (the document keeps the last 1024 changes) or
-    /// was made on another document. Read the document again; the watch
-    /// is moved on all the same.
     ///
     /// # Errors
     ///
@@ -700,15 +643,14 @@ impl<B: Backend> Document<B> {
         let editor = self.shared.editor.try_borrow().map_err(|_| Error::Busy)?;
         let doc = editor.document();
         let changed = observe::changed_since(doc, watch.mark);
-        watch.mark = doc.record_mark();
+        watch.mark = doc.change_mark();
         Ok(changed)
     }
 
     /// Run `f` once no composition is open: at once when none is, or when
     /// the one in progress is committed, canceled or rolled back. `f` gets
     /// this document as the composition left it, with nothing borrowed, so
-    /// it can read and edit. Called from inside another call, `f` waits for
-    /// that call to end.
+    /// it can read and edit.
     pub fn after_composition(&self, f: impl FnOnce(&Document<B>) + 'static) {
         self.shared.queued.borrow_mut().push(Box::new(f));
         let idle = !self.shared.publishing.get()
@@ -728,7 +670,6 @@ impl<B: Backend> Document<B> {
         self.shared.generation.get()
     }
 
-    /// How many observers are subscribed now, views included.
     #[doc(hidden)]
     pub fn observer_count(&self) -> usize {
         self.shared.observers.try_borrow().map_or(0, |o| o.len())
@@ -861,9 +802,7 @@ impl<B: Persistent> Document<B> {
     /// The document `opening` holds, saved by a store of `backend`'s,
     /// opened under `profile` for `session`'s author: a store's own saved
     /// bytes, or a [`Checkpoint`], whose batches no upload confirmed go out
-    /// again ([`Opening`]). Any repair opening makes is stamped with the
-    /// session before it is written, and goes out as this replica's own
-    /// change. The document opens with no Undo history.
+    /// again ([`Opening`]).
     ///
     /// # Errors
     ///
@@ -916,16 +855,7 @@ impl<'a> Read<'a> {
     /// What copying `selection` writes to the clipboard: its plain text,
     /// its HTML and its fragment, as [`Command::Copy`] writes them with
     /// `selection` selected, before the plugins'
-    /// [`Plugin::on_copy`] hooks. Copy and this read make the payload in
-    /// one place, so its HTML is the clipboard's byte for byte: what is
-    /// hidden is left out and a selected container's level is dropped,
-    /// where [`Self::fragment`] keeps both. `None` for a collapsed
-    /// selection with nothing drawn at it. The document's own selection
-    /// does not move.
-    ///
-    /// [`Selection::All`] with the document's length
-    /// ([`crate::model::Contents::len`]) copies everything, as Select All
-    /// then Copy does.
+    /// [`Plugin::on_copy`] hooks.
     pub fn copied(&self, selection: &Selection) -> Option<crate::engine::ClipboardPayload> {
         self.editor.copy_of(selection)
     }
@@ -971,19 +901,14 @@ impl<'a> Read<'a> {
     /// What is drawn in the document as it stands
     /// ([`crate::engine::drawn`]): every drawn-text provider's answer and
     /// the preview, as the views draw them. Empty when no provider is
-    /// registered and no preview is set. A plugin's hooks read it here,
-    /// and a feature's command through [`Edit::read`], where it is the
-    /// document as the command's writes so far left it.
+    /// registered and no preview is set.
     pub fn drawn(&self) -> Rc<crate::engine::drawn::Drawn> {
         self.editor.drawn()
     }
 
     /// What is hidden in the document as it stands
     /// ([`crate::engine::hidden`]): every hidden-text provider's answer,
-    /// resolved ([`crate::engine::hidden::Hidden::spans`]). It asks no
-    /// drawn-text provider, so a reader that needs only what is hidden
-    /// does not pay for what is drawn; [`Self::drawn`] holds the same
-    /// spans beside the drawn runs.
+    /// resolved ([`crate::engine::hidden::Hidden::spans`]).
     pub fn hidden(&self) -> Rc<crate::engine::hidden::Hidden> {
         self.editor.hidden()
     }
@@ -991,19 +916,13 @@ impl<'a> Read<'a> {
     /// The marks the next typed text carries at a caret: the formatting
     /// toggled on there since the caret last moved, else the marks at the
     /// caret. Over a range, the marks that cover all of the selected text,
-    /// which [`Command::ToggleFormat`] would take off. A feature's command
-    /// reads it through [`Edit::read`], to toggle a mark only when the
-    /// caret does not already carry it.
+    /// which [`Command::ToggleFormat`] would take off.
     pub fn active_marks(&self) -> std::collections::BTreeSet<crate::model::Mark> {
         self.editor.active_marks()
     }
 
     /// The HTML codecs of the document's atom families, as its features
-    /// registered them ([`crate::document::Feature::codec`]). A plugin's
-    /// [`Plugin::on_copy`] that rewrites the copied fragment writes its
-    /// HTML and plain text again with these, as the copy itself did
-    /// ([`crate::engine::html::to_html_fragment`]), so its atoms keep
-    /// their registered spelling.
+    /// registered them ([`crate::document::Feature::codec`]).
     pub fn atom_codecs(&self) -> &crate::engine::AtomCodecs {
         self.editor.atom_codecs()
     }
@@ -1016,8 +935,7 @@ impl crate::view::extension::Host<'_> {
     /// ([`crate::document::Read::is_composing`]), and what is drawn and
     /// hidden ([`crate::document::Read::drawn`], whose
     /// [`crate::engine::drawn::Drawn::stamp`] keys a look to the drawn
-    /// text). An extension reads the document here, not through the
-    /// engine.
+    /// text).
     pub fn read(&self) -> Read<'_> {
         Read::new(self.editor())
     }

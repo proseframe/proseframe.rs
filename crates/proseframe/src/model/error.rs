@@ -11,10 +11,6 @@ pub use crate::store::StoreError;
 /// Everything that can go wrong in the model: the store's refusals plus
 /// the model's own invariants (positions inside the document, the root
 /// marker, valid block attributes, ...).
-///
-/// [`ModelError::Store`] and [`ModelError::Schema`] wrap the error that
-/// caused them and print it as part of their own message, so `source()`
-/// answers that error's own cause, not the error again.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ModelError {
@@ -70,8 +66,7 @@ pub enum ModelError {
     /// refused by its type's content expression
     /// ([`crate::model::InlineSpec::content`]): text where the expression
     /// takes none, a child it does not take there, the last child of a
-    /// node that needs one. Content a merge left refused is read, and an
-    /// edit inside it is not refused.
+    /// node that needs one.
     InlineContent {
         /// The node's type.
         family: String,
@@ -200,11 +195,6 @@ impl From<crate::model::PlaceError> for ModelError {
     }
 }
 
-/// A store's refusal as the model's: a bad position or range is the
-/// model's own kind of that error (the model checks both before every
-/// call, so one from the store is the same fact), a missing capability
-/// is [`ModelError::Unsupported`], and everything else is
-/// [`ModelError::Store`].
 impl From<StoreError> for ModelError {
     fn from(e: StoreError) -> Self {
         match e {

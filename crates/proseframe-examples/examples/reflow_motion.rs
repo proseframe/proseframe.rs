@@ -47,11 +47,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Render, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, rgb, size,
+    Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Render, SharedString, Window, canvas, div, prelude::*, px, rgb,
 };
-use gpui_platform::application;
 use proseframe::document::{EditOptions, Error, Feature, Initial, Kit, Session};
 use proseframe::engine::SurfaceConfig;
 use proseframe::engine::hidden::{HiddenKind, HiddenRange, HiddenText, HideAnnotations};
@@ -81,66 +79,47 @@ const LONG_REPEATS: usize = 150;
 fn main() {
     let dark = std::env::args().any(|a| a == "--dark");
     let long = std::env::args().any(|a| a == "--long");
-    application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds {
-            origin: point(px(80.0), px(60.0)),
-            size: size(px(1280.0), px(920.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("reflow motion".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let folded: Folded = Rc::new(RefCell::new(BTreeSet::new()));
-                let tuning = ReflowTuning::default();
-                let sections = Feature::new("sections").hide(Sections {
-                    folded: folded.clone(),
-                });
-                let docs = [
-                    document(conversation(long), kit().with(sections).unwrap()),
-                    document(note(), kit()),
-                ];
-                let main = {
-                    let doc = docs[0].clone();
-                    cx.new(|cx| {
-                        let mut view = EditorView::new(doc, cx);
-                        view.style_mut().set_theme_override(dark.then(Theme::dark));
-                        view.set_a11y_label("Conversation".to_owned());
-                        view.style_mut().set_reflow(true);
-                        view.style_mut().reflow_mut().set_tuning(tuning.clone());
-                        view
-                    })
-                };
-                let note = cx.new(|cx| {
-                    let mut view = EditorView::new(docs[1].clone(), cx);
-                    view.style_mut()
-                        .set_sizing(Sizing::FitContent(FitContent::new()));
+    proseframe_examples::run(
+        "reflow motion",
+        (80.0, 60.0),
+        (1280.0, 920.0),
+        move |window, cx| {
+            let folded: Folded = Rc::new(RefCell::new(BTreeSet::new()));
+            let tuning = ReflowTuning::default();
+            let sections = Feature::new("sections").hide(Sections {
+                folded: folded.clone(),
+            });
+            let docs = [
+                document(conversation(long), kit().with(sections).unwrap()),
+                document(note(), kit()),
+            ];
+            let main = {
+                let doc = docs[0].clone();
+                cx.new(|cx| {
+                    let mut view = EditorView::new(doc, cx);
                     view.style_mut().set_theme_override(dark.then(Theme::dark));
-                    view.set_a11y_label("Note".to_owned());
+                    view.set_a11y_label("Conversation".to_owned());
                     view.style_mut().set_reflow(true);
                     view.style_mut().reflow_mut().set_tuning(tuning.clone());
                     view
-                });
-                let demo = cx.new(|cx| Demo::new(docs, main, note, folded, dark, tuning, cx));
-                let focus = demo.read(cx).focus.clone();
-                window.focus(&focus, cx);
-                demo
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+                })
+            };
+            let note = cx.new(|cx| {
+                let mut view = EditorView::new(docs[1].clone(), cx);
+                view.style_mut()
+                    .set_sizing(Sizing::FitContent(FitContent::new()));
+                view.style_mut().set_theme_override(dark.then(Theme::dark));
+                view.set_a11y_label("Note".to_owned());
+                view.style_mut().set_reflow(true);
+                view.style_mut().reflow_mut().set_tuning(tuning.clone());
+                view
+            });
+            let demo = cx.new(|cx| Demo::new(docs, main, note, folded, dark, tuning, cx));
+            let focus = demo.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            demo
+        },
+    );
 }
 
 /// What both documents are opened under: the schema, every annotation

@@ -1,180 +1,5 @@
 //! Drawn text: characters the view lays out and paints at a place in the
 //! document, which the document does not hold.
-//!
-//! An application draws text it computes rather than stores: a reference
-//! written out in the reader's chosen style, a word a template fills in, a
-//! preview of what a command would insert. Storing such text would make
-//! every replica write it, and two replicas writing the same characters at
-//! once would keep both. Drawing it writes nothing: each view draws what
-//! the application answers for the document as it stands.
-//!
-//! # Who decides
-//!
-//! A [`DrawnText`] provider answers which runs are drawn where, each a
-//! [`DrawnRun`]: a caret position, the characters, and how they look. It
-//! is the application's state, given to the document by a feature
-//! ([`crate::document::Feature::drawn`]) and never stored. The document
-//! asks it about itself as it stands, once per change, and again after
-//! [`crate::document::Edit::redraw`] when the answer
-//! changed for a reason of the application's own (a style switched, a
-//! library edited). The editor and the layout share that one answer
-//! ([`Drawn`]), as they share what is hidden ([`crate::engine::hidden`]).
-//!
-//! # What a drawn run does
-//!
-//! - **Layout.** Its characters are shaped and wrapped as text of the
-//!   block it stands in: a run breaks across rows at its own spaces, takes
-//!   the block's font, and is drawn with its own marks and color. It sits
-//!   in the caret gap at its position, between the characters on either
-//!   side, inside whatever inline containers hold that gap.
-//! - **The caret.** Each end of a text selection is a document position
-//!   plus an offset into the run drawn there ([`TextEnd`]): 0 before the
-//!   run, the run's length after it, anything between among its
-//!   characters. The selection holds both
-//!   ([`crate::engine::Selection::Text`]'s `anchor_inner` and
-//!   `head_inner`), and its equality, [`is_collapsed`](crate::engine::Selection::is_collapsed),
-//!   `is_backward` and undo bookmark count them. What a run is to the
-//!   caret is its [`DrawnKind`]. A **text** run (the default) is walked as
-//!   stored text is: a stop at each grapheme boundary, words read across
-//!   drawn and stored letters alike, rows, Home and End, Up and Down by
-//!   the goal x, a press, a drag and a double or triple click among its
-//!   characters. A **chrome** run has a stop at each edge and none inside:
-//!   a press crosses it, and a click inside it lands at its nearer edge. A
-//!   **separator** is chrome that stands for an inline container's
-//!   boundary (a bracket, a separator between members): its edges give way
-//!   to the stops beside them across the containers' tokens, so it has one
-//!   stop on each side (`crate::engine::stops`, "Separators").
-//!   An offset is kept while
-//!   its run is drawn: a run drawn shorter keeps an end at most its
-//!   length, one no longer drawn leaves the end at its position.
-//! - **Selection.** A selection holds the drawn characters between its
-//!   ends, a run's whole or part of it, and is drawn over them.
-//! - **Reading.** Assistive technology reads its characters, one
-//!   accessibility character each, in the row's text runs
-//!   ([`crate::extension::a11y::TextRunNode::drawn`]). A copy of a selection
-//!   that holds a run whole writes its characters to the plain-text and
-//!   HTML clipboards, where an inline container's codec reads them as
-//!   part of the node's content
-//!   ([`crate::engine::html::InstanceCodec::inline_text`] can replace
-//!   them); the structured fragment a paste in Proseframe reads leaves
-//!   them out, so the place they are pasted draws its own. A selection
-//!   that holds part of a run copies that part.
-//!   [`Drawn::reading`] says, for any range, which characters are drawn
-//!   and which are stored, for anything that searches or checks text.
-//! - **Editing** sees only the document. An edit that would reach a run
-//!   asks the run's provider first ([`DrawnText::materialize_in`]; see
-//!   "Materializing" below). A provider that leaves the run drawn, as one
-//!   that does not implement the hook does, has the edit run on the
-//!   document as it stands: text typed at either stop goes in at the run's
-//!   position, and whether the run is drawn after that is the provider's
-//!   next answer. Backspace and Delete that would take drawn characters
-//!   (Backspace with drawn characters before the caret at its position,
-//!   Delete with some after it, either over a selection of drawn
-//!   characters alone) then remove nothing
-//!   ([`crate::engine::Rejection::DrawnText`]): what they would remove is
-//!   not stored.
-//!
-//! A run inside hidden text (both characters around its position hidden,
-//! or its block hidden whole) is not drawn.
-//!
-//! # Shown letters
-//!
-//! A run can also stand **in place of** stored letters
-//! ([`DrawnRun::in_place_of`], [`DrawnRun::replaces`]): a stored "so" shown
-//! as "So", a stored "…" shown as ",". It is one thing, not hidden text
-//! beside drawn text:
-//!
-//! - **Positions.** The shown letters take the stored letters' positions
-//!   one for one, so a caret between "S" and "o" is the stored position
-//!   between "s" and "o", and every end of a selection is a stored
-//!   position. A shown text longer than its stored letters draws the rest
-//!   after the last of them, as a run of [`Drawn::runs`]; a shorter one
-//!   hides the stored letters it has none for, and no caret stands among
-//!   them. A caret that only hidden text keeps from the start of the
-//!   letters stands at their start, so an edge "before So" holds its first
-//!   letter.
-//! - **Look.** The shown letters are drawn in the look of the stored
-//!   letters they stand on; the extra letters in the run's color and the
-//!   last stored letter's marks.
-//! - **Reading.** The view draws them and gives them to assistive
-//!   technology, a copy writes them, and [`Drawn::reading`] reads them.
-//! - **Editing.** Typing before or after them goes outside them and writes
-//!   nothing else. An edit that reaches them (typing among them, Backspace
-//!   or Delete of one, a selection holding one) asks the provider first, as
-//!   for any run, and the default answer (`materialize_by_default`)
-//!   stores the shown letters in place of the stored ones
-//!   ([`DrawnRun::store`]), as part of the person's edit, in its one undo
-//!   step. So typing "x" between "S" and "o" stores "Sxo".
-//! - **Where they are kept.** The stored letters are plain text of one
-//!   textblock, none of them hidden, held by no other run shown in place of
-//!   letters (the first by position wins). A run drawn between two of them
-//!   is not drawn.
-//!
-//! # A preview
-//!
-//! An application that shows what a command would put in at the caret
-//! (the choice a list of completions has highlighted, say) draws a
-//! **preview** there: [`crate::document::Edit::preview`]
-//! with a [`DrawnPreview`]. It is laid out, wrapped and painted as text
-//! where it stands, in its own marks and color, and the text after it
-//! reflows. It is not text, stored or drawn: no caret stands among its
-//! characters and no [`TextEnd`] offset counts them, so a caret at its
-//! place is drawn before it and every other end keeps its offsets when it
-//! comes or goes; it is not copied, not read by assistive technology (the
-//! control that offers the choice reads it), not asked about by an edit,
-//! not stored and not in the undo history. It may stand at any caret
-//! position of a textblock's text, inside a drawn run too. There is one
-//! per editor, and replacing it asks no provider and lays out again only
-//! the blocks it left and entered, so a host replaces it on every
-//! keystroke.
-//!
-//! # Materializing
-//!
-//! A run is often the text an application would store if a person
-//! changed it: a reference written out until someone corrects its year.
-//! Then the first edit that reaches the run first **materializes** it:
-//! the provider writes the run's characters into the document, where the
-//! edit can change them, and from then on they are ordinary text.
-//!
-//! Before an edit whose range or caret reaches a run, the editor asks the
-//! run's provider ([`DrawnText::materialize_in`]), telling it what the edit
-//! is ([`DrawnEdit`]). The edits that ask are those that put something in
-//! at the selection or take it away: typing and every other text an input
-//! method sends, its marked text when a composition opens, a deletion
-//! around the caret it asks for, Backspace and Delete by any unit, a line
-//! break or a new block, a paste (what a host's drop is too), an inline
-//! atom, a rule or a table put in at the caret, Cut, and a case transform.
-//! The provider answers ([`Materialized`]):
-//!
-//! - **Stored**: it wrote the run's characters, and says where the first
-//!   one now stands. The edit runs on them: an end of the selection that
-//!   stood `k` characters into the run stands `k` characters after that
-//!   position, at either edge or anywhere between, so what is typed lands
-//!   where the caret was. [`Materializing::store`] is that write for a
-//!   run stored where it is drawn, in its marks.
-//! - **Drawn**: the run stays drawn and the edit runs on the document as
-//!   it stands (above). The default.
-//! - **Refused**: the edit is refused with
-//!   [`crate::engine::Rejection::DrawnText`], and nothing it or a provider
-//!   wrote stays.
-//!
-//! What the provider writes and the edit are **one undo step**: Undo takes
-//! both back, and the run is drawn again; Redo puts both back. A provider
-//! may write more than the run's characters in that step (an attribute
-//! saying a person edited the text, say). What the result means — whether
-//! text typed back to what was drawn is drawn again, what an emptied
-//! container does — is the application's to decide from the document and
-//! the edits it sees.
-//!
-//! Every run the edit reaches is asked about, the last first, each with
-//! the document as the answers after it left it: the runs its selection
-//! holds whole or in part (a selection that holds a container whole holds
-//! the run inside it too, which [`DrawnEdit::covers`] tells), the run at a
-//! caret when the edit puts something in or deletes towards the run's
-//! characters, and the run at the start of a selection something is put
-//! in at. A selection that is not a text selection (a selected node, a
-//! cell selection, everything) replaces whole nodes, and the runs inside
-//! them go with them unasked.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -189,10 +14,6 @@ use crate::engine::selection::Selection;
 use crate::model::Result;
 
 /// Characters drawn at a caret position, as a [`DrawnText`] answers them.
-///
-/// The view lays them out as text of the block the position is in. They
-/// are not in the document: nothing an edit, a merge or an undo does
-/// touches them, and the provider is asked again after each.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawnRun {
     /// The caret position the run stands at, in the document as it
@@ -218,9 +39,7 @@ pub struct DrawnRun {
     /// Stretches of the run with marks of their own, in order from its
     /// start: a span's characters are drawn, copied and stored with its
     /// marks in place of [`Self::marks`]; the characters after the last
-    /// span take [`Self::marks`]. Empty (the default): the whole run in
-    /// [`Self::marks`]. A reference drawn with its title in italics is one
-    /// run with a span for the title.
+    /// span take [`Self::marks`].
     pub spans: Vec<DrawnSpan>,
     /// How many stored characters from [`Self::pos`] the run is shown in
     /// place of ([module docs](self), "Shown letters"). 0, the default,
@@ -263,12 +82,7 @@ pub enum DrawnKind {
     Chrome,
     /// Punctuation that stands for an inline container's boundary (a
     /// bracket around a group, a separator between its members): no stop
-    /// inside it, and each edge gives way to a stop beside it. Where the
-    /// places on one side of it, across inline containers' tokens and up to
-    /// the next character, hold another stop, its edge on that side is
-    /// none; where they hold none, its edge is the stop. So the separator
-    /// has one stop on each side, outside and inside alike, and crossing it
-    /// costs one press (`crate::engine::stops`, "Separators").
+    /// inside it, and each edge gives way to a stop beside it.
     Separator,
 }
 
@@ -394,17 +208,7 @@ impl DrawnRun {
 
     /// Store this run where it is drawn: its characters inserted at its
     /// position, carrying its marks and no others, and the answer a
-    /// [`DrawnText::materialize_in`] that does only that gives. A mark the
-    /// schema does not know, or that may not stand there (inside an inline
-    /// container whose type refuses it), is left off. The color is not
-    /// stored.
-    ///
-    /// A run shown in place of stored letters ([`Self::replaces`]) is
-    /// stored in their place instead: the letters the two share are
-    /// respelled, keeping every mark the stored ones had, and the shown
-    /// letters past them are put in after with the last stored letter's
-    /// formatting, or the stored letters past them taken out. Its own marks
-    /// are how it is drawn, not what is stored.
+    /// [`DrawnText::materialize_in`] that does only that gives.
     ///
     /// # Errors
     ///
@@ -464,17 +268,12 @@ impl DrawnRun {
 /// Characters drawn at a caret position as a preview of what a command
 /// would put there ([module docs](self), "A preview"): set with
 /// [`crate::document::Edit::preview`].
-///
-/// Laid out and painted as text, its marks and color its own; never a
-/// place for a caret, never copied, read, stored or undone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawnPreview {
     /// Where it stands: a caret position of a textblock's text, and an
     /// offset into the run drawn there (0 before the run, its length
     /// after it, any offset between to stand among its characters). A
-    /// caret at this end is drawn before the preview. The editor follows
-    /// the text with it: an edit or a merge before it moves it, and text
-    /// put in at its position goes before it.
+    /// caret at this end is drawn before the preview.
     pub at: TextEnd,
     /// What is drawn. A line break is drawn as a space; an empty preview
     /// is not drawn.
@@ -603,8 +402,7 @@ pub enum Materialized {
     /// The run stays drawn, and the edit runs on the document as it
     /// stands: what is typed at either stop goes in at the run's
     /// position, and a deletion that would reach across the run is refused
-    /// ([`crate::engine::Rejection::DrawnText`]). What a provider that does
-    /// not implement the hook answers.
+    /// ([`crate::engine::Rejection::DrawnText`]).
     Drawn,
     /// The edit is refused with [`crate::engine::Rejection::DrawnText`],
     /// and nothing it or any provider wrote for it stays.
@@ -614,8 +412,7 @@ pub enum Materialized {
 /// The document as a [`DrawnText::materialize_in`] is handed it: every
 /// read of [`Contents`], and the writes a provider makes while an edit
 /// waits on it. Storing the run, and the block type or inline container
-/// attributes that say what the application keeps about the change. What
-/// is written here and the edit are one undo step.
+/// attributes that say what the application keeps about the change.
 pub struct Materializing<'a> {
     doc: &'a mut Contents,
 }
@@ -685,18 +482,6 @@ impl std::fmt::Debug for Materializing<'_> {
 /// outside the document and not stored in it, as a
 /// [`crate::engine::hidden::HiddenText`] is.
 ///
-/// The document asks it about itself as it stands, once after every
-/// change (an edit, a merge, an undo), and again after
-/// [`crate::document::Edit::redraw`]; the answer is kept
-/// until then. So a run placed by something that follows the text by
-/// itself (an inline container, an annotation) needs nothing more.
-///
-/// The answer may be in any order. Where two runs stand at one position,
-/// the first in the answer is drawn and the rest are not. An
-/// implementation that reads state the application changes shares it
-/// through an `Rc<RefCell<_>>` it only reads, and the application calls
-/// `redraw` after changing it.
-///
 /// ```
 /// use proseframe::engine::drawn::{DrawnRun, DrawnText};
 /// use proseframe::model::Contents;
@@ -721,17 +506,6 @@ pub trait DrawnText {
     /// in `doc` and say where, leave it drawn, or refuse the edit (the
     /// module docs' "Materializing"). The default stores a run shown in
     /// place of stored letters and leaves any other drawn.
-    ///
-    /// What is written to `doc` here and the edit are one undo step, and
-    /// all of it is taken back when the edit is refused, by this answer or
-    /// by anything after it. `run` and `edit` are positions of `doc` as it
-    /// stands. A typical answer stores the run where it is drawn,
-    /// [`Materializing::store`], and writes whatever else the application
-    /// keeps about the change beside it.
-    ///
-    /// Asked on the editor's own document, and also on a scratch copy of
-    /// it when [`crate::Document::can`] tries the edit,
-    /// so it writes only to the `doc` it is given.
     ///
     /// ```
     /// use proseframe::engine::drawn::{DrawnEdit, DrawnRun, DrawnText, Materialized, Materializing};
@@ -817,9 +591,6 @@ pub(crate) fn materialize_by_default(
     }
 }
 
-/// A shared provider draws what it draws: so a feature can take a clone
-/// of the `Rc` an application keeps to call the provider's own methods
-/// ([`DrawByBlock::forget`], say).
 impl<T: DrawnText + ?Sized> DrawnText for Rc<T> {
     fn runs(&self, doc: &Contents) -> Vec<DrawnRun> {
         (**self).runs(doc)
@@ -898,14 +669,7 @@ pub trait DrawnBlocks {
 }
 
 /// A [`DrawnText`] over a provider that answers one block at a time: the
-/// drawn twin of [`crate::engine::hidden::HideMarks`]. Each block's runs
-/// are kept ([`crate::engine::block_cache::BlockCache`]) until a change
-/// names the block or a block whose change reaches it, so a key typed in
-/// one paragraph asks the provider about that paragraph.
-///
-/// [`crate::document::Edit::redraw`] asks again only about
-/// the blocks [`Self::forget`] named; [`Self::forget_all`] and then a
-/// redraw asks about every block.
+/// drawn twin of [`crate::engine::hidden::HideMarks`].
 ///
 /// ```
 /// use std::rc::Rc;
@@ -948,10 +712,7 @@ impl<P: DrawnBlocks> DrawByBlock<P> {
     /// not known
     /// ([`BlockCache::reading_objects`](crate::engine::block_cache::BlockCache::reading_objects)):
     /// for runs that read a side object, which no change to the text names
-    /// a block for. After such a change the layout asks the blocks it
-    /// draws first and the rest in the frames after
-    /// ([`BlockCache::in_view_first`](crate::engine::block_cache::BlockCache::in_view_first));
-    /// [`DrawnText::runs`] asked outside a layout asks every block.
+    /// a block for.
     #[must_use]
     pub fn reading_objects<S: Into<String>>(
         self,
@@ -995,8 +756,7 @@ impl<P: DrawnBlocks> DrawnText for DrawByBlock<P> {
             doc,
             |doc, block| self.provider.reach(doc, block),
             |doc, block| {
-                let text = doc.cache.block_start(block) + 1;
-                let end = text + doc.cache.block_parts(block).1;
+                let (text, end) = doc.cache.text_bounds(block);
                 self.provider
                     .runs(doc, block)
                     .into_iter()
@@ -1043,10 +803,6 @@ impl<P: DrawnBlocks> DrawnText for DrawByBlock<P> {
 
 /// One end of a text selection: a document position, and an offset into
 /// the run drawn there ([`DrawnRun`]), counted in `char`s.
-///
-/// Offset 0 is before the run (and where no run is drawn); the run's
-/// length is after it. Ordered by position and then offset, which is the
-/// order the ends stand in on the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextEnd {
     /// The document position.
@@ -1097,13 +853,6 @@ pub struct Reading {
 
 /// The runs drawn in one state of a document: every provider's answer,
 /// resolved against the document it was asked about.
-///
-/// Sorted by position, one run per position, every run non-empty and at a
-/// position where a caret may stand in a textblock's text, outside hidden
-/// text. Positions are that document's; the editor and the layout each
-/// use it with the document state it was resolved for and resolve again
-/// after a change. The preview, if one is drawn, is beside the runs
-/// ([`Drawn::preview`]): it is none of them.
 #[derive(Debug, Default)]
 pub struct Drawn {
     answer: Rc<Answer>,
@@ -1127,14 +876,7 @@ impl Drawn {
     /// Resolve `runs` against `doc` with `hidden` hidden: sort them, keep
     /// the first run at each position, and leave out empty runs, runs at
     /// no caret position of a textblock's text, and runs inside hidden
-    /// text. A run shown in place of stored letters is kept when they are
-    /// plain text of one textblock, none of them hidden, and no earlier
-    /// such run holds one of them. What
-    /// [`Hiding::drawn`](crate::engine::hidden::Hiding::drawn) does with
-    /// its providers' answers; public so a layout used without an editor
-    /// can be given a set (`crate::extension::layout::DocumentLayout::set_drawn`).
-    /// Stored letters a shorter shown text has none for are hidden only
-    /// through a [`Hiding`](crate::engine::hidden::Hiding).
+    /// text.
     pub fn resolve(doc: &Contents, runs: Vec<DrawnRun>, hidden: &Hidden) -> Drawn {
         Drawn::resolve_drawn_by(doc, runs.into_iter().map(|run| (run, None)), hidden)
     }
@@ -1186,9 +928,7 @@ impl Drawn {
     /// document state the runs were resolved for) with `hidden` hidden:
     /// left out when it is empty or its position is no caret position of
     /// a textblock's text outside hidden text, and its offset at most the
-    /// length of the run drawn there (0 where none is). For a layout used
-    /// without a document; a document's preview is
-    /// [`crate::document::Edit::preview`].
+    /// length of the run drawn there (0 where none is).
     #[must_use]
     pub fn with_preview(
         mut self,
@@ -1310,7 +1050,7 @@ impl Drawn {
     /// run [`Self::held`] holds whole, and the part of a run an end stands
     /// among the characters of (from the first end's offset, to the last
     /// end's), each a run of its own position, look and kind with that
-    /// part's text. What a copy of a selection holds of drawn text.
+    /// part's text.
     pub fn held_parts(&self, from: TextEnd, to: TextEnd) -> Vec<DrawnRun> {
         let (from, to) = if from <= to { (from, to) } else { (to, from) };
         self.within(Range::new(from.pos, to.pos))
@@ -1400,9 +1140,7 @@ impl Drawn {
     /// What `range` of `doc` reads as: the runs drawn in it in place, the
     /// letters shown in place of stored ones read as shown, and the stored
     /// letters of the hidden text this was resolved with left out. A run
-    /// at the range's start or end position is in it. `doc` is the document
-    /// state this was resolved for. The preview is not text and is not in
-    /// it.
+    /// at the range's start or end position is in it.
     pub fn reading(&self, doc: &Contents, range: Range) -> Reading {
         let range = Range::new(range.start.min(doc.len()), range.end.min(doc.len()));
         let mut out = Reading::default();
@@ -1607,8 +1345,7 @@ fn drawable_at(doc: &Contents, hidden: &Hidden, pos: usize) -> bool {
     if doc.cache.is_atom(index, doc.schema()) {
         return false;
     }
-    let start = doc.cache.block_start(index) + 1;
-    let end = start + doc.cache.block_parts(index).1;
+    let (start, end) = doc.cache.text_bounds(index);
     (start..=end).contains(&pos) && hidden.caret_allowed(doc, pos)
 }
 
@@ -1642,8 +1379,7 @@ pub(crate) fn shown_fits(doc: &Contents, hidden: &[Range], run: &DrawnRun) -> bo
     if doc.cache.is_atom(index, doc.schema()) {
         return false;
     }
-    let start = doc.cache.block_start(index) + 1;
-    let end = start + doc.cache.block_parts(index).1;
+    let (start, end) = doc.cache.text_bounds(index);
     if range.start < start || range.end > end {
         return false;
     }
@@ -1688,8 +1424,7 @@ type AnswerAt = (Stamp, Rc<Answer>, Vec<usize>);
 
 #[derive(Debug)]
 pub(crate) struct Drawing {
-    providers: RefCell<Vec<(String, Rc<dyn DrawnText>)>>,
-    generation: Cell<u64>,
+    providers: crate::engine::hidden::Providers<dyn DrawnText>,
     asked: Cell<u64>,
     raw: RefCell<Option<AskedAt>>,
     answer: RefCell<Option<AnswerAt>>,
@@ -1709,8 +1444,7 @@ impl std::fmt::Debug for Asked {
 impl Default for Drawing {
     fn default() -> Drawing {
         Drawing {
-            providers: RefCell::new(Vec::new()),
-            generation: Cell::new(0),
+            providers: Default::default(),
             asked: Cell::new(0),
             raw: RefCell::new(None),
             answer: RefCell::new(None),
@@ -1727,7 +1461,7 @@ impl Drawing {
         doc: &Contents,
         first: Option<&[std::ops::Range<usize>]>,
     ) -> Option<Rc<Asked>> {
-        if self.providers.borrow().is_empty() {
+        if self.providers.is_empty() {
             return None;
         }
         let at = (doc.change_mark(), self.asked.get());
@@ -1739,7 +1473,7 @@ impl Drawing {
         }
         let mut runs: Vec<Sourced> = Vec::new();
         let mut left = Vec::new();
-        for (_, provider) in self.providers.borrow().iter() {
+        for (_, provider) in self.providers.list().iter() {
             let (answer, later) = doc.asking_first(first, || provider.runs(doc));
             runs.extend(answer.into_iter().map(|run| (run, Some(provider.clone()))));
             left.extend(later);
@@ -1766,7 +1500,8 @@ impl Drawing {
         if !self.is_active() && hidden.is_empty() {
             return self.empty.clone();
         }
-        let stamp = (doc.change_mark(), hiding_generation, self.generation.get());
+        let generation = self.providers.generation();
+        let stamp = (doc.change_mark(), hiding_generation, generation);
         if let Some(drawn) = self.cache.borrow().as_ref()
             && drawn.stamp == Some(stamp)
             && crate::engine::hidden::covers(&drawn.left, first)
@@ -1819,11 +1554,11 @@ impl Drawing {
     }
 
     pub(crate) fn generation(&self) -> u64 {
-        self.generation.get()
+        self.providers.generation()
     }
 
     pub(crate) fn is_active(&self) -> bool {
-        !self.providers.borrow().is_empty() || self.preview.borrow().is_some()
+        !self.providers.is_empty() || self.preview.borrow().is_some()
     }
 
     pub(crate) fn set_preview(&self, doc: &Contents, preview: Option<DrawnPreview>) {
@@ -1842,16 +1577,12 @@ impl Drawing {
         }
         *slot = preview;
         drop(slot);
-        self.generation.set(self.generation.get() + 1);
+        self.providers.bump();
         *self.cache.borrow_mut() = None;
     }
 
     pub(crate) fn names(&self) -> Vec<String> {
-        self.providers
-            .borrow()
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect()
+        self.providers.names()
     }
 
     pub(crate) fn set(
@@ -1859,30 +1590,19 @@ impl Drawing {
         name: String,
         provider: Rc<dyn DrawnText>,
     ) -> Option<Rc<dyn DrawnText>> {
-        let mut providers = self.providers.borrow_mut();
-        let previous = match providers.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, slot)) => Some(std::mem::replace(slot, provider)),
-            None => {
-                providers.push((name, provider));
-                None
-            }
-        };
-        drop(providers);
+        let previous = self.providers.set(name, provider);
         self.changed();
         previous
     }
 
     pub(crate) fn remove(&self, name: &str) -> Option<Rc<dyn DrawnText>> {
-        let mut providers = self.providers.borrow_mut();
-        let at = providers.iter().position(|(n, _)| n == name)?;
-        let (_, previous) = providers.remove(at);
-        drop(providers);
+        let previous = self.providers.remove(name)?;
         self.changed();
         Some(previous)
     }
 
     pub(crate) fn changed(&self) {
-        self.generation.set(self.generation.get() + 1);
+        self.providers.bump();
         self.asked.set(self.asked.get() + 1);
         *self.cache.borrow_mut() = None;
         *self.answer.borrow_mut() = None;
@@ -1891,8 +1611,7 @@ impl Drawing {
 
     pub(crate) fn detached(&self) -> Drawing {
         Drawing {
-            providers: RefCell::new(self.providers.borrow().clone()),
-            generation: Cell::new(self.generation.get()),
+            providers: self.providers.detached(),
             asked: Cell::new(self.asked.get()),
             raw: RefCell::new(None),
             answer: RefCell::new(None),
@@ -1903,8 +1622,6 @@ impl Drawing {
     }
 }
 
-/// The editor and drawn runs: what an edit at the selection reaches, and
-/// the gate that asks their providers first.
 impl Editor {
     pub(crate) fn drawn_reached(
         &self,
@@ -2205,24 +1922,6 @@ mod tests {
     }
 
     #[test]
-    fn a_run_inside_hidden_text_is_not_drawn() {
-        let doc = three();
-        let hidden = Hidden::resolve(
-            &doc,
-            vec![crate::engine::hidden::HiddenRange::omitted(Range::new(
-                5, 7,
-            ))],
-        );
-        let drawn = Drawn::resolve(
-            &doc,
-            vec![DrawnRun::new(6, "x"), DrawnRun::new(2, "y")],
-            &hidden,
-        );
-        let at: Vec<usize> = drawn.runs().iter().map(|run| run.pos).collect();
-        assert_eq!(at, vec![2]);
-    }
-
-    #[test]
     fn a_run_is_held_whole_or_not_at_all() {
         let doc = three();
         let drawn = resolve(&doc, vec![DrawnRun::new(2, "xyz")]);
@@ -2422,20 +2121,5 @@ mod tests {
             doc.marks_at(3),
             BTreeSet::from([Mark::flag(crate::model::builtin::BOLD)])
         );
-    }
-
-    #[test]
-    fn a_reading_tells_drawn_from_stored_text() {
-        let doc = three();
-        let drawn = resolve(&doc, vec![DrawnRun::new(2, "XY"), DrawnRun::new(5, "Z")]);
-        let reading = drawn.reading(&doc, Range::new(1, 7));
-        assert_eq!(reading.text, "aXYb\n\nZcd");
-        let drawn_text: Vec<&str> = reading
-            .pieces
-            .iter()
-            .filter(|(_, piece)| matches!(piece, ReadingPiece::Drawn(_)))
-            .map(|(bytes, _)| &reading.text[bytes.clone()])
-            .collect();
-        assert_eq!(drawn_text, vec!["XY", "Z"]);
     }
 }

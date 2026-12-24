@@ -27,7 +27,7 @@ use proseframe::view::theme::Theme;
 use proseframe::view::typography::Typography;
 
 use crate::focus::focus;
-use crate::front_end_kit::{self, Driver, Same, Second};
+use crate::front_end_kit::{self, Driver, FieldLink, Same, Second};
 use proseframe::extension::ViewGeometry;
 
 struct Root {
@@ -202,11 +202,25 @@ impl Driver for GpuiDriver<'_> {
     fn open_second(&mut self, second: Second) {
         let opened = self.opened();
         let (doc, attr) = front_end_kit::second(second, &opened.clock);
-        let outer = opened.view();
-        let view = opened.mount(doc);
+        let (outer, outer_doc) = (opened.view(), opened.doc().clone());
+        let view = opened.mount(doc.clone());
         if let Some(attr) = attr {
+            let link = Rc::new(FieldLink::new(&outer_doc, &doc, attr));
+            let inward = link.clone();
             opened.cx.update(|_, cx| {
-                view.update(cx, |field, cx| field.bind_text(&outer, attr, cx));
+                cx.subscribe(&view, move |_, event: &EditorEvent, _| match event {
+                    EditorEvent::Changed => link.sync(&[]),
+                    EditorEvent::ForwardUndo => link.sync(&[Command::Undo]),
+                    EditorEvent::ForwardRedo => link.sync(&[Command::Redo]),
+                    _ => {}
+                })
+                .detach();
+                cx.subscribe(&outer, move |_, event: &EditorEvent, _| {
+                    if matches!(event, EditorEvent::Changed) {
+                        inward.sync(&[]);
+                    }
+                })
+                .detach();
             });
         }
         opened.cx.run_until_parked();
@@ -542,6 +556,7 @@ front_end_kit::cases! {
         a_click_ends_a_composition_and_keeps_what_was_composed,
         matches_take_the_extension_s_color_over_every_other_ink,
         hidden_text_takes_no_room_and_a_placeholder_holds_its_own,
+        a_line_breaks_before_a_placeholders_room_that_says_so,
         tokens_stay_on_their_contents_rows_at_every_width,
         a_room_that_breaks_after_ends_a_row_as_a_space_does_and_never_starts_one,
         an_inline_atom_is_whole_on_one_row_at_every_width,

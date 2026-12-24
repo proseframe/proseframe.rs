@@ -60,8 +60,7 @@ pub trait Plugin: Any {
     /// May `request` happen here? `Err` refuses it: the command answers
     /// [`Outcome::Rejected`] with this reason, a composition does not
     /// open, and [`crate::Document::can`] answers `false`. Every plugin is
-    /// asked before any plugin's [`Self::rewrite`]. It only reads, and a
-    /// toolbar asks it for every button it shows.
+    /// asked before any plugin's [`Self::rewrite`].
     ///
     /// # Errors
     ///
@@ -78,8 +77,7 @@ pub trait Plugin: Any {
     /// Run another command instead of `command`. The first plugin, in the
     /// document's order, that answers `Some` decides, and later plugins
     /// are not asked. [`crate::Document::can`] follows the rewrite: it
-    /// answers for the command this answers. Plugins are not asked about
-    /// the rewritten command again.
+    /// answers for the command this answers.
     fn rewrite(&self, _command: &Command, _doc: &Read<'_>) -> Option<Command> {
         None
     }
@@ -87,24 +85,12 @@ pub trait Plugin: Any {
     /// The request is about to run: note what the plugin needs from the
     /// document as it stands, such as the words about to be replaced.
     /// Asked once every plugin allowed it and the rewrite is settled.
-    ///
-    /// It is asked before the drawn runs the request reaches are stored
-    /// ([`DrawnText::materialize_in`](crate::engine::drawn::DrawnText::materialize_in)),
-    /// and storing one can write past the selection: a run shown in place
-    /// of stored letters and stored with the edit can take out a letter the
-    /// selection did not hold. So the selection's length here is not what
-    /// the request will replace; [`Self::after_edit`] sees what it did.
     fn before_edit(&mut self, _request: &Request<'_>, _doc: &Read<'_>) {}
 
     /// The request ran and applied. Write a follow-up through `edit`: its
     /// writes join the request's Undo entry, so one Undo takes back both,
     /// and it reads the document as the request left it
-    /// ([`Edit::followed`]). Not asked after Undo and Redo, whose step is
-    /// the history's, or after a command that was refused.
-    ///
-    /// Where the request is held to moving (a command whose effect is
-    /// [`crate::engine::Effect::Moves`], or a read-only document), a write here is
-    /// rolled back with the request and the request is refused.
+    /// ([`Edit::followed`]).
     ///
     /// # Errors
     ///
@@ -117,8 +103,7 @@ pub trait Plugin: Any {
     /// The request is over: `outcome` is what it answered, refusals
     /// included. A composition that was canceled, or rolled back, is
     /// [`Outcome::Rejected`] with [`Rejection::Canceled`] or the refusal
-    /// that rolled it back. Not asked when the request failed with an
-    /// error.
+    /// that rolled it back.
     fn finished(&mut self, _request: &Request<'_>, _outcome: &Outcome, _doc: &Read<'_>) {}
 
     /// The payload a copy or a cut is about to hand back, for the plugin to
@@ -236,14 +221,7 @@ impl Editor {
 impl Request<'_> {
     /// Whether the request, run at the selection now, would write to the
     /// document, without running it: what a plugin that holds a command
-    /// to moving asks in [`Plugin::allows`]. A composition and a
-    /// [`crate::engine::Effect::Writes`] command write, and so does a step
-    /// through history; a [`crate::engine::Effect::Moves`] command does
-    /// not. A [`crate::engine::Effect::MovesOrWrites`] command is answered
-    /// for the selection as it stands: Down at the end of a code block
-    /// that ends the document writes a paragraph after it, and at the end
-    /// of one with a block after it moves there. A custom command
-    /// registered as one is taken to write.
+    /// to moving asks in [`Plugin::allows`].
     pub fn would_write(&self, doc: &Read<'_>) -> bool {
         let Request::Command(command) = self else {
             return true;

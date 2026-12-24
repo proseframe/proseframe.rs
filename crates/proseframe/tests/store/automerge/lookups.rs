@@ -1,5 +1,5 @@
 use proseframe::engine::clipboard::ClipboardPayload;
-use proseframe::engine::{Command, Editor, Platform, SurfaceConfig};
+use proseframe::engine::{Command, Editor, Platform, Selection, SurfaceConfig};
 use proseframe::model::{Block, Document, Mark, Range, Schema, builtin};
 use proseframe::store::automerge::{AutomergeStore, LookupPasses, take_lookup_passes};
 
@@ -100,7 +100,10 @@ fn typing_near_the_end_passes(mut doc: Document) -> [LookupPasses; 2] {
     doc.insert(last.end, " and more").unwrap();
     doc.insert(last.start + 4, "l").unwrap();
     doc.insert(last.start + 21, "a").unwrap();
-    let inserts = take_lookup_passes();
+    let inserts = LookupPasses {
+        copies: 0,
+        ..take_lookup_passes()
+    };
     let mut ed = Editor::with_document(doc, SurfaceConfig::rich_text_for(Platform::Mac));
     let end = ed.document().len();
     ed.execute(Command::MoveTo {
@@ -136,5 +139,23 @@ fn typing_near_the_end_of_a_long_document_reads_nothing_from_the_start_of_its_te
             [LookupPasses::default(); 2],
             "{opened}: model inserts, then typing"
         );
+    }
+}
+
+#[test]
+fn typing_over_a_word_copies_no_document_and_searches_for_no_letter() {
+    let mut ed = Editor::with_document(
+        long_formatted(40),
+        SurfaceConfig::rich_text_for(Platform::Mac),
+    );
+    for block in [10, 20] {
+        let word = ed.document().block(block).unwrap().text_range().start + 2;
+        ed.set_selection(Selection::new(word, word + 4)).unwrap();
+        take_lookup_passes();
+        ed.execute(Command::InsertText("calm".into())).unwrap();
+        let LookupPasses {
+            slow_reads, copies, ..
+        } = take_lookup_passes();
+        assert_eq!((slow_reads, copies), (0, 0), "the word in block {block}");
     }
 }

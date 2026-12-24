@@ -8,14 +8,16 @@ use std::rc::Rc;
 use proseframe::adapter::front_end::a11y::{document_position, text_runs};
 use proseframe::document::Feature;
 use proseframe::engine::hidden::{
-    Hidden, HiddenKind, HiddenRange, HiddenText, HideAnnotations, Placeholder,
+    Hidden, HiddenKind, HiddenRange, HiddenText, HideAnnotations, Placeholder, PlaceholderBreaks,
 };
 use proseframe::engine::{Editor, Platform, Selection, SurfaceConfig};
 use proseframe::extension::layout::{Affinity, DocumentLayout};
+use proseframe::extension::shaper::LineFragment;
 use proseframe::model::{
     Annotation, BlockType, Contents, Document, Range, Schema, builtin, testing,
 };
 use proseframe::view::test_host::{Drawn, TestHost};
+use proseframe::view::typography::TextWrap;
 
 fn schema() -> Schema {
     schema_with_annotations(&["filler"])
@@ -418,6 +420,119 @@ fn placeholders_hold_room_and_are_reported_and_read() {
             .any(|d| matches!(d, Drawn::Text { block, .. } if *block >= 2)),
         "{drawn:?}"
     );
+}
+
+fn rows_beside_a_room(
+    (text, wrap): (&str, TextWrap),
+    (room, breaks): (f32, PlaceholderBreaks),
+    width: f32,
+) -> Vec<(String, f32)> {
+    let at = text.find('_').expect("the hidden character");
+    let editor_doc = paragraph(text);
+    let mut editor = Editor::with_document(editor_doc, config());
+    let place = Placeholder::inline(room, "gap").with_breaks(breaks);
+    let hidden = HiddenRange::omitted(at + 1..at + 2).with_placeholder(place);
+    editor.set_hidden_text("gap", Rc::new(Fixed(vec![hidden])));
+    let mut typography = typography();
+    typography.body_wrap = wrap;
+    let mut layout = DocumentLayout::new(typography);
+    layout.set_width(width);
+    layout.set_hiding(Some(editor.hiding().clone()));
+    layout.sync(editor.document());
+    layout.layout_all(editor.document(), &SHAPER);
+    let block = layout.block_layout(0).expect("laid out");
+    let chars: Vec<char> = block.text.chars().collect();
+    let row = |f: &LineFragment| {
+        let text: String = chars[f.char_range.clone()].iter().collect();
+        let after = f.char_range.clone().rfind(|&i| !chars[i].is_whitespace());
+        let end = after.map_or(0, |i| i + 1 - f.char_range.start);
+        (text.trim_end().to_owned(), f.xs[end])
+    };
+    block.fragments.iter().map(row).collect()
+}
+
+type DrawnRow = (&'static str, f32);
+
+#[test]
+fn a_line_breaks_beside_an_inline_placeholders_room_only_where_it_says() {
+    use PlaceholderBreaks::{After, Before, Both, Neither};
+    let short = "the hoses._Okay then";
+    let cases: [(&str, f32, PlaceholderBreaks, f32, &[DrawnRow]); 8] = [
+        (
+            short,
+            40.0,
+            Neither,
+            150.0,
+            &[("the", 30.0), ("hoses._Okay", 140.0), ("then", 40.0)],
+        ),
+        (
+            short,
+            40.0,
+            Before,
+            150.0,
+            &[("the hoses.", 100.0), ("_Okay then", 130.0)],
+        ),
+        (
+            short,
+            40.0,
+            After,
+            150.0,
+            &[("the hoses._", 140.0), ("Okay then", 90.0)],
+        ),
+        (
+            short,
+            40.0,
+            After,
+            130.0,
+            &[("the", 30.0), ("hoses._", 100.0), ("Okay then", 90.0)],
+        ),
+        (
+            short,
+            40.0,
+            Both,
+            130.0,
+            &[("the hoses.", 100.0), ("_Okay then", 130.0)],
+        ),
+        (short, 40.0, Both, 300.0, &[("the hoses._Okay then", 230.0)]),
+        (
+            "hoses._Okay then",
+            40.0,
+            Before,
+            90.0,
+            &[("hoses.", 60.0), ("_Okay", 80.0), ("then", 40.0)],
+        ),
+        (
+            "hoses._Okay then",
+            0.0,
+            Before,
+            90.0,
+            &[("hoses.", 60.0), ("_Okay then", 90.0)],
+        ),
+    ];
+    for (text, room, breaks, width, rows) in cases {
+        let rows: Vec<(String, f32)> = rows.iter().map(|(t, w)| ((*t).to_owned(), *w)).collect();
+        let case = format!("{text:?} {room} {breaks:?} at {width}");
+        assert_eq!(
+            rows_beside_a_room((text, TextWrap::Auto), (room, breaks), width),
+            rows,
+            "{case}"
+        );
+    }
+    for wrap in [TextWrap::Balance, TextWrap::Pretty] {
+        for (breaks, together) in [
+            (Neither, "hoses._Okay"),
+            (Before, "_Okay"),
+            (After, "hoses._"),
+        ] {
+            let text = "one two hoses._Okay then ten";
+            for width in (150..=300).step_by(10) {
+                let rows = rows_beside_a_room((text, wrap), (40.0, breaks), width as f32);
+                let case = format!("{wrap:?} {breaks:?} at {width}: {rows:?}");
+                assert!(rows.iter().any(|(row, _)| row.contains(together)), "{case}");
+                assert!(rows.iter().all(|(_, wide)| *wide <= width as f32), "{case}");
+            }
+        }
+    }
 }
 
 #[test]

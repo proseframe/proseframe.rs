@@ -287,7 +287,7 @@ fn a_container_dragged_up_by_its_grip_lands_at_the_top() {
 }
 
 #[test]
-fn escape_cancels_the_drag_and_the_source_comes_back() {
+fn escape_or_a_release_off_the_page_cancels_and_the_source_comes_back() {
     let (mut host, log) = page(Look::Collapse);
     let before = host.draw();
     press(&mut host, (-16.0, 40.0));
@@ -298,8 +298,6 @@ fn escape_cancels_the_drag_and_the_source_comes_back() {
     host.prepare();
     assert_eq!(log.borrow().canceled, 1);
     assert!(host.gesture().is_none());
-    assert!(host.layout.presentation().is_empty());
-    assert_eq!(texts(&host), ["a", "b", "c one", "c two", "d"]);
     let theme = host.theme();
     let page = |drawn: Vec<Drawn>| -> Vec<Drawn> {
         drawn
@@ -308,16 +306,12 @@ fn escape_cancels_the_drag_and_the_source_comes_back() {
             .collect()
     };
     assert_eq!(page(host.draw()), page(before));
-}
 
-#[test]
-fn a_release_off_the_page_moves_nothing() {
-    let (mut host, log) = page(Look::Collapse);
     press(&mut host, (-16.0, 40.0));
     drag(&mut host, (20.0, 60.0));
     drag(&mut host, (900.0, 60.0));
     release(&mut host, (900.0, 60.0), false);
-    assert_eq!(log.borrow().canceled, 1);
+    assert_eq!(log.borrow().canceled, 2);
     assert!(log.borrow().moved.is_empty());
     assert_eq!(texts(&host), ["a", "b", "c one", "c two", "d"]);
     assert!(host.layout.presentation().is_empty());

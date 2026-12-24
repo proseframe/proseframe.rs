@@ -58,6 +58,20 @@ impl Pattern {
         }
     }
 
+    pub(crate) fn pieces_skipping(
+        self,
+        span: (f32, f32),
+        (top, middle): (f32, f32),
+        thickness: f32,
+        gaps: impl FnOnce((f32, f32)) -> Vec<(f32, f32)>,
+        out: &mut Vec<Piece>,
+    ) {
+        let half = self.half_band(thickness);
+        let spans = spans_between(span, &gaps((middle - half, middle + half)), thickness);
+        out.clear();
+        self.pieces(span, top, thickness, &spans, out);
+    }
+
     pub(crate) fn pieces(
         self,
         (x0, x1): (f32, f32),

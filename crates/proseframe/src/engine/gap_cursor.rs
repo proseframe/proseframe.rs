@@ -12,49 +12,6 @@
 //! function names the one it came from. TipTap's StarterKit installs the
 //! plugin unchanged (`@tiptap/extensions` `Gapcursor`), and no node of
 //! its schema sets `allowGapCursor` (only `Details`, which is not here).
-//!
-//! # Where a gap position lives in the flat model
-//!
-//! The reference's gap cursor is a `ResolvedPos` **between blocks**: a
-//! position whose parent is not a textblock, at some depth of the tree.
-//! Here a block boundary is one position -- the marker of the block after
-//! it, or `len()` after the last block -- and that one number also names
-//! the text caret at the end of the block before (`selection.rs`, "Legal
-//! positions"). The **kind** tells them apart: `Selection::Gap` at a
-//! marker is the gap before that block, `Selection::Text` at the same
-//! number is the caret at the end of the block before. The gap before the
-//! first block is position 0, which no text caret may hold.
-//!
-//! One flat boundary stands for **several** tree positions, one per
-//! depth: between `hr` and `blockquote(hr)` the reference has "after the
-//! rule at the document's level" and "inside the quote before its rule",
-//! and `findGapCursorFrom` visits them in order, so the two are two gaps
-//! that a paragraph typed into lands in different parents. A gap here
-//! therefore carries the **depth** of its tree position beside the
-//! boundary (`positions_at` lists a boundary's positions in the
-//! reference's forward order: after the block before, level by level
-//! outwards to the deepest common ancestor, then inwards to before the
-//! block after). Every position is read on `Tree` as a
-//! `PmPos::Between`: the path of nodes down to the parent, and the
-//! index of the child the position stands before.
-//!
-//! # `closedBefore` / `closedAfter` on the chain model
-//!
-//! Both walk up from the position's depth. At a depth where the position
-//! is at its parent's start (end), the parent counts as closed when it is
-//! `isolating` (a table, a cell), else the walk goes on up; otherwise the
-//! sibling before (after) is followed down its last-child (first-child)
-//! spine: an atom block or an isolating node closes, a textblock does
-//! not. Reaching the document's start (end) closes. The tree's node kinds
-//! are the reference's: a quote and a list item descend, a list descends
-//! to its item, a table and a cell are isolating, a rule or an image
-//! block is an atom (`needsGap`), a textblock has inline content. Then
-//! `valid` asks the parent's `contentMatchAt(index).defaultType`: a
-//! paragraph for the document, a quote, a cell and an item (`paragraph
-//! block*`), so those are the parents that can hold a gap; a list
-//! (`listItem+`) and a table (`table_row+`) cannot. The row level the
-//! tree leaves out is never valid either (`(table_cell |
-//! table_header)*`), so skipping it changes no answer.
 
 use crate::model::tablemap::Axis;
 use crate::model::{Block, Result};
@@ -102,56 +59,29 @@ fn default_is_textblock(parent: &Node) -> bool {
     }
 }
 
-fn closed_before(tree: &Tree, path: &[Node], next: usize) -> bool {
+fn closed(tree: &Tree, path: &[Node], next: usize, forward: bool) -> bool {
+    let near = |node: &Node| if forward { node.end } else { node.start };
     let depth = path.len() - 1;
     for d in (0..=depth).rev() {
         let parent = &path[d];
-        let child_start = if d == depth { next } else { path[d + 1].start };
-        if child_start == parent.start {
+        let edge = if d == depth { next } else { near(&path[d + 1]) };
+        if edge == near(parent) {
             if parent.isolating() {
                 return true;
             }
             continue;
         }
-        let mut before = tree.child_at(d, child_start - 1);
-        let mut before_depth = d + 1;
-        loop {
-            if needs_gap(&before) {
-                return true;
-            }
-            if before.kind == Kind::Textblock {
+        let mut side = tree.child_at(d, if forward { edge } else { edge - 1 });
+        let mut side_depth = d + 1;
+        while !needs_gap(&side) {
+            if side.kind == Kind::Textblock {
                 return false;
             }
-            before = tree.child_at(before_depth, before.end - 1);
-            before_depth += 1;
+            let inner = if forward { side.start } else { side.end - 1 };
+            side = tree.child_at(side_depth, inner);
+            side_depth += 1;
         }
-    }
-    true
-}
-
-fn closed_after(tree: &Tree, path: &[Node], next: usize) -> bool {
-    let depth = path.len() - 1;
-    for d in (0..=depth).rev() {
-        let parent = &path[d];
-        let child_end = if d == depth { next } else { path[d + 1].end };
-        if child_end == parent.end {
-            if parent.isolating() {
-                return true;
-            }
-            continue;
-        }
-        let mut after = tree.child_at(d, child_end);
-        let mut after_depth = d + 1;
-        loop {
-            if needs_gap(&after) {
-                return true;
-            }
-            if after.kind == Kind::Textblock {
-                return false;
-            }
-            after = tree.child_at(after_depth, after.start);
-            after_depth += 1;
-        }
+        return true;
     }
     true
 }
@@ -160,7 +90,7 @@ pub(crate) fn valid(tree: &Tree, pos: &PmPos) -> bool {
     let PmPos::Between { path, next } = pos else {
         return false;
     };
-    if !closed_before(tree, path, *next) || !closed_after(tree, path, *next) {
+    if !closed(tree, path, *next, false) || !closed(tree, path, *next, true) {
         return false;
     }
     default_is_textblock(path.last().expect("a path holds the document"))
@@ -351,18 +281,6 @@ impl Editor {
         end_of_textblock: bool,
     ) -> Option<CommandStep> {
         let forward = direction == Direction::Forward;
-        if let Selection::Text { anchor, head, .. } = self.selection
-            && axis == Axis::Horizontal
-        {
-            let side = if forward {
-                anchor.max(head)
-            } else {
-                anchor.min(head)
-            };
-            if !self.end_of_textblock_horizontal(side, forward) {
-                return None;
-            }
-        }
         let tree = self.tree();
         let (start, must_move) = match self.selection.clone() {
             Selection::Text { anchor, head, .. } => {

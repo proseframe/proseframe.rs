@@ -246,6 +246,86 @@ fn held(store: &dyn Store, obj: &ObjectId, key: &str) -> Option<Scalar> {
     }
 }
 
+pub(super) fn random_op(
+    rng: &mut Lcg,
+    store: &dyn Store,
+    once: Option<(&[Expand; 4], &mut [bool; 4])>,
+    transactions: bool,
+) -> Option<Op> {
+    let len = store.len();
+    let op = match rng.below(if transactions { 26 } else { 21 }) {
+        0..=5 => Op::Insert(1 + rng.below(len), rng.pick(&CHUNKS)),
+        6..=8 if len > 1 => match marker_positions(store).as_slice() {
+            [_, rest @ ..] if !rest.is_empty() && rng.below(2) == 0 => {
+                let at = rest[rng.below(rest.len())] + rng.below(2);
+                let n = 1 + rng.below(3);
+                let pos = at.checked_sub(n).filter(|pos| *pos >= 1)?;
+                Op::Delete(pos, n)
+            }
+            _ => {
+                let pos = 1 + rng.below(len - 1);
+                Op::Delete(pos, 1 + rng.below((len - pos).min(6)))
+            }
+        },
+        9..=10 => Op::Block(1 + rng.below(len), rng.below(3) == 0),
+        11..=14 => {
+            let name = rng.below(NAMES.len());
+            let once =
+                once.filter(|(expand, _)| matches!(expand[name], Expand::None | Expand::Both));
+            if once.as_ref().is_some_and(|(_, marked)| marked[name]) {
+                return None;
+            }
+            let markers = marker_positions(store);
+            let (a, b) = if rng.below(3) == 0 {
+                let m = markers[rng.below(markers.len())];
+                (m.saturating_sub(rng.below(2)), m + 1)
+            } else {
+                (rng.below(len), rng.below(len + 1))
+            };
+            if a == b {
+                return None;
+            }
+            let value = match rng.below(4) {
+                0 if once.is_none() => None,
+                1 => Some(Scalar::Bool(true)),
+                _ => Some(Scalar::from(["x", "y"][rng.below(2)])),
+            };
+            if let Some((_, marked)) = once {
+                marked[name] = true;
+            }
+            Op::Mark(a.min(b)..a.max(b), name, value)
+        }
+        15 => Op::Put(rng.pick(&KEYS), rng.pick(&scalars())),
+        16 => Op::PutObject("sub", [Kind::Map, Kind::List][rng.below(2)]),
+        17 if object(store, &meta(store), "sub", Kind::Map).is_some() => {
+            Op::PutInside(rng.pick(&KEYS), rng.pick(&scalars()))
+        }
+        18 => Op::DeleteKey(rng.pick(&KEYS)),
+        19 => Op::PutAttr(
+            rng.below(markers(store)),
+            rng.pick(&KEYS),
+            rng.pick(&scalars()),
+        ),
+        20 => match rows(store) {
+            Some(rows) if rng.below(4) != 0 => {
+                let n = store.list_ids(&rows).len();
+                if n > 0 && rng.below(3) == 0 {
+                    Op::ListDelete(rng.below(n))
+                } else {
+                    Op::ListInsert(rng.below(n + 1), rng.pick(&scalars()))
+                }
+            }
+            _ => Op::NewList,
+        },
+        21 => Op::Cursor(rng.below(len + 1)),
+        22 => [Op::BeginLog, Op::TakePatches][rng.below(2)].clone(),
+        23..=24 => Op::Commit,
+        25 => Op::Abandon,
+        _ => return None,
+    };
+    Some(op)
+}
+
 fn script(seed: u64, steps: usize) -> Script {
     let mut rng = Lcg::new(seed);
     let expand = [(); 4].map(|_| {
@@ -296,75 +376,8 @@ fn script(seed: u64, steps: usize) -> Script {
                 ops.push(op);
             }
         }
-        let len = mem.len();
-        let op = match rng.below(26) {
-            0..=5 => Op::Insert(1 + rng.below(len), rng.pick(&CHUNKS)),
-            6..=8 if len > 1 => match marker_positions(&mem).as_slice() {
-                [_, rest @ ..] if !rest.is_empty() && rng.below(2) == 0 => {
-                    let at = rest[rng.below(rest.len())] + rng.below(2);
-                    let n = 1 + rng.below(3);
-                    match at.checked_sub(n) {
-                        Some(pos) if pos >= 1 => Op::Delete(pos, n),
-                        _ => continue,
-                    }
-                }
-                _ => {
-                    let pos = 1 + rng.below(len - 1);
-                    Op::Delete(pos, 1 + rng.below((len - pos).min(6)))
-                }
-            },
-            9..=10 => Op::Block(1 + rng.below(len), rng.below(3) == 0),
-            11..=14 => {
-                let name = rng.below(NAMES.len());
-                let once = matches!(expand[name], Expand::None | Expand::Both);
-                if once && marked_once[name] {
-                    continue;
-                }
-                let markers = marker_positions(&mem);
-                let (a, b) = if rng.below(3) == 0 {
-                    let m = markers[rng.below(markers.len())];
-                    (m.saturating_sub(rng.below(2)), m + 1)
-                } else {
-                    (rng.below(len), rng.below(len + 1))
-                };
-                if a == b {
-                    continue;
-                }
-                let value = match rng.below(4) {
-                    0 if !once => None,
-                    1 => Some(Scalar::Bool(true)),
-                    _ => Some(Scalar::from(["x", "y"][rng.below(2)])),
-                };
-                marked_once[name] |= once;
-                Op::Mark(a.min(b)..a.max(b), name, value)
-            }
-            15 => Op::Put(rng.pick(&KEYS), rng.pick(&scalars())),
-            16 => Op::PutObject("sub", [Kind::Map, Kind::List][rng.below(2)]),
-            17 if object(&mem, &meta(&mem), "sub", Kind::Map).is_some() => {
-                Op::PutInside(rng.pick(&KEYS), rng.pick(&scalars()))
-            }
-            18 => Op::DeleteKey(rng.pick(&KEYS)),
-            19 => Op::PutAttr(
-                rng.below(markers(&mem)),
-                rng.pick(&KEYS),
-                rng.pick(&scalars()),
-            ),
-            20 => match rows(&mem) {
-                Some(rows) if rng.below(4) != 0 => {
-                    let n = mem.list_ids(&rows).len();
-                    if n > 0 && rng.below(3) == 0 {
-                        Op::ListDelete(rng.below(n))
-                    } else {
-                        Op::ListInsert(rng.below(n + 1), rng.pick(&scalars()))
-                    }
-                }
-                _ => Op::NewList,
-            },
-            21 => Op::Cursor(rng.below(len + 1)),
-            22 => [Op::BeginLog, Op::TakePatches][rng.below(2)].clone(),
-            23..=24 => Op::Commit,
-            25 => Op::Abandon,
-            _ => continue,
+        let Some(op) = random_op(&mut rng, &mem, Some((&expand, &mut marked_once)), true) else {
+            continue;
         };
         if apply(&mut mem, &expand, &op).is_ok() {
             match op {
@@ -922,8 +935,7 @@ pub fn random_scripts(store: &mut dyn Store, seeds: Range<u64>, steps: usize) {
 /// the neighbor rule of [`Store::mark`] beside deleted elements too, as
 /// the in-memory store does: the text's marks are compared exactly
 /// wherever it is typed, where the contract (case 4) would allow a store
-/// that places text among deleted elements to differ. For an adapter's
-/// own tests, not the shared cases.
+/// that places text among deleted elements to differ.
 pub fn random_scripts_by_the_rule(store: &mut dyn Store, seeds: Range<u64>, steps: usize) {
     run_scripts(store, seeds, steps, true);
 }

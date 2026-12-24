@@ -52,8 +52,6 @@ pub struct AutoscrollStep {
 type Easing = Box<dyn FnMut(AutoscrollStep) -> f32>;
 
 crate::model::pub_for_internals_item! {
-    /// How fast a drag at `y` scrolls a page between `top` and `bottom`, in
-    /// pixels a second: none inside it, faster the further past it.
     pub fn autoscroll_velocity(y: f32, top: f32, bottom: f32, scale: f32) -> f32 {
         let speed = |past: f32| (past + REACH) * SPEED_PER_PIXEL_PAST * scale;
         if y < top {
@@ -67,8 +65,6 @@ crate::model::pub_for_internals_item! {
 }
 
 crate::model::pub_for_internals_item! {
-    /// How fast a drag at `y` scrolls as it nears either edge, in pixels a
-    /// second, rising over the `zone` inside the page.
     pub fn edge_velocity(y: f32, top: f32, bottom: f32, zone: f32, scale: f32) -> f32 {
         let zone = if zone.is_nan() { 0.0 } else { zone.max(0.0) };
         let ramp = if zone == 0.0 { 40.0 } else { zone / 2.0 };

@@ -4,9 +4,9 @@ use crate::view::view_rig::SHAPER;
 use proseframe::adapter::front_end::clipboard::{PastePayload, Pasteboard};
 use proseframe::adapter::front_end::control::Controller;
 use proseframe::adapter::front_end::{Bound, FrontEnd};
+use proseframe::document::{Plugin, PluginKey, Read, Request};
 use proseframe::engine::{
-    Command, Editor, EnginePlugin, Interception, Keystroke, Platform, Rejection, Selection,
-    SurfaceConfig,
+    Command, Editor, Keystroke, Platform, Rejection, Selection, SurfaceConfig,
 };
 use proseframe::extension::layout::DocumentLayout;
 use proseframe::model::{Document, Schema, testing};
@@ -80,14 +80,13 @@ fn failing(text: &str) -> (Rig, failing::Switch) {
 
 struct RefuseEdits;
 
-impl EnginePlugin for RefuseEdits {
-    fn name(&self) -> &str {
-        "refuse-edits"
-    }
-    fn before_command(&mut self, cmd: &Command, _editor: &Editor) -> Interception {
-        match cmd {
-            Command::MoveTo { .. } | Command::Copy | Command::SelectAll => Interception::Pass,
-            _ => Interception::Reject(Rejection::Plugin("locked".into())),
+static REFUSE_EDITS: PluginKey<RefuseEdits> = PluginKey::new("refuse-edits");
+
+impl Plugin for RefuseEdits {
+    fn allows(&self, request: &Request<'_>, _doc: &Read<'_>) -> Result<(), Rejection> {
+        match request {
+            Request::Command(Command::MoveTo { .. } | Command::Copy | Command::SelectAll) => Ok(()),
+            _ => Err(Rejection::Plugin("locked".into())),
         }
     }
 }
@@ -96,7 +95,7 @@ fn refusing(text: &str) -> Rig {
     let mut doc = testing::fresh();
     doc.insert(1, text).unwrap();
     let mut rig = Rig::new(doc);
-    rig.editor.add_plugin(Box::new(RefuseEdits)).unwrap();
+    rig.editor.install(&REFUSE_EDITS, RefuseEdits).unwrap();
     rig
 }
 

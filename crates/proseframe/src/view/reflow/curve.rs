@@ -1,26 +1,12 @@
 use std::fmt;
 use std::rc::Rc;
 
+use crate::view::bezier::cubic_bezier;
+
 /// How one part of the motion gets from its start (0) to its end (1):
 /// what [`ReflowTuning::movement`](super::ReflowTuning::movement) moves
 /// everything by and [`ReflowTuning::fade`](super::ReflowTuning::fade)
 /// fades everything by.
-///
-/// Three kinds:
-///
-/// - **A named curve or a cubic Bézier**, over the part's
-///   [`Span`](super::Span) of the motion's duration
-///   ([`ReflowTuning::duration_ms`](super::ReflowTuning::duration_ms)).
-/// - **A [`Spring`]**, which runs on its own physics: it starts where its
-///   span starts and lasts until it settles, so the motion is as long as
-///   its springs need and `duration_ms` is not used. A movement on a
-///   spring may overshoot its end; a fade on one is clamped to 0..1.
-/// - **Your own function** ([`Curve::custom`]), called with the part's
-///   progress 0..1.
-///
-/// Whatever the curve, the motion starts exactly on the page before the
-/// change and ends exactly on the page after it: a curve's value at 0 is
-/// taken as 0 and at 1 as 1.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Curve {
     /// Constant speed.
@@ -110,10 +96,6 @@ impl Curve {
 
     /// How far along a part on this curve is at its own progress `t`,
     /// clamped to 0..1: exactly 0 at 0 and exactly 1 at 1.
-    ///
-    /// A spring is shown here stretched over 0..1, settled at 1
-    /// ([`Spring::settle_ms`]); in a motion it runs in real time instead
-    /// (see [`Curve`]).
     pub fn at(&self, t: f32) -> f32 {
         let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         if t <= 0.0 {
@@ -161,57 +143,12 @@ impl PartialEq for CustomCurve {
     }
 }
 
-fn cubic_bezier((x1, y1): (f32, f32), (x2, y2): (f32, f32), x: f32) -> f32 {
-    let curve = |a: f32, b: f32, s: f32| {
-        let r = 1.0 - s;
-        3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s
-    };
-    let slope = |a: f32, b: f32, s: f32| {
-        let r = 1.0 - s;
-        3.0 * r * r * a + 6.0 * r * s * (b - a) + 3.0 * s * s * (1.0 - b)
-    };
-    let mut s = x;
-    for _ in 0..8 {
-        let error = curve(x1, x2, s) - x;
-        if error.abs() < 1e-5 {
-            return curve(y1, y2, s);
-        }
-        let d = slope(x1, x2, s);
-        if d.abs() < 1e-6 {
-            break;
-        }
-        s = (s - error / d).clamp(0.0, 1.0);
-    }
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    s = x;
-    for _ in 0..40 {
-        if curve(x1, x2, s) < x {
-            lo = s;
-        } else {
-            hi = s;
-        }
-        s = (lo + hi) / 2.0;
-    }
-    curve(y1, y2, s)
-}
-
 /// The longest a spring is let run, in milliseconds: one with no damping
 /// never settles, and is stopped here.
 pub const MAX_SPRING_MS: f32 = 10_000.0;
 
 /// A damped spring pulling a part of the motion from where it starts to
 /// where it ends: a mass on a spring with a damper, released from rest.
-///
-/// The numbers are the ones CSS and animation libraries use (SwiftUI's
-/// interpolating spring, Framer Motion, react-spring): `stiffness` in
-/// newtons per meter, `damping` in newton-seconds per meter, `mass` in
-/// kilograms, time in seconds. A higher stiffness is a quicker spring, a
-/// higher damping a calmer one; at `damping = 2 √(stiffness × mass)` it
-/// is critically damped and comes to rest without passing its end, below
-/// that it overshoots and swings back ([`Spring::damping_ratio`]).
-///
-/// It settles by itself: when it is within [`Spring::rest`] of its end,
-/// moving no faster than that, it has arrived ([`Spring::settle_ms`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
     /// How hard it pulls toward its end, above 0. 300 by default.
@@ -331,10 +268,6 @@ impl Spring {
     /// How long it takes to settle from rest, in milliseconds: from then
     /// on it stays within [`Spring::rest`] of its end, no faster than
     /// that. At most [`MAX_SPRING_MS`].
-    ///
-    /// Read from the envelope its swings stay inside, which is exact for
-    /// a spring with no overshoot and a little generous for one with
-    /// (it may count the last swing that stays inside the threshold).
     pub fn settle_ms(&self) -> f32 {
         let Physics { omega, zeta, rest } = self.physics();
         let seconds = if (zeta - 1.0).abs() <= 1e-4 {

@@ -13,9 +13,9 @@
 # Groups (steps and groups mix; a step named twice runs once):
 #
 #   static      the steps that compile next to nothing: deps, private-data,
-#               vocabulary, comments, fmt. Each runs its checker's self-test
-#               only when the checker changed since the merge base with
-#               main, or on CI
+#               vocabulary, comments, guide-features, fmt. Each runs its
+#               checker's self-test only when the checker changed since the
+#               merge base with main, or on CI
 #   worker      static, proseframe-tests, doc and clippy
 #   proseframe  the same as worker
 #   release     the published package: gpui-versions, msrv, package
@@ -91,12 +91,12 @@ LINT_TOOLCHAIN="$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)"
 
 AUTOMERGE_CHECKED=(--config 'profile.dev.package.automerge.debug-assertions=true')
 
-STEPS=(deps private-data vocabulary comments features store-conformance test-headless test-gpui gpui-versions doctests doc docs package msrv clippy fmt)
+STEPS=(deps private-data vocabulary comments guide-features features store-conformance test-headless test-gpui gpui-versions doctests doc docs package msrv clippy fmt)
 
 EXTRA_STEPS=(proseframe-tests it-debug-automerge)
 
 GROUP_NAMES=(static worker proseframe release linux linux-lint linux-docs linux-stores)
-GROUP_static="deps private-data vocabulary comments fmt"
+GROUP_static="deps private-data vocabulary comments guide-features fmt"
 GROUP_linux_lint="$GROUP_static clippy features doc package"
 GROUP_linux_docs="docs doctests test-gpui"
 GROUP_linux_stores="test-headless store-conformance"
@@ -259,6 +259,13 @@ step_comments() {
     python3 -I scripts/strip-comments.py --self-test || return 1
   fi
   python3 -I scripts/strip-comments.py --check
+}
+
+step_guide_features() {
+  if self_test_due guide-features scripts/check-guide-features.py; then
+    python3 -I scripts/check-guide-features.py --self-test || return 1
+  fi
+  python3 -I scripts/check-guide-features.py
 }
 
 step_features() {
@@ -481,6 +488,7 @@ for step in "${selected[@]}"; do
     private-data) run_step "$step" step_private_data ;;
     vocabulary) run_step "$step" step_vocabulary ;;
     comments) run_step "$step" step_comments ;;
+    guide-features) run_step "$step" step_guide_features ;;
     features) run_step "$step" step_features ;;
     store-conformance) run_step "$step" step_store_conformance ;;
     test-headless) run_step "$step" step_test_headless ;;

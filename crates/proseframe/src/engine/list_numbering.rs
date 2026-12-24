@@ -9,10 +9,7 @@ use crate::model::{Block, ListMarker, ListNumbering, ListStyle, Result, builtin}
 
 impl Editor {
     pub(crate) fn set_list_numbering(&mut self, numbering: ListNumbering) -> Result<CommandStep> {
-        let targets = match self.decide_list_numbering(numbering) {
-            Ok(targets) => targets,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let targets = decided!(self.decide_list_numbering(numbering));
         self.rewrite_blocks(&targets, |block| numbering.numbered(block))
     }
 
@@ -37,10 +34,7 @@ impl Editor {
     }
 
     pub(crate) fn set_list_marker(&mut self, marker: Option<ListMarker>) -> Result<CommandStep> {
-        let targets = match self.decide_list_marker(marker) {
-            Ok(targets) => targets,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let targets = decided!(self.decide_list_marker(marker));
         self.rewrite_blocks(&targets, |block| {
             let mut next = block.clone();
             match marker {

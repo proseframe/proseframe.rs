@@ -1,11 +1,5 @@
 //! Find and replace on a document, the feature way.
 //!
-//! [`feature`] puts the replace command on every document of a kit. Finding
-//! needs no feature: [`find_all`] and [`find_all_as_read`] read the document
-//! as it stands. [`replace_next_command`] and [`replace_all_command`] read
-//! it too and answer a [`crate::engine::Command`] that [`crate::Document::execute`]
-//! runs; however many matches it replaces, they are one Undo step.
-//!
 //! ```
 //! use proseframe::document::search::{self, ReplaceStep, SearchQuery};
 //! use proseframe::document::{Initial, Kit, Memory, Session};

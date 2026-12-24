@@ -1,11 +1,4 @@
 //! Spans (what the renderer consumes) and the incremental span cache.
-//!
-//! The cache mirrors the store's text as a list of blocks, each
-//! holding its text runs. Local edits mirror themselves into it as they
-//! happen and merges feed it the store's patches (see `patches`); it is
-//! rebuilt from the store's `spans` when a patch is not understood. Every read
-//! API on [`Document`] that returns spans, block positions, text or
-//! instance ranges is served from here.
 
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -14,6 +7,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::model::sums::Sums;
 use crate::store::{MarkSet, ObjectId, Segment, Store};
 
 use crate::model::blocks::{Block, PositionedBlock};
@@ -40,20 +34,6 @@ pub struct TextRun {
     /// sentinel this run is as [`InstanceKind::Atomic`], and the inline
     /// container whose open or close token this run is as
     /// [`InstanceKind::Token`].
-    ///
-    /// One map rather than a set per product concept, because the
-    /// concepts are one shape and a reader that wants all of them —
-    /// a renderer, the clipboard, the golden dump — should not have to
-    /// know which sets exist. The kind is carried rather than looked up
-    /// so nothing downstream of the cache needs the schema.
-    ///
-    /// A published run carries **at most one** atomic or token instance
-    /// and is then *exactly* one [`crate::model::atoms::SENTINEL`]: the
-    /// cache normalizes the runs to the claim `SpanCache::atom_ranges`
-    /// resolved, because a mark boundary does not survive a concurrent
-    /// insert at it and the stored mark may therefore cover the
-    /// neighbors too (`SCHEMA.md` §10c). Range instances are published
-    /// as stored.
     pub instances: BTreeMap<InstanceId, InstanceKind>,
 }
 
@@ -75,9 +55,7 @@ impl TextRun {
 
     /// The inline container this run is a boundary token of, with the
     /// token's role, when it is one. A published run carries at most one
-    /// ([`Self::instances`]). Whether the token pairs with its partner is
-    /// the derived tree's answer ([`crate::model::inline`]), not the
-    /// run's.
+    /// ([`Self::instances`]).
     pub fn token(&self) -> Option<(&InstanceId, TokenRole)> {
         self.instances
             .iter()
@@ -435,7 +413,7 @@ impl<'a> AtomClaims<'a> {
     }
 
     pub(crate) fn base(&self, b: usize) -> usize {
-        self.cache.starts[b] + 1
+        self.cache.block_start(b) + 1
     }
 
     pub(crate) fn block_count(&self) -> usize {
@@ -545,63 +523,34 @@ struct IdIndex {
     map: Option<HashMap<ObjectId, usize>>,
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static BLOCKS_VISITED_BY_ID: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+macro_rules! counters {
+    ($($counter:ident counted by $note:ident),*) => {$(
+        #[cfg(test)]
+        thread_local! {
+            pub(crate) static $counter: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+
+        #[cfg(test)]
+        fn $note(n: usize) {
+            $counter.with(|count| count.set(count.get() + n));
+        }
+
+        #[cfg(not(test))]
+        fn $note(_: usize) {}
+    )*};
 }
 
-#[cfg(test)]
-fn visited_by_id(n: usize) {
-    BLOCKS_VISITED_BY_ID.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn visited_by_id(_: usize) {}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static RUNS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn runs_read(n: usize) {
-    RUNS_READ.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn runs_read(_: usize) {}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static RUNS_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn runs_walked(n: usize) {
-    RUNS_WALKED.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn runs_walked(_: usize) {}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static INSTANCES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn instances_read(n: usize) {
-    INSTANCES_READ.with(|count| count.set(count.get() + n));
-}
-
-#[cfg(not(test))]
-fn instances_read(_: usize) {}
+counters!(
+    BLOCKS_VISITED_BY_ID counted by visited_by_id,
+    RUNS_READ counted by runs_read,
+    RUNS_WALKED counted by runs_walked,
+    INSTANCES_READ counted by instances_read
+);
 
 #[derive(Debug)]
 pub(crate) struct SpanCache {
     blocks: Vec<Arc<CachedBlock>>,
-    starts: Vec<usize>,
+    starts: Sums<usize>,
     by_id: RefCell<IdIndex>,
     counts: RefCell<ClaimCounts>,
     unread_from: Cell<usize>,
@@ -627,9 +576,6 @@ pub(crate) fn shown_exactly(name: &str, value: &crate::store::Scalar, schema: &S
 pub(crate) type InstanceRanges = BTreeMap<InstanceId, (InstanceKind, Range)>;
 
 impl Clone for SpanCache {
-    /// A copy that shares every block with this cache until one of the
-    /// two changes it. Every block's part of the claim is read first, so
-    /// the blocks the two share carry it read and counted in both.
     fn clone(&self) -> SpanCache {
         self.read_unread_blocks();
         SpanCache {
@@ -676,7 +622,7 @@ impl SpanCache {
         }
         let mut cache = SpanCache {
             blocks: blocks.into_iter().map(Arc::new).collect(),
-            starts: Vec::new(),
+            starts: Sums::default(),
             by_id: RefCell::default(),
             counts: RefCell::default(),
             unread_from: Cell::new(0),
@@ -686,7 +632,7 @@ impl SpanCache {
             foreign_marks,
             touches: Touches::default(),
         };
-        cache.recompute_starts(0);
+        cache.sizes_changed_from(0);
         Ok(cache)
     }
 
@@ -709,22 +655,13 @@ impl SpanCache {
                 .all(|(a, b)| a.same_shape(b))
     }
 
-    fn recompute_starts(&mut self, from: usize) {
-        self.starts.truncate(from);
-        let mut pos = if from == 0 {
-            0
-        } else {
-            self.starts[from - 1] + 1 + self.blocks[from - 1].len
-        };
-        for block in &self.blocks[from..] {
-            self.starts.push(pos);
-            pos += 1 + block.len;
-        }
+    fn sizes_changed_from(&mut self, from: usize) {
+        self.starts
+            .replace_from(from, self.blocks[from..].iter().map(|b| 1 + b.len));
     }
 
     pub(crate) fn total_len(&self) -> usize {
-        let last = self.blocks.len() - 1;
-        self.starts[last] + 1 + self.blocks[last].len
+        self.starts.before(self.blocks.len())
     }
 
     pub(crate) fn block_count(&self) -> usize {
@@ -732,27 +669,30 @@ impl SpanCache {
     }
 
     pub(crate) fn is_block_start(&self, pos: usize) -> bool {
-        self.starts.binary_search(&pos).is_ok()
+        pos < self.total_len() && self.block_start(self.block_index_at(pos)) == pos
     }
 
     pub(crate) fn block_start(&self, index: usize) -> usize {
-        self.starts[index]
+        self.starts.before(index)
     }
 
     pub(crate) fn block_index_at(&self, pos: usize) -> usize {
-        self.starts.partition_point(|s| *s <= pos).saturating_sub(1)
+        self.starts.last_starting(|start| start <= pos)
     }
 
     pub(crate) fn block_info(&self, index: usize) -> PositionedBlock {
         let block = self.blocks[index].block.clone();
+        let start = self.block_start(index);
         PositionedBlock {
             index,
-            range: Range::new(
-                self.starts[index],
-                self.starts[index] + 1 + self.blocks[index].len,
-            ),
+            range: Range::new(start, start + 1 + self.blocks[index].len),
             block,
         }
+    }
+
+    pub(crate) fn text_bounds(&self, index: usize) -> (usize, usize) {
+        let start = self.block_start(index) + 1;
+        (start, start + self.blocks[index].len)
     }
 
     pub(crate) fn block_parts(&self, index: usize) -> (&Block, usize) {
@@ -782,7 +722,7 @@ impl SpanCache {
             return None;
         }
         let b = self.block_index_at(pos);
-        Some((b, pos - self.starts[b]))
+        Some((b, pos - self.block_start(b)))
     }
 
     pub(crate) fn spans(&self) -> Vec<Span> {
@@ -981,7 +921,7 @@ impl SpanCache {
     fn resolve_across_blocks(&self) -> Vec<BlockClaims> {
         let mut candidates: BTreeMap<ClaimKey, Vec<usize>> = BTreeMap::new();
         for (b, block) in self.blocks.iter().enumerate() {
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             let memo = block.memo.get().expect("every block's part is read");
             for (key, offs) in &memo.candidates {
                 candidates
@@ -993,7 +933,7 @@ impl SpanCache {
         let mut out: Vec<BlockClaims> = vec![BlockClaims::default(); self.blocks.len()];
         for (pos, key) in resolve_claims(&candidates) {
             let b = self.block_index_at(pos);
-            out[b].by_off.insert(pos - self.starts[b] - 1, key);
+            out[b].by_off.insert(pos - self.block_start(b) - 1, key);
         }
         out
     }
@@ -1187,7 +1127,7 @@ impl SpanCache {
             if !keep(*kind) {
                 continue;
             }
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             let (start, end) = (base + range.start, base + range.end);
             hull = Some(match hull {
                 None => Range::new(start, end),
@@ -1236,7 +1176,7 @@ impl SpanCache {
             return out;
         }
         for (b, block) in self.blocks.iter().enumerate() {
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             out.extend(
                 block
                     .mark_spans()
@@ -1261,7 +1201,7 @@ impl SpanCache {
             .collect();
         let mut out: BTreeMap<InstanceId, Range> = BTreeMap::new();
         for (b, block) in self.blocks.iter().enumerate() {
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             let memo = block
                 .memo
                 .get()
@@ -1375,8 +1315,8 @@ impl SpanCache {
         }
         let end = range.end.min(self.total_len());
         let mut b = self.block_index_at(range.start);
-        while b < self.blocks.len() && self.starts[b] < end {
-            let marker = self.starts[b];
+        while b < self.blocks.len() && self.block_start(b) < end {
+            let marker = self.block_start(b);
             if marker >= range.start {
                 out.push(Piece::Block(b));
             }
@@ -1420,7 +1360,8 @@ impl SpanCache {
         block.runs.insert(i, run);
         block.len += n;
         block.normalize();
-        self.recompute_starts(b + 1);
+        let len = block.len;
+        self.starts.resize(b, 1 + len - n, 1 + len);
         Ok(b)
     }
 
@@ -1490,7 +1431,12 @@ impl SpanCache {
             }
         }
         let first = first.min(b).min(lowest);
-        self.recompute_starts(first + 1);
+        if removed {
+            self.sizes_changed_from(first);
+        } else {
+            let now = 1 + self.blocks[first].len;
+            self.starts.resize(first, now + len, now);
+        }
         Ok((first, removed))
     }
 
@@ -1511,7 +1457,7 @@ impl SpanCache {
                 .push(Arc::new(CachedBlock::empty(Some(id), block)));
             let last = self.blocks.len() - 1;
             self.mark_unread(last);
-            self.recompute_starts(last);
+            self.sizes_changed_from(last);
             return Ok((last - 1, last));
         }
         let (b, off) = self.locate(pos).ok_or(Unsupported)?;
@@ -1519,7 +1465,7 @@ impl SpanCache {
             self.blocks
                 .insert(b, Arc::new(CachedBlock::empty(Some(id), block)));
             self.mark_unread(b);
-            self.recompute_starts(b);
+            self.sizes_changed_from(b);
             Ok((b, b + 1))
         } else {
             let local = off - 1;
@@ -1545,7 +1491,7 @@ impl SpanCache {
                     ends: OnceLock::new(),
                 }),
             );
-            self.recompute_starts(b + 1);
+            self.sizes_changed_from(b);
             Ok((b, b + 1))
         }
     }
@@ -1561,8 +1507,8 @@ impl SpanCache {
         }
         let mut touched: Option<(usize, usize)> = None;
         let mut b = self.block_index_at(range.start);
-        while b < self.blocks.len() && self.starts[b] < range.end {
-            let text_start = self.starts[b] + 1;
+        while b < self.blocks.len() && self.block_start(b) < range.end {
+            let text_start = self.block_start(b) + 1;
             let text_end = text_start + self.blocks[b].len;
             let lo = range.start.max(text_start);
             let hi = range.end.min(text_end);
@@ -1618,7 +1564,6 @@ impl Document {
     ///
     /// The store's error when it cannot be read.
     #[cfg(any(test, feature = "internals"))]
-    #[cfg(any(test, feature = "internals"))]
     pub fn spans_uncached(&self) -> Result<Vec<Span>> {
         Ok(SpanCache::rebuild(self.store.as_ref(), &self.schema)?.spans())
     }
@@ -1630,7 +1575,6 @@ impl Document {
     /// # Errors
     ///
     /// [`ModelError::Invariant`] naming the first difference.
-    #[cfg(any(test, feature = "internals"))]
     #[cfg(any(test, feature = "internals"))]
     pub fn verify_cache(&self) -> Result<()> {
         let fresh = SpanCache::rebuild(self.store.as_ref(), &self.schema)?;
@@ -1645,22 +1589,11 @@ impl Document {
     }
 
     /// The full content with block markers rendered as U+FFFC.
-    ///
-    /// An inline atom's sentinel is *also* U+FFFC ([`crate::model::atoms::SENTINEL`]), so this flat
-    /// form does not tell the two apart. Nothing needs it to: a block marker is asked for with
-    /// [`Contents::is_block`](crate::model::Contents::is_block) and an atom with
-    /// [`Contents::is_atom_at`](crate::model::Contents::is_atom_at), and
-    /// [`Contents::block_text`](crate::model::Contents::block_text) — which is what movement,
-    /// segmentation and the view use — holds a block's text without its marker, so the only U+FFFC
-    /// in it is an atom.
     pub fn text(&self) -> String {
         self.cache.text()
     }
 
     /// The text of a range, block markers rendered as U+FFFC.
-    ///
-    /// Read from the blocks the range touches, so it costs the range,
-    /// not the document.
     pub fn text_range(&self, range: impl Into<Range>) -> String {
         let mut out = String::new();
         for piece in self.cache.slice(range.into()) {

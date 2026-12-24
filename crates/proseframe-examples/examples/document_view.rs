@@ -61,20 +61,14 @@ use std::{env, fs, process};
 
 use std::rc::Rc;
 
-use gpui::{
-    App, Bounds, Context, Entity, Render, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, point, prelude::*, px, size,
-};
+use gpui::{App, Context, Entity, Render, Window, div, point, prelude::*, px};
 use gpui_platform::application;
 use proseframe::adapter::front_end::{FrameStats, a11y};
 use proseframe::document::{Error, Initial, Profile, Read, Session};
 use proseframe::engine::{Command, Placed, SurfaceConfig};
 use proseframe::extension::{BlockInfo, BlockRenderer, Painter, ViewGeometry};
 use proseframe::gpui::EditorView;
-use proseframe::model::{
-    Block, BlockType, Fragment, FragmentAtom, FragmentBuilder, Mark, MarkSpec, Payload, Place,
-    Schema, builtin,
-};
+use proseframe::model::{BlockType, Fragment, Place, Schema};
 use proseframe::view::fonts::typography_for;
 use proseframe::view::{Rect, Theme};
 use proseframe::{Automerge, Document, Memory};
@@ -129,7 +123,9 @@ fn main() {
     let document = if tables {
         Doc::create(memory, Schema::builtin(), tables_document())
     } else if marks {
-        Doc::create(memory, marks_schema(), marks_document())
+        let sample =
+            proseframe_cosmic::documents::sample(proseframe_cosmic::documents::marks_document());
+        Doc::create(memory, sample.schema, sample.content)
     } else {
         let bytes = fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
         let opened = Document::open(
@@ -182,26 +178,11 @@ fn main() {
         if typography.is_none() {
             println!("fonts: the window's (EditorView::new); --noto for the repository's Noto");
         }
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-
-        let bounds = Bounds {
-            origin: point(px(120.0), px(80.0)),
-            size: size(px(860.0), px(960.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("document".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
+        proseframe_examples::open(
+            cx,
+            "document",
+            (120.0, 80.0),
+            (860.0, 960.0),
             move |window, cx| {
                 println!("window appearance: {:?}", window.appearance());
                 let view = cx.new(|cx| {
@@ -243,9 +224,7 @@ fn main() {
                     }),
                 })
             },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
+        );
     });
 }
 
@@ -814,186 +793,6 @@ impl BlockRenderer for FramedCodeBlock {
             1.0,
             theme.quote_bar,
         );
-    }
-}
-
-// ----- `--marks`: a document carrying every mark -----
-
-/// The built-in schema, and the atomic `mention` mark the inline atoms
-/// of `--marks` are.
-fn marks_schema() -> Schema {
-    let mut schema = Schema::builtin();
-    schema.add_mark(MarkSpec::flag("mention").atomic()).unwrap();
-    schema
-}
-
-/// A document with one block per mark the engine can apply, plus a code
-/// block, two inline atoms and the two block atoms, to look at how each
-/// one draws.
-fn marks_document() -> Fragment {
-    let link = Mark::with_attr(builtin::LINK, "href", "https://example.com");
-    let plain: &[Mark] = &[];
-    Fragment::build(|f| {
-        block(f, BlockType::Heading { level: 1 }, &[("Every mark", plain)]);
-        block(
-            f,
-            BlockType::Paragraph,
-            &[
-                ("This paragraph is plain, this is ", plain),
-                ("bold", &[Mark::flag(builtin::BOLD)]),
-                (", this is ", plain),
-                ("italic", &[Mark::flag(builtin::ITALIC)]),
-                (", this is ", plain),
-                (
-                    "bold italic",
-                    &[Mark::flag(builtin::BOLD), Mark::flag(builtin::ITALIC)],
-                ),
-                (", this is ", plain),
-                ("underlined", &[Mark::flag(builtin::UNDERLINE)]),
-                (", this is ", plain),
-                ("struck through", &[Mark::flag(builtin::STRIKETHROUGH)]),
-                (", this is ", plain),
-                ("inline code", &[Mark::flag(builtin::CODE)]),
-                (", and this is ", plain),
-                ("a link", std::slice::from_ref(&link)),
-                (".", plain),
-            ],
-        );
-        block(
-            f,
-            BlockType::Paragraph,
-            &[
-                ("Marks combine: ", plain),
-                (
-                    "bold code",
-                    &[Mark::flag(builtin::BOLD), Mark::flag(builtin::CODE)],
-                ),
-                (", ", plain),
-                (
-                    "an underlined struck link",
-                    &[
-                        link.clone(),
-                        Mark::flag(builtin::UNDERLINE),
-                        Mark::flag(builtin::STRIKETHROUGH),
-                    ],
-                ),
-                (
-                    ", and a code run long enough to wrap across the end of a row so the quad behind it is drawn once per row",
-                    &[Mark::flag(builtin::CODE)],
-                ),
-                (".", plain),
-            ],
-        );
-        block(
-            f,
-            BlockType::bullet(0),
-            &[
-                ("A bullet with ", plain),
-                ("code", &[Mark::flag(builtin::CODE)]),
-                (" and ", plain),
-                ("a link", std::slice::from_ref(&link)),
-                (".", plain),
-            ],
-        );
-        block(
-            f,
-            BlockType::Blockquote,
-            &[
-                ("A quotation with ", plain),
-                ("emphasis", &[Mark::flag(builtin::ITALIC)]),
-                (" and ", plain),
-                ("code", &[Mark::flag(builtin::CODE)]),
-                (".", plain),
-            ],
-        );
-        block(
-            f,
-            BlockType::CodeBlock,
-            &[(
-                "fn main() {\n    println!(\"the whole block is monospace\");\n}",
-                plain,
-            )],
-        );
-        block(
-            f,
-            BlockType::Paragraph,
-            &[("A paragraph after the code block, to show the gap.", plain)],
-        );
-        // Inline atoms: one in the middle of a line, one at the end, and one
-        // inside bold text, so the chip can be seen against each. Each `~`
-        // is the next atom.
-        block_with_atoms(
-            f,
-            &[
-                ("Inline atoms: ", plain),
-                ("the survey", &[Mark::flag(builtin::BOLD)]),
-                (" ~", plain),
-                (
-                    " walked this length, which ~ also did. \
-              And one at the end: ~",
-                    plain,
-                ),
-            ],
-            &[
-                ("mention", "the surveyor"),
-                ("mention", "@kim"),
-                ("mention", "the north ridge"),
-            ],
-        );
-        // A hard break *beside* an atom. Such a block is shaped one
-        // paragraph line at a time and from a substituted string at once, so
-        // a glyph after the break needs the paint line's offset and the atom
-        // map applied in that order rather than added together. The round
-        // trip below counts a byte index that starts no character of its row
-        // as a mismatch.
-        block_with_atoms(
-            f,
-            &[(
-                "A break beside an atom: ~ sits before the break,\nand this line comes after it.",
-                plain,
-            )],
-            &[("mention", "the parish survey")],
-        );
-
-        // The two block atoms.
-        f.block(Block::new(builtin::HORIZONTAL_RULE));
-        f.block(
-            Block::new(builtin::IMAGE)
-                .with_attr("src", "cat.png")
-                .with_attr("alt", "a placeholder image")
-                .with_attr("height", 120_i64),
-        );
-        f.paragraph().text("A paragraph after the block atoms.");
-    })
-}
-
-/// Add a paragraph of `parts` (text with the marks on it), with each `~`
-/// marker in it the inline atom of the same rank in `atoms`.
-fn block_with_atoms(f: &mut FragmentBuilder, parts: &[(&str, &[Mark])], atoms: &[(&str, &str)]) {
-    let runs = f.paragraph();
-    let mut placed = 0;
-    for (part, marks) in parts {
-        let mut pieces = part.split('~');
-        if let Some(first) = pieces.next() {
-            runs.marked(first, marks);
-        }
-        for piece in pieces {
-            let (family, label) = atoms[placed.min(atoms.len() - 1)];
-            placed += 1;
-            runs.atom(FragmentAtom::new(
-                family,
-                Payload::new().with("text", label),
-            ));
-            runs.marked(piece, marks);
-        }
-    }
-}
-
-/// Add a block of `kind` holding `parts`, each with its marks.
-fn block(f: &mut FragmentBuilder, kind: BlockType, parts: &[(&str, &[Mark])]) {
-    let runs = f.block(kind);
-    for (part, marks) in parts {
-        runs.marked(part, marks);
     }
 }
 

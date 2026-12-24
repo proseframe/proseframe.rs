@@ -1,18 +1,4 @@
 //! The Automerge adapter for the document store socket.
-//!
-//! [`AutomergeStore`] implements [`crate::store::Store`] over an
-//! [`automerge::AutoCommit`] whose text is counted in Unicode code
-//! points, so a position on the socket's ruler is a position in
-//! Automerge's text. Block markers are the map objects Automerge's
-//! `split_block` inserts into the text, one position each; the sequence
-//! is the one text object under the root (a document built by the model
-//! keeps it at `content`).
-//!
-//! Everything the socket speaks is translated at this edge: identities
-//! are Automerge's own `ctr@actor` strings, values are the socket's
-//! `Scalar`/`Value`, patches are the socket's `Patch`. See `convert.rs`
-//! and `patches.rs` for the exact mapping, and `seek.rs` for how an
-//! element is found by its id.
 
 #![forbid(unsafe_code)]
 
@@ -45,6 +31,7 @@ use automerge::{
     OnPartialLoad, ROOT, ReadDoc, ScalarValue, TextEncoding,
 };
 
+use crate::store::common;
 use crate::store::read::MAX_NESTING;
 use convert::{element_id, entry, exid, object_id};
 
@@ -60,12 +47,19 @@ pub struct AutomergeStore {
     logging: bool,
     made: seek::Made,
     places: seek::Places,
-    undo_point: Option<Box<AutoCommit>>,
+    undo_point: Option<UndoPoint>,
     actor_wrote: Option<bool>,
     context: Option<ChangeContext>,
     waiting: Vec<Waiting>,
     received: u64,
     took_in: bool,
+    marks_cleared: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone)]
+enum UndoPoint {
+    Copy(Box<AutoCommit>),
+    Heads(Vec<ChangeHash>),
 }
 
 #[derive(Debug, Clone)]
@@ -113,11 +107,7 @@ fn nested_too_deep(doc: &AutoCommit) -> bool {
 
 /// The heads a [`Version`] of this store stands for: its bytes are the
 /// heads' hashes, 32 bytes each, in the order Automerge reports them.
-/// `None` for bytes that are not that shape. For a host that keeps the
-/// document's changes somewhere else too and asks it, in Automerge's
-/// terms, what a document on this store lacks
-/// ([`crate::store::Store::version`], then the other side's
-/// `get_changes`).
+/// `None` for bytes that are not that shape.
 pub fn heads_of_version(version: &Version) -> Option<Vec<ChangeHash>> {
     let bytes = version.as_bytes();
     if !bytes.len().is_multiple_of(32) {
@@ -142,28 +132,6 @@ fn version_of_heads(heads: &[ChangeHash]) -> Version {
 /// this crate finds elements by id with Automerge's fast lookups, as a
 /// release build does. Off by default.
 ///
-/// Automerge 0.12, compiled with debug assertions, checks its fast lookup
-/// of an element against a slow one and panics when they disagree, which
-/// they do for an element deleted with nothing visible after it. So by
-/// default a debug build of this crate takes it that Automerge has them
-/// too (Cargo's dev profile gives them to every package) and reads
-/// positions and block paths through Automerge's slow lookups only: one
-/// walk of the text for each cursor an undo or a merge resolves, about
-/// what Automerge's own check costs in such a build.
-///
-/// Turn it on when Automerge is compiled with debug assertions off while
-/// this crate has them, as in a workspace whose manifest says
-///
-/// ```toml
-/// [profile.dev.package.automerge]
-/// debug-assertions = false
-/// ```
-///
-/// There the slow lookups are pure cost. The setting is process-wide,
-/// because it states how the binary was compiled: set it once at startup,
-/// before opening a document. It does not affect release builds, which
-/// use the fast lookups either way.
-///
 /// # Panics
 ///
 /// This function does not panic. Set wrongly, where Automerge does have
@@ -174,37 +142,27 @@ pub fn set_built_without_debug_assertions(on: bool) {
     seek::set_automerge_unchecked(on);
 }
 
-/// What this thread's lookups by id cost since the last
-/// [`take_lookup_passes`]: each count is a pass over the whole document,
-/// so a test holds them to the size of an edit rather than timing it.
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LookupPasses {
-    /// Walks of the text for the index of a block marker.
     pub walks: usize,
-    /// Reads scoped to a clock, each Automerge's slow path: a walk of
-    /// the text inside Automerge.
     pub slow_reads: usize,
-    /// Changes read to see what an op made, each a scan of the
-    /// document's ops inside Automerge.
     pub changes_read: usize,
-    /// Reads of the marks on one element, each a walk of the text
-    /// inside Automerge from its start.
     pub marks_read: usize,
+    pub copies: usize,
 }
 
-/// This thread's [`LookupPasses`] since the last call, each count set
-/// back to zero.
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 pub fn take_lookup_passes() -> LookupPasses {
-    let [walks, slow_reads, changes_read, marks_read] = seek::take_passes();
+    let [walks, slow_reads, changes_read, marks_read, copies] = seek::take_passes();
     LookupPasses {
         walks,
         slow_reads,
         changes_read,
         marks_read,
+        copies,
     }
 }
 
@@ -224,15 +182,6 @@ impl AutomergeStore {
     /// A document saved with [`PersistentStore::save`] (Automerge's binary format),
     /// read with code point text encoding. Bytes that are not one are
     /// [`StoreError::InvalidData`].
-    ///
-    /// Automerge checks each chunk's checksum, so damaged bytes are
-    /// refused; but crafted bytes with a valid checksum can make Automerge
-    /// 0.12 (and its column decoder, hexane) panic while loading rather
-    /// than answer an error. Such a panic is caught here and answered as
-    /// `InvalidData`; nothing of the half-read document is kept. That
-    /// stops a hostile file or peer from taking an app down only where a
-    /// panic unwinds: an app built with `panic = "abort"` still aborts,
-    /// and the panic hook still reports the panic before it is caught.
     ///
     /// # Errors
     ///
@@ -258,11 +207,17 @@ impl AutomergeStore {
     /// (`TextEncoding::UnicodeCodePoint`), or positions will not be the
     /// socket's.
     pub fn from_autocommit(doc: AutoCommit) -> AutomergeStore {
-        let mut store = AutomergeStore {
+        let mut store = AutomergeStore::around(doc, None, seek::Made::default());
+        store.refresh_seq();
+        store
+    }
+
+    fn around(doc: AutoCommit, seq: Option<ExId>, made: seek::Made) -> AutomergeStore {
+        AutomergeStore {
             doc,
-            seq: None,
+            seq,
             logging: false,
-            made: seek::Made::default(),
+            made,
             places: seek::Places::default(),
             undo_point: None,
             actor_wrote: None,
@@ -270,9 +225,8 @@ impl AutomergeStore {
             waiting: Vec::new(),
             received: 0,
             took_in: false,
-        };
-        store.refresh_seq();
-        store
+            marks_cleared: BTreeSet::new(),
+        }
     }
 
     /// The Automerge document inside, for what the store socket does not
@@ -285,17 +239,7 @@ impl AutomergeStore {
 
     /// Mutable access to the document inside, for the same purposes:
     /// Automerge's sync protocol receives a peer's sync message through
-    /// it. A caller that changes the root's keys through it must not rely
-    /// on the store noticing a new sequence; one that writes through it
-    /// mid-transaction leaves an `abandon` only what Automerge's own
-    /// rollback takes back.
-    ///
-    /// On Automerge 0.12.0, a replica whose actor has made no change yet
-    /// must not commit with nothing pending, or roll back, through it:
-    /// either leaves Automerge's mark index renumbered, and a mark a
-    /// teammate makes later can then be read under another mark's name
-    /// until the document is loaded again. The store's own commits and
-    /// `abandon` avoid both.
+    /// it.
     pub fn as_autocommit_mut(&mut self) -> &mut AutoCommit {
         self.undo_point = None;
         self.actor_wrote = None;
@@ -363,25 +307,35 @@ impl AutomergeStore {
         cursor: &Cursor,
         live: impl FnOnce() -> Vec<ElementId>,
     ) -> Result<usize> {
-        let (element, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(len),
-            Cursor::At(element, side) => (element, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let wanted = element;
-        let (element, c) = convert::am_cursor(element, side)?;
-        let mut seek = seek::Seek::new(&self.doc, &self.made, &self.places);
-        if !seek::through_probe() && self.doc.hash_for_opid(&element).is_none() {
-            if let Some(at) = live().iter().position(|id| id == wanted) {
-                return Ok(at);
-            }
-            return seek
-                .position_of_unsaved(id, &element, &c, side == Side::Before, len)
-                .ok_or_else(invalid);
-        }
-        seek.position(id, &element, &c, side == Side::Before, len)
-            .ok_or_else(invalid)
+        common::resolve(
+            cursor,
+            || len,
+            |wanted, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let (element, c) = convert::am_cursor(wanted, side)?;
+                let mut seek = seek::Seek::new(&self.doc, &self.made, &self.places);
+                if !seek::through_probe() && self.doc.hash_for_opid(&element).is_none() {
+                    if let Some(at) = live().iter().position(|id| id == wanted) {
+                        return Ok(at);
+                    }
+                    return seek
+                        .position_of_unsaved(id, &element, &c, side == Side::Before, len)
+                        .ok_or_else(invalid);
+                }
+                seek.position(id, &element, &c, side == Side::Before, len)
+                    .ok_or_else(invalid)
+            },
+        )
+    }
+
+    fn ids_in(&self, obj: &ExId, range: Range<usize>) -> Vec<ElementId> {
+        let end = range.end.min(self.doc.length(obj));
+        (range.start.min(end)..end)
+            .map_while(|i| match self.doc.get(obj, i) {
+                Ok(Some((_, id))) => Some(element_id(&id)),
+                _ => None,
+            })
+            .collect()
     }
 
     fn field_object(&self, obj: &ObjectId) -> Result<ExId> {
@@ -411,28 +365,44 @@ impl AutomergeStore {
     }
 
     fn before_write(&mut self) {
-        if self.undo_point.is_some() || self.doc.pending_ops() > 0 {
+        if self.undo_point.is_some() {
             return;
         }
+        self.close_stamped();
         let wrote = match self.actor_wrote {
             Some(wrote) => wrote,
             None => *self
                 .actor_wrote
                 .insert(self.doc.get_last_local_change().is_some()),
         };
-        if !wrote {
-            self.undo_point = Some(Box::new(self.doc.clone()));
-        }
+        self.undo_point = Some(if wrote && !self.waiting() {
+            UndoPoint::Heads(self.doc.get_heads())
+        } else {
+            seek::copied();
+            UndoPoint::Copy(Box::new(self.doc.clone()))
+        });
     }
 
     fn am(e: automerge::AutomergeError) -> StoreError {
         StoreError::Invariant(format!("automerge refused: {e}"))
     }
 
-    fn keep_undo_point(&mut self) {
-        if self.undo_point.is_none() && self.doc.pending_ops() > 0 {
-            self.undo_point = Some(Box::new(self.doc.clone()));
-        }
+    fn return_to(&mut self, point: UndoPoint) {
+        let doc = match point {
+            UndoPoint::Copy(doc) => *doc,
+            UndoPoint::Heads(heads) if heads == self.doc.get_heads() => return,
+            UndoPoint::Heads(heads) => {
+                let mut doc = self
+                    .doc
+                    .fork_at(&heads)
+                    .expect("the document still holds the changes the edit began with");
+                doc.set_author(self.doc.get_author().cloned());
+                doc.set_actor(self.doc.get_actor().clone());
+                doc
+            }
+        };
+        self.doc = doc;
+        self.actor_wrote = None;
     }
 
     fn shares_history_with(&self, other: &AutomergeStore) -> bool {
@@ -487,16 +457,10 @@ impl Store for AutomergeStore {
         if range.start >= end {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(end - range.start);
         if end - range.start <= SCAN_THRESHOLD {
-            for i in range.start..end {
-                match self.doc.get(seq, i) {
-                    Ok(Some((_, id))) => out.push(element_id(&id)),
-                    _ => break,
-                }
-            }
-            return out;
+            return self.ids_in(seq, range.start..end);
         }
+        let mut out = Vec::with_capacity(end - range.start);
         let mut index = 0;
         for (value, id) in self.doc.values(seq) {
             if is_mark_op(&value) {
@@ -514,9 +478,7 @@ impl Store for AutomergeStore {
     }
 
     fn insert_text(&mut self, pos: usize, text: &str) -> Result<Vec<ElementId>> {
-        if pos > self.len() {
-            return Err(StoreError::InvalidPosition(pos));
-        }
+        common::check_position(pos, self.len())?;
         let n = text.chars().count();
         if n == 0 {
             return Ok(Vec::new());
@@ -528,9 +490,7 @@ impl Store for AutomergeStore {
     }
 
     fn delete(&mut self, pos: usize, len: usize) -> Result<()> {
-        if pos.checked_add(len).is_none_or(|end| end > self.len()) {
-            return Err(StoreError::InvalidRange(pos..pos.saturating_add(len)));
-        }
+        common::check_span(pos, len, self.len())?;
         if len == 0 {
             return Ok(());
         }
@@ -546,9 +506,7 @@ impl Store for AutomergeStore {
         pos: usize,
         map: &Map,
     ) -> Result<(ObjectId, Vec<(String, ObjectId)>)> {
-        if pos > self.len() {
-            return Err(StoreError::InvalidPosition(pos));
-        }
+        common::check_position(pos, self.len())?;
         crate::store::read::check_marker_depth(map)?;
         let seq = self.seq()?.clone();
         self.before_write();
@@ -646,9 +604,7 @@ impl Store for AutomergeStore {
         value: Option<Scalar>,
         expand: Expand,
     ) -> Result<()> {
-        if range.start > range.end || range.end > self.len() {
-            return Err(StoreError::InvalidRange(range));
-        }
+        common::check_range(&range, self.len())?;
         if range.is_empty() {
             return Ok(());
         }
@@ -740,19 +696,7 @@ impl Store for AutomergeStore {
 
     fn put_object(&mut self, obj: &ObjectId, key: &str, kind: Kind) -> Result<ObjectId> {
         let id = self.map_object(obj)?;
-        if kind != Kind::Text {
-            crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        }
-        if kind == Kind::Text && id != ROOT {
-            return Err(StoreError::Unsupported(
-                "a text sequence under a map other than the root",
-            ));
-        }
-        if kind == Kind::Text && self.seq.is_some() {
-            return Err(StoreError::Unsupported(
-                "a second text sequence; a document has one",
-            ));
-        }
+        common::check_put_object(self, obj, kind, self.seq.is_some())?;
         self.before_write();
         let new = self
             .doc
@@ -826,7 +770,10 @@ impl Store for AutomergeStore {
             }
             return self.text_object_read(obj).map(Value::Text);
         }
-        let value = self.doc.hydrate(&id, None).map_err(Self::am)?;
+        let read = std::panic::AssertUnwindSafe(|| self.doc.hydrate(&id, None));
+        let value = std::panic::catch_unwind(read)
+            .map_err(|_| StoreError::InvalidData("an object Automerge panicked reading".into()))?
+            .map_err(Self::am)?;
         convert::value(&value)
     }
 
@@ -848,14 +795,11 @@ impl Store for AutomergeStore {
     }
 
     fn list_insert_object(&mut self, obj: &ObjectId, index: usize, kind: Kind) -> Result<ObjectId> {
-        if kind == Kind::Text {
-            return Err(StoreError::Unsupported("a text in a list"));
-        }
         let id = self.list_object(obj)?;
         if index > self.doc.length(&id) {
             return Err(StoreError::InvalidIndex(index));
         }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
+        common::check_list_object(self, obj, kind)?;
         self.before_write();
         let new = self
             .doc
@@ -865,25 +809,15 @@ impl Store for AutomergeStore {
     }
 
     fn list_ids(&self, obj: &ObjectId) -> Vec<ElementId> {
-        let Ok(id) = self.list_object(obj) else {
-            return Vec::new();
-        };
-        (0..self.doc.length(&id))
-            .map_while(|i| match self.doc.get(&id, i) {
-                Ok(Some((_, vid))) => Some(element_id(&vid)),
-                _ => None,
-            })
-            .collect()
+        match self.list_object(obj) {
+            Ok(id) => self.ids_in(&id, 0..usize::MAX),
+            Err(_) => Vec::new(),
+        }
     }
 
     fn text_object_create(&mut self, obj: &ObjectId, key: &str) -> Result<ObjectId> {
         let id = self.map_object(obj)?;
-        if id == ROOT {
-            return Err(StoreError::Unsupported(
-                "a field text at a key of the root, where the sequence goes",
-            ));
-        }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
+        common::check_field_text(self, obj)?;
         self.before_write();
         let new = self
             .doc
@@ -905,10 +839,7 @@ impl Store for AutomergeStore {
         insert: &str,
     ) -> Result<Vec<ElementId>> {
         let id = self.field_object(text)?;
-        let len = self.doc.length(&id);
-        if at.checked_add(delete).is_none_or(|end| end > len) {
-            return Err(StoreError::InvalidRange(at..at.saturating_add(delete)));
-        }
+        common::check_span(at, delete, self.doc.length(&id))?;
         if delete == 0 && insert.is_empty() {
             return Ok(Vec::new());
         }
@@ -921,16 +852,10 @@ impl Store for AutomergeStore {
     }
 
     fn text_object_ids(&self, text: &ObjectId, range: Range<usize>) -> Vec<ElementId> {
-        let Ok(id) = self.field_object(text) else {
-            return Vec::new();
-        };
-        let end = range.end.min(self.doc.length(&id));
-        (range.start.min(end)..end)
-            .map_while(|i| match self.doc.get(&id, i) {
-                Ok(Some((_, vid))) => Some(element_id(&vid)),
-                _ => None,
-            })
-            .collect()
+        match self.field_object(text) {
+            Ok(id) => self.ids_in(&id, range),
+            Err(_) => Vec::new(),
+        }
     }
 
     fn text_object_position(&self, text: &ObjectId, cursor: &Cursor) -> Result<usize> {
@@ -943,22 +868,6 @@ impl Store for AutomergeStore {
         let id = self.list_object(obj)?;
         let len = self.doc.length(&id);
         self.object_position(&id, len, cursor, || self.list_ids(obj))
-    }
-
-    fn cursor_at(&self, pos: usize, side: Side) -> Result<Cursor> {
-        let len = self.len();
-        if pos > len {
-            return Err(StoreError::InvalidPosition(pos));
-        }
-        if let Some(seq) = &self.seq
-            && let Ok(Some((_, id))) = self.doc.get(seq, pos)
-        {
-            return Ok(Cursor::At(element_id(&id), side));
-        }
-        if pos == len {
-            return Ok(Cursor::End);
-        }
-        Err(StoreError::InvalidPosition(pos))
     }
 
     fn cursor_at_version(&self, pos: usize, side: Side, version: &Version) -> Result<Cursor> {
@@ -987,17 +896,18 @@ impl Store for AutomergeStore {
     }
 
     fn position(&self, cursor: &Cursor) -> Result<usize> {
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(self.len()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let (element, c) = convert::am_cursor(id, side)?;
-        let seq = self.seq.as_ref().ok_or_else(invalid)?;
-        seek::Seek::new(&self.doc, &self.made, &self.places)
-            .position(seq, &element, &c, side == Side::Before, self.len())
-            .ok_or_else(invalid)
+        common::resolve(
+            cursor,
+            || self.len(),
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let (element, c) = convert::am_cursor(id, side)?;
+                let seq = self.seq.as_ref().ok_or_else(invalid)?;
+                seek::Seek::new(&self.doc, &self.made, &self.places)
+                    .position(seq, &element, &c, side == Side::Before, self.len())
+                    .ok_or_else(invalid)
+            },
+        )
     }
 
     fn position_at_version(&self, cursor: &Cursor, version: &Version) -> Result<usize> {
@@ -1006,17 +916,18 @@ impl Store for AutomergeStore {
             Some(seq) => self.doc.length_at(seq, &heads),
             None => 0,
         };
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(len_then),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let (element, c) = convert::am_cursor(id, side)?;
-        let seq = self.seq.as_ref().ok_or_else(invalid)?;
-        seek::Seek::new(&self.doc, &self.made, &self.places)
-            .position_at(seq, &element, &c, &heads, len_then)
-            .ok_or_else(invalid)
+        common::resolve(
+            cursor,
+            || len_then,
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let (element, c) = convert::am_cursor(id, side)?;
+                let seq = self.seq.as_ref().ok_or_else(invalid)?;
+                seek::Seek::new(&self.doc, &self.made, &self.places)
+                    .position_at(seq, &element, &c, &heads, len_then)
+                    .ok_or_else(invalid)
+            },
+        )
     }
 
     fn version(&mut self) -> Version {
@@ -1050,11 +961,10 @@ impl Store for AutomergeStore {
     }
 
     fn abandon(&mut self) -> Vec<Replaced> {
-        if let Some(point) = self.undo_point.take() {
-            self.doc = *point;
-            self.actor_wrote = None;
-        }
         self.doc.rollback();
+        if let Some(point) = self.undo_point.take() {
+            self.return_to(point);
+        }
         self.doc.reset_diff_cursor();
         self.logging = false;
         self.refresh_seq();
@@ -1065,18 +975,17 @@ impl Store for AutomergeStore {
         if self.logging {
             return;
         }
-        self.keep_undo_point();
         self.close_stamped();
         self.doc.update_diff_cursor();
         self.logging = true;
         self.took_in = false;
+        self.marks_cleared.clear();
     }
 
     fn take_patches(&mut self) -> Vec<Patch> {
         if !self.logging {
             return Vec::new();
         }
-        self.keep_undo_point();
         self.close_stamped();
         let since = std::mem::take(&mut self.took_in).then(|| self.doc.diff_cursor());
         let patches = self.doc.diff_incremental();
@@ -1106,17 +1015,9 @@ impl Store for AutomergeStore {
         }
         doc.set_actor(ActorId::random());
         Box::new(AutomergeStore {
-            doc,
-            seq: self.seq.clone(),
             logging: self.logging,
-            made: self.made.clone(),
-            places: seek::Places::default(),
-            undo_point: None,
-            actor_wrote: None,
-            context: None,
-            waiting: Vec::new(),
-            received: 0,
             took_in: self.took_in,
+            ..AutomergeStore::around(doc, self.seq.clone(), self.made.clone())
         })
     }
 
@@ -1154,8 +1055,6 @@ impl PersistentStore for AutomergeStore {
         Ok(bytes)
     }
 
-    /// Automerge's `save_after` the heads `version` names: each change
-    /// since, as Automerge's change chunks.
     fn save_since(&mut self, version: &Version) -> Result<Vec<u8>> {
         let heads = heads_of_version(version).ok_or_else(|| {
             StoreError::InvalidData("a version this store did not hand out".into())
@@ -1192,50 +1091,37 @@ impl ReplicatedStore for AutomergeStore {
         self.close_stamped();
         let doc = self.doc.fork();
         self.undo_point = None;
-        Ok(Box::new(AutomergeStore {
+        Ok(Box::new(AutomergeStore::around(
             doc,
-            seq: self.seq.clone(),
-            logging: false,
-            made: self.made.clone(),
-            places: seek::Places::default(),
-            undo_point: None,
-            actor_wrote: None,
-            context: None,
-            waiting: Vec::new(),
-            received: 0,
-            took_in: false,
-        }))
+            self.seq.clone(),
+            self.made.clone(),
+        )))
     }
 
-    /// Automerge's `load_incremental`. Automerge parses every chunk
-    /// before it applies any, and keeps the chunks before the first it
-    /// cannot read (logging a warning), so bytes that are no changes at all
-    /// change nothing. Crafted bytes that make Automerge panic while it
-    /// parses them are answered as `InvalidData`, as
-    /// [`AutomergeStore::load`] answers them, and nothing of them is kept.
     fn merge_saved(&mut self, bytes: &[u8]) -> Result<()> {
         self.commit();
-        let loaded = load_incremental(&mut self.doc, bytes);
+        let loaded = load_incremental(&mut self.doc, bytes, &self.waiting);
         self.took_in = true;
         self.refresh_seq();
         self.keep_what_waits(bytes);
         loaded
     }
 
-    /// Every chunk is read, and every change in it checked against its
-    /// checksum, before any is applied; a whole save's document chunk is
-    /// loaded on its own and must hold the change that made this replica's
-    /// text sequence (or this replica the one that made its). The counts
-    /// are of changes, each counted once.
     fn receive(&mut self, bytes: &[u8]) -> Result<Receipt> {
         let pieces = read_packet(bytes)?;
         check_lineage(&self.doc, self.seq.as_ref(), &pieces)?;
         self.commit();
-        let receipt = take_packet(&mut self.doc, pieces);
+        let receipt = take_packet(&mut self.doc, pieces, &self.waiting);
         self.took_in = true;
         self.refresh_seq();
         self.keep_what_waits(bytes);
         receipt
+    }
+
+    fn marks_cleared(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.marks_cleared)
+            .into_iter()
+            .collect()
     }
 
     fn waiting(&mut self) -> bool {
@@ -1244,9 +1130,6 @@ impl ReplicatedStore for AutomergeStore {
 }
 
 impl BackgroundMergeStore for AutomergeStore {
-    /// A clone of the Automerge document (cheap: Automerge shares what it
-    /// can), its diff cursor at its heads, so what [`Detached::merge_saved`]
-    /// adds is read as patches once it is attached.
     fn detach(&mut self) -> Result<Box<dyn Detached>> {
         self.commit();
         let mut doc = self.doc.clone();
@@ -1260,14 +1143,6 @@ impl BackgroundMergeStore for AutomergeStore {
         }))
     }
 
-    /// The merged clone becomes this store's document, with this replica's
-    /// actor (the clone's own), and its diff cursor where the copy was
-    /// made: the patch log open across the call reads the merge's changes,
-    /// as it reads [`ReplicatedStore::merge_saved`]'s. Changes this store took in
-    /// after the copy was made that still wait for their dependencies are
-    /// taken into the clone first, so none is lost. Changes the copy took in
-    /// that still wait are kept the same way, so another copy made before
-    /// this one was put back takes them in as it is put back.
     fn attach(&mut self, detached: Box<dyn Detached>) -> Result<()> {
         let Ok(detached) = (detached as Box<dyn Any>).downcast::<DetachedDoc>() else {
             return Err(StoreError::Mismatch(
@@ -1291,7 +1166,7 @@ impl BackgroundMergeStore for AutomergeStore {
         } = *detached;
         for waiting in &self.waiting {
             if waiting.seq >= received {
-                let _ = load_incremental(&mut doc, &waiting.bytes);
+                let _ = load_incremental(&mut doc, &waiting.bytes, &[]);
             }
         }
         self.doc = doc;
@@ -1319,8 +1194,20 @@ impl AutomergeStore {
             })
             .collect();
         let mut written: BTreeSet<(String, String)> = BTreeSet::new();
-        for change in self.doc.get_changes(since) {
-            for op in change.decode().operations {
+        let changes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.doc
+                .get_changes(since)
+                .iter()
+                .map(automerge::Change::decode)
+                .collect::<Vec<_>>()
+        }));
+        for change in changes.unwrap_or_default() {
+            for op in change.operations {
+                if let OpType::MarkBegin(mark) = &op.action
+                    && mark.value == ScalarValue::Null
+                {
+                    self.marks_cleared.insert(mark.name.to_string());
+                }
                 let writes = matches!(op.action, OpType::Put(_) | OpType::Make(_));
                 if let (true, automerge::legacy::Key::Map(key)) = (writes, op.key) {
                     written.insert((op.obj.to_string(), key.to_string()));
@@ -1393,7 +1280,7 @@ impl Detached for DetachedDoc {
     }
 
     fn merge_saved(&mut self, bytes: &[u8]) -> Result<()> {
-        let loaded = load_incremental(&mut self.doc, bytes);
+        let loaded = load_incremental(&mut self.doc, bytes, &self.waiting);
         let mut seq = 0;
         keep_what_waits(&mut self.doc, &mut self.waiting, bytes, &mut seq);
         loaded
@@ -1402,7 +1289,7 @@ impl Detached for DetachedDoc {
     fn receive(&mut self, bytes: &[u8]) -> Result<Receipt> {
         let pieces = read_packet(bytes)?;
         check_lineage(&self.doc, seq_of(&self.doc).as_ref(), &pieces)?;
-        let receipt = take_packet(&mut self.doc, pieces);
+        let receipt = take_packet(&mut self.doc, pieces, &self.waiting);
         let mut seq = 0;
         keep_what_waits(&mut self.doc, &mut self.waiting, bytes, &mut seq);
         receipt
@@ -1531,7 +1418,7 @@ fn check_lineage(doc: &AutoCommit, seq: Option<&ExId>, pieces: &Pieces) -> Resul
     Ok(())
 }
 
-fn take_packet(doc: &mut AutoCommit, pieces: Pieces) -> Result<Receipt> {
+fn take_packet(doc: &mut AutoCommit, pieces: Pieces, waiting: &[Waiting]) -> Result<Receipt> {
     let Pieces {
         mut changes,
         replicas,
@@ -1552,21 +1439,7 @@ fn take_packet(doc: &mut AutoCommit, pieces: Pieces) -> Result<Receipt> {
         .map(|change| (change.hash(), change.deps().to_vec()))
         .collect();
     let before = doc.get_heads();
-    let applied =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.apply_changes(changes)));
-    match applied {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            return Err(StoreError::InvalidData(format!(
-                "Automerge refused the changes: {e}"
-            )));
-        }
-        Err(_) => {
-            return Err(StoreError::InvalidData(
-                "changes Automerge could not apply: it panicked applying them".into(),
-            ));
-        }
-    }
+    taking_in(doc, waiting, |doc| doc.apply_changes(changes))?;
     let after = doc.get_heads();
     let new: HashSet<ChangeHash> = built_on
         .iter()
@@ -1601,16 +1474,62 @@ fn take_packet(doc: &mut AutoCommit, pieces: Pieces) -> Result<Receipt> {
     })
 }
 
-fn load_incremental(doc: &mut AutoCommit, bytes: &[u8]) -> Result<()> {
-    let loaded =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.load_incremental(bytes)));
-    match loaded {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(StoreError::InvalidData(format!(
-            "not Automerge changes of this document: {e}"
-        ))),
-        Err(_) => Err(StoreError::InvalidData(
-            "bytes Automerge could not read: it panicked loading them".into(),
-        )),
+fn load_incremental(doc: &mut AutoCommit, bytes: &[u8], waiting: &[Waiting]) -> Result<()> {
+    taking_in(doc, waiting, |doc| doc.load_incremental(bytes))
+}
+
+fn taking_in<T>(
+    doc: &mut AutoCommit,
+    waiting: &[Waiting],
+    take: impl FnOnce(&mut AutoCommit) -> std::result::Result<T, automerge::AutomergeError>,
+) -> Result<()> {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let heads = doc.get_heads();
+    let cursor = doc.diff_cursor();
+    let why = match catch_unwind(AssertUnwindSafe(|| take(doc))) {
+        Ok(Ok(_)) if can_be_saved(doc, &heads) => return Ok(()),
+        Ok(Ok(_)) => "changes Automerge could not save again",
+        Ok(Err(e)) => {
+            return Err(StoreError::InvalidData(format!(
+                "Automerge refused the changes: {e}"
+            )));
+        }
+        Err(_) => "changes Automerge panicked taking in",
+    };
+    if let Ok(Ok(mut whole)) = catch_unwind(AssertUnwindSafe(|| as_it_was(doc, &heads, &cursor))) {
+        for waiting in waiting {
+            let _ = catch_unwind(AssertUnwindSafe(|| whole.load_incremental(&waiting.bytes)));
+        }
+        *doc = whole;
     }
+    Err(StoreError::InvalidData(why.into()))
+}
+
+fn can_be_saved(doc: &mut AutoCommit, since: &[ChangeHash]) -> bool {
+    if doc.get_heads() == since {
+        return true;
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        doc.get_changes(since)
+            .iter()
+            .all(|change| doc.get_change_meta_by_hash(&change.hash()).is_some())
+    }))
+    .unwrap_or(false)
+}
+
+fn as_it_was(
+    doc: &mut AutoCommit,
+    heads: &[ChangeHash],
+    cursor: &[ChangeHash],
+) -> std::result::Result<AutoCommit, automerge::AutomergeError> {
+    let mut whole = doc.fork_at(heads)?;
+    if !cursor.is_empty() {
+        let mut since = doc.fork_at(cursor)?;
+        since.update_diff_cursor();
+        since.merge(&mut whole)?;
+        whole = since;
+    }
+    whole.set_author(doc.get_author().cloned());
+    whole.set_actor(doc.get_actor().clone());
+    Ok(whole)
 }

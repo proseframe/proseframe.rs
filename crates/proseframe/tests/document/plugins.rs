@@ -397,3 +397,58 @@ fn a_plugin_that_rewrites_a_copy_writes_its_atoms_in_the_codecs_the_features_reg
     assert!(html.contains("signed"), "{html}");
     assert!(clipboard.text.ends_with(" signed"), "{}", clipboard.text);
 }
+
+struct Noted;
+
+impl Plugin for Noted {
+    fn after_edit(&mut self, edit: &mut Edit<'_>) -> Result<(), Error> {
+        let typed = ["fog", "fo", "f"].iter().find_map(|t| edit.read().find(t));
+        match typed {
+            Some(words) => edit.save_range("note", &words),
+            None => Ok(()),
+        }
+    }
+}
+
+static NOTED: PluginKey<Noted> = PluginKey::new("test.noted");
+
+#[test]
+fn undo_puts_a_range_saved_again_by_a_follow_up_back_on_the_words_typing_replaced() {
+    let selections = [
+        "the bell rang over",
+        "the bell rang",
+        "bell rang over",
+        "bell",
+    ];
+    let typings: [&[&str]; 2] = [&["fog"], &["f", "o", "g"]];
+    for (replaced, typed) in selections.iter().flat_map(|s| typings.map(|t| (*s, t))) {
+        let (doc, _clock) = handle(&["It started slowly, then the bell rang over the water."]);
+        doc.add_plugin(&NOTED, Noted).unwrap();
+        let saved = || {
+            doc.read(|r| {
+                r.saved_range("note")
+                    .map(|words| r.text_of(&words).unwrap())
+            })
+            .unwrap()
+        };
+        doc.edit(EditOptions::maintenance("Note"), |w| {
+            let words = w.read().find("bell rang").unwrap();
+            w.save_range("note", &words)?;
+            let gone = w.read().find(replaced).unwrap();
+            let start = w.read().position_of(gone.start())?;
+            w.select(Selection::new(start, start + replaced.len()))
+        })
+        .unwrap();
+        for letters in typed {
+            type_text(&doc, letters);
+        }
+        assert_eq!(saved().as_deref(), Some("fog"), "{replaced:?} {typed:?}");
+        for round in 0..3 {
+            let case = format!("{replaced:?} {typed:?}, round {round}");
+            assert!(undo(&doc), "{case}");
+            assert_eq!(saved().as_deref(), Some("bell rang"), "{case}: undone");
+            assert!(doc.execute(Command::Redo).unwrap().is_applied(), "{case}");
+            assert_eq!(saved().as_deref(), Some("fog"), "{case}: redone");
+        }
+    }
+}

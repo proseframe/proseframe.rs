@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use proseframe::extension::Painter;
+use proseframe::adapter::front_end::Surface;
 use proseframe::view::theme::Color;
-use proseframe_cosmic::SkiaPainter;
+use proseframe_cosmic::SkiaSurface;
 use tiny_skia::Pixmap;
 
 const INK: Color = Color {
@@ -12,17 +12,13 @@ const INK: Color = Color {
     a: 1.0,
 };
 
-fn painter(scale: f32) -> SkiaPainter {
+fn painter(scale: f32) -> SkiaSurface {
     let page = proseframe_cosmic::pages::page("review-light").expect("the review page");
-    let mut surface = page.surface();
-    surface.set_scale(scale);
-    let prepared = surface.prepare();
-    SkiaPainter::new(
+    let surface = page.surface();
+    SkiaSurface::new(
         surface.size,
         scale,
-        (0.0, 0.0),
-        prepared.frame,
-        prepared.blocks.clone(),
+        surface.theme(),
         Rc::clone(&surface.shaper),
     )
 }

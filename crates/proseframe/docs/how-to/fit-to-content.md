@@ -65,7 +65,7 @@ assert!(last.end_x <= 300.0 - TestHost::typography().padding - 70.0);
 # }
 ```
 
-`Fitted::truncated` says whether to show the control, and `Fitted::last_line` where its line is, in the view's own coordinates. To show the whole note, drop the clamp. To ease it open or closed, set `LineClamp::transition` for the frames in between: the view is then as tall as its whole content, for the host to clip as it reveals, and draws the ellipsis, the rest of the cut line and the lines after at the opacities given. Lift the clamp while the note is edited; it only draws.
+`Fitted::truncated` says whether to show the control, and `Fitted::last_line` where its line is, in the view's own coordinates. A right-to-left paragraph's line is cut on its left: `LineBox::rtl` says so, and the control goes to the left of `end_x`. To show the whole note, drop the clamp. To ease it open or closed, set `LineClamp::transition` for the frames in between: the view is then as tall as its whole content, for the host to clip as it reveals, and draws the ellipsis, the rest of the cut line and the lines after at the opacities given. Lift the clamp while the note is edited; it only draws.
 
 ## Follow the height
 

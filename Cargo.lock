@@ -4965,7 +4965,6 @@ dependencies = [
  "proseframe-review",
  "swash",
  "tiny-skia 0.12.0",
- "unicode-bidi",
 ]
 
 [[package]]

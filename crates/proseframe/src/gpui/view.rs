@@ -4,22 +4,19 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::document::Backend;
-use crate::engine::{Command, Editor, Keystroke, Outcome};
-use crate::model::Range;
+use crate::engine::{Command, Editor, Outcome};
 use crate::model::{Place, TextRange};
 #[cfg(feature = "gpui")]
 use gpui::{A11ySubtreeBuilder, Role};
 use gpui::{
-    App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    Rgba, Size, Style, Task, UTF16Selection, Window, WindowAppearance, div, prelude::*, px,
-    relative,
+    App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Rgba, Size, Style, Task,
+    UTF16Selection, Window, div, prelude::*, px, relative,
 };
 
 #[cfg(feature = "gpui")]
-use crate::adapter::front_end::A11yAction;
 use crate::adapter::front_end::{
     Accessible, Area, Event, Framed, ImeAnswer, ImeEvent, ImeQuery, Pointer, Response, Toolkit,
     View,
@@ -28,30 +25,19 @@ use crate::gpui::a11y;
 use crate::gpui::compat;
 use crate::gpui::compat::ScrollEvent;
 use crate::gpui::convert::{
-    color as to_color, cursor_style as to_cursor_style, modifiers as to_modifiers, pointer_button,
-    to_point,
+    cursor_style as to_cursor_style, modifiers as to_modifiers, pointer_button, to_point,
 };
 use crate::gpui::input;
 use crate::gpui::painter::to_window_rect;
 use crate::gpui::shaper::{GpuiShaper, PaintShaper};
 use crate::gpui::toolkit::{GpuiClipboard, GpuiPlatform, GpuiSurface, PlanSurface};
 use crate::view::a11y::{self as view_a11y, TextRunNode};
-#[cfg(all(test, feature = "gpui"))]
-use crate::view::accessible::A11ySnapshot;
-use crate::view::clock::Clock;
 use crate::view::editing::EditState;
-use crate::view::extension::{
-    BlockRenderer, CursorIcon, Dispatch, Frame, InputOwner, PointerInput, PointerKind,
-};
+use crate::view::extension::{CursorIcon, PointerKind};
 use crate::view::fit::Sizing;
-use crate::view::front_end::{Bound, FrontEnd};
 use crate::view::ime;
-use crate::view::layout::{BlockLayout, DocumentLayout, Rect};
-use crate::view::paint;
-#[cfg(feature = "reflow")]
-use crate::view::reflow::ReflowFrame;
+use crate::view::layout::{BlockLayout, Rect};
 use crate::view::seam::PartKey;
-use crate::view::shaper::Shaper;
 use crate::view::theme::Theme;
 use crate::view::typography::Typography;
 
@@ -61,12 +47,6 @@ use crate::view::frame::FrameStats;
 /// setting, kept as a GPUI global. Without one each view's caret blinks at
 /// its typography's interval
 /// ([`CaretStyle::blink_interval`](crate::view::typography::CaretStyle::blink_interval)).
-///
-/// [`CaretBlink::Steady`] holds every caret steady and asks for no blink
-/// frames ([`FrontEnd::set_caret_steady`]): a host's "don't blink the
-/// caret" preference, or a headless capture or test that must not depend
-/// on where in the blink its frame lands. A view reads it when it renders,
-/// so set it before the windows open (or notify the views after).
 ///
 /// ```ignore
 /// cx.set_global(proseframe::gpui::CaretBlink::Steady);
@@ -95,63 +75,24 @@ impl CaretBlink {
 #[non_exhaustive]
 pub enum EditorEvent {
     /// The document changed: TipTap's `onUpdate`, for an autosave, an
-    /// "unsaved" mark or a word count. Emitted once per transaction that
-    /// changed the document (a command, a keystroke, typed or pasted
-    /// text, an undo, each step of an input method's composition, a
-    /// change an extension made), never for a selection that only moved,
-    /// focus, scrolling or styling
-    /// ([`crate::extension::layout::DocumentLayout::document_changes`]).
-    ///
-    /// A change from the user's input is announced as the event is
-    /// handled; what the host changed through the view
-    /// ([`EditorView::execute`]) when the view next renders, which the
-    /// `cx.notify()` that follows such a change asks for.
-    ///
-    /// On a view over a shared [`crate::Document`] ([`EditorView::new`]) it
-    /// says that this view's text changed: a change made anywhere is
-    /// announced when the view next renders, which it asks for itself, and
-    /// each mounted view of the document announces it. Work that belongs to
-    /// the document (saving it, keeping an index) observes the document
-    /// ([`crate::Document::observe`]), which tells it once.
+    /// "unsaved" mark or a word count.
     Changed,
     /// The user's input met an engine or store error: a keystroke, typed
     /// or pasted text, an input method's step, a pointer gesture or an
-    /// assistive technology's action whose edit failed. The event was
-    /// handled and the view shows the document as the failure left it;
-    /// this is so the host can log it, tell the user or recover. A
-    /// command the engine refuses is not a failure and is not announced,
-    /// as in ProseMirror. Announced as the event is handled, after any
-    /// [`EditorEvent::Changed`] it also caused.
+    /// assistive technology's action whose edit failed.
     Failed(Rc<crate::model::ModelError>),
     /// The view's height changed, while it fits its content
-    /// ([`FrontEnd::set_sizing`]): the new height, padding included, so
+    /// ([`FrontEnd::set_sizing`](crate::adapter::front_end::FrontEnd::set_sizing)): the new height, padding included, so
     /// a host that places what is around the view itself (the rows under
-    /// a note box) can move it. Once per change, after the frame drawn at
-    /// that height, and once for the first frame
-    /// ([`FrontEnd::take_height_change`]). A host whose GPUI layout holds
-    /// the view needs none of this: the view's element already asks for
-    /// that height in the same frame.
-    ///
-    /// Its own event rather than part of [`EditorEvent::Changed`]: most
-    /// document changes leave the height alone, and a new width, a new
-    /// typography or an empty hint change it without changing the
-    /// document.
-    ///
-    /// While a motion of hiding and showing runs (the `reflow` feature,
-    /// [`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow)), the view is drawn at a
-    /// new height every frame and this is announced for each; `SettledHeightChanged` says where it
-    /// ends.
+    /// a note box) can move it.
     HeightChanged(Pixels),
     /// The height the view comes to rest at changed, while it fits its
     /// content and the motion of hiding and showing is on
-    /// ([`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow), [`FrontEnd::take_settled_height_change`]):
+    /// ([`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow), [`FrontEnd::take_settled_height_change`](crate::adapter::front_end::FrontEnd::take_settled_height_change)):
     /// when a motion starts, the height it ends at, announced once beside
     /// the [`EditorEvent::HeightChanged`] of every frame it draws on the
     /// way; and a height that changes without a motion (an edit that adds
-    /// a line), once with its [`EditorEvent::HeightChanged`]. A host that
-    /// wants to know at once where a note box ends up listens to this; one
-    /// that follows the box frame by frame listens to the other. Never
-    /// announced with the motion off.
+    /// a line), once with its [`EditorEvent::HeightChanged`].
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     SettledHeightChanged(Pixels),
@@ -160,16 +101,12 @@ pub enum EditorEvent {
     /// (below its maximum height): the caret after an edit or a move, or
     /// a range an extension revealed, grown by the reveal margin, in the
     /// **view's** coordinates, its top-left corner at `(0, 0)`
-    /// ([`crate::extension::frame::Prepared::host_reveal`]). Announced after the
-    /// frame that revealed it; [`EditorView::bounds`] is where the view is
-    /// in the window.
+    /// ([`crate::extension::frame::Prepared::host_reveal`]).
     Reveal(Bounds<Pixels>),
     /// The view had the keyboard and an element hosted in one of its
     /// nodes took it ([`crate::gpui::GpuiNodeView`]: a field nested in a
     /// card, a menu): the view's focus handle is no longer focused, one of
-    /// its descendants is. The selection is kept and drawn as a blurred
-    /// view draws it; a host that wants Escape or a press outside to hand
-    /// the keyboard back listens here and focuses the view again.
+    /// its descendants is.
     FocusLeft,
     /// An element hosted in one of the view's nodes had the keyboard, taken
     /// from the view ([`EditorEvent::FocusLeft`]), and the view has it
@@ -196,8 +133,6 @@ pub enum EditorEvent {
     },
 }
 
-/// Two `Changed` are equal, two `Failed` that carry the same error, and
-/// two `HeightChanged` or two `Reveal` that carry the same value.
 impl PartialEq for EditorEvent {
     fn eq(&self, other: &EditorEvent) -> bool {
         match (self, other) {
@@ -223,41 +158,18 @@ impl PartialEq for EditorEvent {
 impl EventEmitter<EditorEvent> for EditorView {}
 
 /// The editor view.
-///
-/// Everything a view carries between events that is not GPUI's is the
-/// [`FrontEnd`] it dereferences to, as every front end over
-/// [`crate::view`] does: `view.editable`, `view.input`, `view.theme`,
-/// `view.extensions`, `view.extension::<E>()`, `view.accepts_input()`.
-/// Handing input to the extensions runs a hand-over
-/// ([`ViewStyleMut::set_input_owner`](crate::gpui::ViewStyleMut::set_input_owner)), so that one is a method here.
-///
-/// A view made with [`EditorView::new`] shows a shared
-/// [`crate::Document`]: any number of views of one document, in one window
-/// or several, share its selection, its Undo and its composition, and the
-/// focused one takes the keys and the input method. A change made anywhere
-/// (another view, a toolbar, code holding the document) repaints every view
-/// of it on its own, after the call that made it returns: the host never
-/// notifies a view for an edit. The view borrows the document for each event
-/// and each frame ([`crate::document::mount::Mount`]); asked for a frame or for geometry from
-/// inside a call on its document (an edit's closure, a command an extension
-/// runs), it panics.
-///
-/// [`EditorEvent::Changed`] says that this view's text changed, so with two
-/// views mounted one edit is announced by each. Work that belongs to the
-/// document, such as saving it, observes the document
-/// ([`crate::Document::observe`]) instead, which is told once.
 #[derive(Debug)]
 pub struct EditorView {
-    view: View,
-    themes: (Theme, Theme),
-    theme_override: Option<Theme>,
+    pub(super) view: View,
+    pub(super) themes: (Theme, Theme),
+    pub(super) theme_override: Option<Theme>,
     collect_a11y_stats: bool,
     a11y_label: String,
     last_exposed: Vec<(usize, (f32, f32), Rc<BlockLayout>)>,
 
     focus_handle: OnceCell<FocusHandle>,
-    tab_stop: bool,
-    interactive: bool,
+    pub(super) tab_stop: bool,
+    pub(super) interactive: bool,
     blink_task: Option<Task<()>>,
     cursor: CursorIcon,
     #[cfg_attr(not(feature = "gpui"), allow(dead_code))]
@@ -268,12 +180,12 @@ pub struct EditorView {
     pub(super) a11y_hosted: Rc<RefCell<Vec<(usize, usize)>>>,
     a11y_active: bool,
 
-    page_colors: Option<(Rgba, Rgba)>,
-    reduced_motion_override: Option<bool>,
+    pub(super) page_colors: Option<(Rgba, Rgba)>,
+    pub(super) reduced_motion_override: Option<bool>,
     platform_reduced_motion: bool,
     bounds: Option<Bounds<Pixels>>,
     marked_start: Option<usize>,
-    inherit_fonts: bool,
+    pub(super) inherit_fonts: bool,
     host_reveal: Option<Rect>,
     host_scroll: Option<f32>,
 
@@ -281,7 +193,7 @@ pub struct EditorView {
     pub(super) last_nodes: Vec<crate::view::node::ExposedNode>,
     pub(super) last_hosted: usize,
 
-    replay_on: bool,
+    pub(super) replay_on: bool,
     replay: super::replay::Replay,
 
     shown: u64,
@@ -299,24 +211,6 @@ impl EditorView {
     /// A view over an editor, set in the fonts of the GPUI element it is
     /// placed in.
     ///
-    /// The text family is the one the enclosing element's text style
-    /// names (`window.text_style()`: GPUI's default is the platform's UI
-    /// font, and a `div().font_family(..)` around the view changes it,
-    /// as it would for any text inside), read every frame; code is set in
-    /// the platform's monospace ([`fonts::PLATFORM_MONO_FAMILY`]). Sizes,
-    /// spacing and everything else are [`Typography::default`]'s. Nothing
-    /// is loaded first: the GPUI front end uses none of the font files the
-    /// crate ships (those are the egui front end's).
-    ///
-    /// For other sizes, or families named outright, call
-    /// [`ViewStyleMut::set_typography`](crate::gpui::ViewStyleMut::set_typography).
-    ///
-    /// The view subscribes to the document here and repaints itself for
-    /// every change to it, wherever it was made; dropping the view ends the
-    /// subscription. Its clock is the document's session clock
-    /// ([`crate::document::Session::clock`]), which also stamps every change
-    /// made through it.
-    ///
     /// ```ignore
     /// let view = cx.new(|cx| EditorView::new(doc.clone(), cx));
     /// ```
@@ -324,8 +218,6 @@ impl EditorView {
     /// # Panics
     ///
     /// When made from inside a call on the document (an edit's closure).
-    ///
-    /// [`fonts::PLATFORM_MONO_FAMILY`]: crate::gpui::fonts::PLATFORM_MONO_FAMILY
     pub fn new<B: Backend>(doc: crate::Document<B>, cx: &mut Context<EditorView>) -> EditorView {
         let weak = cx.weak_entity();
         let app = cx.to_async();
@@ -389,10 +281,7 @@ impl EditorView {
     }
 
     fn generation(&self) -> u64 {
-        self.view
-            .source
-            .mount()
-            .map_or(0, |mount| mount.generation())
+        self.view.mount.generation()
     }
 
     fn wake(&mut self, cx: &mut Context<Self>) {
@@ -402,21 +291,18 @@ impl EditorView {
     }
 
     fn unshown(&self) -> bool {
-        self.view.source.mount().is_some() && self.shown < self.generation()
+        self.shown < self.generation()
     }
 
     fn redraw(&mut self, cx: &mut Context<Self>) {
         let generation = self.generation();
-        if self.view.source.mount().is_some() && self.shown < generation {
+        if self.shown < generation {
             self.shown = generation;
             self.wakes += 1;
         }
         cx.notify();
     }
 
-    /// How many frames the view asked for because its document changed,
-    /// over its life: one per change, or per burst of changes made before
-    /// the view could ask, whoever made them.
     #[doc(hidden)]
     pub fn document_wakes(&self) -> u64 {
         self.wakes
@@ -428,11 +314,6 @@ impl EditorView {
     #[cfg(feature = "internals")]
     pub fn inherits_fonts(&self) -> bool {
         self.inherit_fonts
-    }
-
-    pub(crate) fn set_typography(&mut self, typography: Typography) {
-        self.inherit_fonts = false;
-        self.view.layout_mut().set_typography(typography);
     }
 
     fn inherited_typography(&self, window: &Window) -> Option<Typography> {
@@ -456,54 +337,9 @@ impl EditorView {
         })
     }
 
-    pub(crate) fn set_clock(&mut self, clock: impl Clock + 'static) {
-        self.view.front_end_mut().set_clock(clock);
-    }
-
-    pub(crate) fn set_autoscroll_easing<E>(&mut self, start: impl Fn() -> E + 'static)
-    where
-        E: FnMut(crate::view::autoscroll::AutoscrollStep) -> f32 + 'static,
-    {
-        self.view.front_end_mut().set_autoscroll_easing(start);
-    }
-
     /// The label assistive technology announces for the document node.
     pub fn set_a11y_label(&mut self, label: impl Into<String>) {
         self.a11y_label = label.into();
-    }
-
-    pub(crate) fn set_tab_stop(&mut self, tab_stop: bool) {
-        self.tab_stop = tab_stop;
-    }
-
-    pub(crate) fn set_interactive(&mut self, on: bool) {
-        self.interactive = on;
-    }
-
-    pub(crate) fn set_empty_hint(&mut self, hint: Option<String>) {
-        self.view.layout_mut().set_empty_hint(hint);
-    }
-
-    pub(crate) fn set_input_owner(&mut self, input: InputOwner) {
-        self.bound(|bound| bound.set_input_owner(input));
-    }
-
-    pub(crate) fn cursor_style(&self) -> CursorStyle {
-        to_cursor_style(self.view.front_end().cursor())
-    }
-
-    pub(crate) fn set_page_colors(&mut self, colors: Option<(Rgba, Rgba)>) {
-        self.page_colors = colors;
-    }
-
-    pub(crate) fn page_colors(&self) -> Option<(Rgba, Rgba)> {
-        self.page_colors
-    }
-
-    pub(crate) fn set_reduced_motion(&mut self, reduced: Option<bool>) {
-        self.reduced_motion_override = reduced;
-        let reduced = self.reduced_motion();
-        self.view.front_end_mut().set_reduced_motion(reduced);
     }
 
     pub(crate) fn reduced_motion(&self) -> bool {
@@ -511,80 +347,30 @@ impl EditorView {
             .unwrap_or(self.platform_reduced_motion)
     }
 
-    #[cfg(feature = "reflow")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
-    pub(crate) fn set_reflow(&mut self, on: bool) {
-        self.bound(|bound| bound.set_reflow(on));
-    }
-
     /// Animate the changes to the document the view takes in until its
-    /// next frame ([`Bound::animate_next_edit`]): call it before an edit
+    /// next frame ([`Bound::animate_next_edit`](crate::adapter::front_end::Bound::animate_next_edit)): call it before an edit
     /// of the host's own (a paragraph split or joined, words moved to the
     /// next block) and the page slides and fades from what it was to what
     /// the edit made of it, in one motion with any change of what is
-    /// hidden or of the presentation made with it. Nothing with the motion
-    /// off; typing and the view's own commands never animate.
+    /// hidden or of the presentation made with it.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animate_next_edit(&mut self) {
-        self.bound(|bound| bound.animate_next_edit());
-    }
-
-    #[cfg(feature = "reflow")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
-    pub(crate) fn set_animate_undo_redo(&mut self, on: bool) {
-        self.bound(|bound| bound.set_animate_undo_redo(on));
+        self.view.with_bound(|bound| bound.animate_next_edit());
     }
 
     /// Run the last motion of hiding and showing again from its start, if
     /// the page it ended on is still the one on screen
-    /// ([`Bound::replay_reflow`]). Answers whether it did; the host
+    /// ([`Bound::replay_reflow`](crate::adapter::front_end::Bound::replay_reflow)). Answers whether it did; the host
     /// redraws.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn replay_reflow(&mut self) -> bool {
-        self.bound(|bound| bound.replay_reflow())
-    }
-
-    fn bound<R>(&mut self, f: impl FnOnce(&mut Bound<'_>) -> R) -> R {
-        self.view.with_bound(f)
-    }
-
-    fn query<R>(&mut self, f: impl FnOnce(&Editor, &mut DocumentLayout) -> R) -> R {
-        self.view.with_bound(|bound| f(bound.editor, bound.layout))
+        self.view.with_bound(|bound| bound.replay_reflow())
     }
 
     pub(crate) fn read_engine<R>(&self, f: impl FnOnce(&Editor) -> R) -> R {
-        free(self.view.source.read(f))
-    }
-
-    #[cfg(feature = "internals")]
-    pub(crate) fn with_engine<R>(&mut self, f: impl FnOnce(&mut Editor) -> R) -> R {
-        self.bound(|bound| {
-            let out = f(bound.editor);
-            bound.layout.sync(bound.editor.document());
-            out
-        })
-    }
-
-    crate::model::pub_for_testing! {
-        #[cfg_attr(not(feature = "testing"), allow(dead_code, reason = "a headless twin for tests"))]
-        fn pointer_event(&mut self, input: PointerInput, shaper: &dyn Shaper) -> Dispatch {
-            let posture = self.view.front_end().posture();
-            self.bound(|bound| {
-                let (control, parts, session) = bound.split(shaper);
-                control.pointer_event(input, parts, session, posture)
-            })
-        }
-
-        #[cfg_attr(not(feature = "testing"), allow(dead_code, reason = "a headless twin for tests"))]
-        fn dispatch_key(&mut self, key: &Keystroke, shaper: &dyn Shaper) -> Dispatch {
-            let posture = self.view.front_end().posture();
-            self.bound(|bound| {
-                let (control, parts, session) = bound.split(shaper);
-                control.dispatch_key(key, parts, session, posture)
-            })
-        }
+        free(self.view.mount.read_editor(f))
     }
 
     crate::model::pub_for_internals! {
@@ -594,24 +380,7 @@ impl EditorView {
         }
     }
 
-    #[cfg_attr(
-        not(feature = "internals"),
-        allow(dead_code, reason = "a reach-in for tests")
-    )]
-    pub(crate) fn insert_from_input(
-        &mut self,
-        range_utf16: Option<StdRange<usize>>,
-        text: &str,
-    ) -> bool {
-        self.view
-            .source
-            .bind(&mut self.view.core, &mut self.view.layout, |bound| {
-                bound.insert_from_input(range_utf16, text)
-            })
-            .unwrap_or_default()
-    }
-
-    fn shaper<'a>(&self, window: &'a Window) -> GpuiShaper<'a> {
+    pub(super) fn shaper<'a>(&self, window: &'a Window) -> GpuiShaper<'a> {
         GpuiShaper {
             window,
             typography: self.view.typography().clone(),
@@ -639,8 +408,7 @@ impl EditorView {
     /// Deliver an input event ([`Event`]) as the window's own handlers do,
     /// its effects applied: the view takes focus, changes the cursor, asks
     /// for frames and announces its [`EditorEvent`]s as for the platform's
-    /// event. What a story or a test drives the view with in a window that
-    /// gets no real input (a click, a drag, a key, typed text).
+    /// event.
     pub fn deliver(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.is_focused(window);
         if self.view.front_end().is_focused() != focused {
@@ -743,44 +511,28 @@ impl EditorView {
     /// The engine's or the store's error ([`crate::model::ModelError`]); a refused command is
     /// `Ok(Outcome::Rejected(..))`.
     pub fn execute(&mut self, command: Command) -> crate::model::Result<Outcome> {
-        self.bound(|bound| bound.parts().execute(command))
-    }
-
-    pub(crate) fn layout(&self) -> &DocumentLayout {
-        &self.view.layout
-    }
-
-    pub(crate) fn layout_mut(&mut self) -> &mut DocumentLayout {
-        self.view.layout_mut()
-    }
-
-    pub(super) fn core(&self) -> &FrontEnd {
-        self.view.front_end()
-    }
-
-    pub(super) fn core_mut(&mut self) -> &mut FrontEnd {
-        self.view.front_end_mut()
-    }
-
-    pub(crate) fn recolor_changed(&mut self, name: &str) -> usize {
-        self.query(|editor, layout| layout.recolor_changed(name, editor.document()))
+        self.view.execute(command)
     }
 
     /// The height the view takes at `width` fitted to its content, with
-    /// the given shaper, drawing nothing ([`Bound::measure`]; headless use
+    /// the given shaper, drawing nothing ([`Bound::measure`](crate::adapter::front_end::Bound::measure); headless use
     /// and tests, the element measures with the window's shaper when GPUI
-    /// asks for its size). Kept between the bounds of
-    /// [`FrontEnd::sizing`]; unbounded while the view fills its host.
+    /// asks for its size).
     #[cfg(feature = "internals")]
-    pub fn measure_with(&mut self, width: f32, shaper: &dyn Shaper) -> crate::view::fit::Fitted {
-        self.bound(|bound| bound.measure(shaper, width))
+    pub fn measure_with(
+        &mut self,
+        width: f32,
+        shaper: &dyn crate::view::shaper::Shaper,
+    ) -> crate::view::fit::Fitted {
+        self.view.with_bound(|bound| bound.measure(shaper, width))
     }
 
     /// Lay out every block with the given shaper (headless use and tests;
     /// the element does this with the window's shaper).
     #[cfg(feature = "internals")]
     pub fn layout_all_with(&mut self, shaper: &dyn crate::view::shaper::Shaper) -> usize {
-        self.query(|editor, layout| layout.layout_all(editor.document(), shaper))
+        self.view
+            .query(|editor, layout| layout.layout_all(editor.document(), shaper))
     }
 
     /// Lay out the blocks in a document-space viewport with the given shaper.
@@ -791,33 +543,9 @@ impl EditorView {
         overscan: f32,
         shaper: &dyn crate::view::shaper::Shaper,
     ) -> crate::view::layout::LayoutPass {
-        self.query(|editor, layout| {
+        self.view.query(|editor, layout| {
             layout.layout_visible(editor.document(), viewport, overscan, shaper)
         })
-    }
-
-    pub(crate) fn glyph_rects_for_range_with(
-        &mut self,
-        range: Range,
-        shaper: &dyn Shaper,
-    ) -> Vec<crate::view::layout::GlyphRect> {
-        self.query(|editor, layout| layout.glyph_rects_for_range(editor.document(), range, shaper))
-    }
-
-    pub(crate) fn rows_for_range_with(
-        &mut self,
-        range: Range,
-        shaper: &dyn Shaper,
-    ) -> Vec<crate::view::layout::RowRef> {
-        self.query(|editor, layout| layout.rows_for_range(editor.document(), range, shaper))
-    }
-
-    pub(crate) fn boundary_at(
-        &mut self,
-        x: f32,
-        y: f32,
-    ) -> Option<crate::view::layout::BoundaryLine> {
-        self.query(|editor, layout| layout.boundary_at(editor.document(), x, y))
     }
 
     /// A block's geometry, with the given shaper.
@@ -825,88 +553,10 @@ impl EditorView {
     pub fn block_geometry_with(
         &mut self,
         index: usize,
-        shaper: &dyn Shaper,
+        shaper: &dyn crate::view::shaper::Shaper,
     ) -> Option<crate::view::layout::BlockGeometry> {
-        self.query(|editor, layout| layout.block_geometry(editor.document(), index, shaper))
-    }
-
-    pub(crate) fn hit_test_with(
-        &mut self,
-        x: f32,
-        y: f32,
-        shaper: &dyn Shaper,
-    ) -> (usize, crate::view::layout::Affinity) {
-        self.query(|editor, layout| layout.hit_test(editor.document(), x, y, shaper))
-    }
-
-    pub(crate) fn adjacent_row_with(
-        &mut self,
-        row: crate::view::layout::RowRef,
-        up: bool,
-        goal_x: f32,
-        shaper: &dyn Shaper,
-    ) -> Option<crate::view::layout::RowRef> {
-        self.query(|editor, layout| layout.adjacent_row(editor.document(), row, up, goal_x, shaper))
-    }
-
-    pub(crate) fn row_range_with(
-        &mut self,
-        row: crate::view::layout::RowRef,
-        shaper: &dyn Shaper,
-    ) -> Range {
-        self.query(|editor, layout| layout.row_range(editor.document(), row, shaper))
-    }
-
-    pub(crate) fn document_origin(&self) -> Option<Point<Pixels>> {
         self.view
-            .front_end()
-            .controller()
-            .origin()
-            .map(|(x, y)| gpui::point(px(x), px(y)))
-    }
-
-    pub(crate) fn set_block_renderer(
-        &mut self,
-        type_name: impl Into<String>,
-        renderer: Rc<dyn BlockRenderer>,
-    ) -> Option<Rc<dyn BlockRenderer>> {
-        self.view
-            .layout_mut()
-            .set_block_renderer(type_name, renderer)
-    }
-
-    pub(crate) fn set_theme_override(&mut self, theme: Option<Theme>) {
-        self.theme_override = theme;
-    }
-
-    pub(crate) fn set_themes(&mut self, light: Theme, dark: Theme) {
-        self.themes = (light, dark);
-    }
-
-    pub(crate) fn effective_theme(&self, appearance: WindowAppearance) -> Theme {
-        let (light, dark) = self.themes;
-        let mut theme =
-            self.theme_override
-                .unwrap_or(match crate::gpui::convert::appearance(appearance) {
-                    crate::view::theme::Appearance::Light => light,
-                    crate::view::theme::Appearance::Dark => dark,
-                });
-        if let Some((light, dark)) = self.page_colors {
-            theme.background = if theme.dark {
-                to_color(dark)
-            } else {
-                to_color(light)
-            };
-        }
-        theme
-    }
-
-    pub(crate) fn set_replay_unchanged(&mut self, on: bool) {
-        if self.replay_on != on {
-            self.replay_on = on;
-            self.view.seam.replay.on = on;
-            self.view.seam.replay.forget = true;
-        }
+            .query(|editor, layout| layout.block_geometry(editor.document(), index, shaper))
     }
 
     /// Whether unchanged parts are drawn again
@@ -916,16 +566,12 @@ impl EditorView {
         self.replay_on
     }
 
-    pub(crate) fn forget_replays(&mut self) {
-        self.view.seam.replay.forget = true;
-    }
-
     /// The parts of the last frame's paint and whether each was painted
     /// afresh rather than drawn again from the frame before
     /// ([`ViewStyleMut::set_replay_unchanged`](crate::gpui::ViewStyleMut::set_replay_unchanged)). Empty when the last frame
     /// was painted whole (replay off, or text moving).
     #[cfg(feature = "testing")]
-    pub fn painted_parts(&self) -> &[(paint::Part, bool)] {
+    pub fn painted_parts(&self) -> &[(crate::view::paint::Part, bool)] {
         &self.replay.painted
     }
 
@@ -938,21 +584,10 @@ impl EditorView {
         &self.replay.totals
     }
 
-    pub(crate) fn set_overscan(&mut self, overscan: f32) {
-        self.view
-            .front_end_mut()
-            .frame_state_mut()
-            .set_overscan(overscan);
-    }
-
     /// Current scroll offset (document-space y at the top of the viewport,
     /// with the top padding folded in: 0 shows the top of the page).
     pub fn scroll_y(&self) -> f32 {
         self.view.front_end().frame_state().scroll_y()
-    }
-
-    pub(crate) fn max_scroll(&self) -> f32 {
-        self.view.front_end().frame_state().max_scroll()
     }
 
     /// Scroll by `dy` pixels (positive scrolls down), clamped.
@@ -973,28 +608,16 @@ impl EditorView {
         self.bounds
     }
 
-    pub(crate) fn viewport_height(&self) -> Option<f32> {
-        self.view
-            .front_end()
-            .frame_state()
-            .viewport()
-            .map(|v| v.height)
-    }
-
-    /// Timing of the last frame.
     #[doc(hidden)]
     pub fn frame_stats(&self) -> FrameStats {
         self.view.front_end().frame_state().stats()
     }
 
-    /// Time the first frame spent laying out the visible region.
     #[doc(hidden)]
     pub fn first_layout_time(&self) -> Option<Duration> {
         self.view.front_end().frame_state().first_layout_time()
     }
 
-    /// Ask the next frame to lay out the entire document from scratch
-    /// (every block is invalidated first) and time it.
     #[doc(hidden)]
     pub fn request_layout_all(&mut self) {
         self.view
@@ -1003,36 +626,19 @@ impl EditorView {
             .request_layout_all();
     }
 
-    /// The result of the last [`EditorView::request_layout_all`]: time
-    /// and blocks laid out.
     #[doc(hidden)]
     pub fn layout_all_result(&self) -> Option<(Duration, usize)> {
         self.view.front_end().frame_state().layout_all_result()
     }
 
-    /// Count accessibility runs every frame (costs a little; off by default).
     #[doc(hidden)]
     pub fn set_collect_a11y_stats(&mut self, on: bool) {
         self.collect_a11y_stats = on;
     }
 
-    /// The accessibility runs of the blocks the last frame laid out, with
-    /// their geometry: the runs of every other block, which a screen
-    /// reader also gets, are not among them.
     #[doc(hidden)]
     pub fn exposed_text_runs(&self) -> Vec<TextRunNode> {
         view_a11y::text_runs(&self.last_exposed)
-    }
-
-    #[cfg(all(test, feature = "gpui"))]
-    pub(crate) fn exposed_accessible(&mut self) -> Accessible {
-        let blocks = self.last_exposed.clone();
-        let snapshot: A11ySnapshot = self.bound(|bound| bound.a11y_snapshot(&blocks, (0.0, 0.0)));
-        Accessible {
-            snapshot,
-            node: self.view.front_end().a11y_node(),
-            placeholder: None,
-        }
     }
 
     fn to_document(&self, p: Point<Pixels>) -> Option<(f32, f32)> {
@@ -1047,38 +653,31 @@ impl EditorView {
         Some(to_window_rect(r, origin))
     }
 
-    pub(crate) fn gap_cursor_frame(&mut self) -> Option<Bounds<Pixels>> {
-        if !self.view.front_end().accepts_input() {
-            return None;
-        }
-        let rect =
-            self.bound(|bound| bound.core.edit.gap_cursor_rect(bound.editor, bound.layout))?;
-        self.to_window(rect)
-    }
-
     /// The place a window point hits: in the paragraph under it, at the
     /// nearest caret stop. `None` before the first frame.
     pub fn place_for_point(&mut self, p: Point<Pixels>, window: &Window) -> Option<Place> {
-        let pos = self.flat_position_for_point(p, window)?;
-        Some(self.read_engine(|editor| editor.document().place_at_position(pos)))
+        let point = self.to_document(p)?;
+        let shaper = self.shaper(window);
+        Some(self.view.place_for_point(point, &shaper))
     }
 
     /// The caret rectangle at `place`, in window coordinates. `None` for a
     /// place whose paragraph changed or went, and before the first frame.
     pub fn bounds_for_place(&mut self, place: &Place, window: &Window) -> Option<Bounds<Pixels>> {
-        let pos = self
-            .read_engine(|editor| editor.document().place_position(place))
-            .ok()?;
-        self.flat_bounds(pos, window)
+        let shaper = self.shaper(window);
+        let rect = self.view.bounds_for_place(place, &shaper)?;
+        self.to_window(rect)
     }
 
     /// The selection rectangles of `range`, in window coordinates. None
     /// for a range whose ends' paragraphs changed or went.
     pub fn rects_for(&mut self, range: &TextRange, window: &Window) -> Vec<Bounds<Pixels>> {
-        match self.read_engine(|editor| editor.document().range_positions(range)) {
-            Ok(range) => self.flat_rects(range, window),
-            Err(_) => Vec::new(),
-        }
+        let shaper = self.shaper(window);
+        let rects = self.view.rects_for(range, &shaper);
+        rects
+            .into_iter()
+            .filter_map(|r| self.to_window(r))
+            .collect()
     }
 
     /// Ask the next frame to scroll `range` into view.
@@ -1088,72 +687,18 @@ impl EditorView {
     /// The [`crate::model::PlaceError`] of an end whose paragraph changed
     /// or went.
     pub fn reveal(&mut self, range: &TextRange) -> Result<(), crate::model::PlaceError> {
-        let range = self.read_engine(|editor| editor.document().range_positions(range))?;
-        self.view.front_end_mut().reveal.range(range);
-        Ok(())
+        self.view.reveal(range)
     }
 
     /// Show the caret where it is: drawn solid for one blink interval, and
     /// scrolled into view by the next frame, as after the reader's own
     /// edit. For a host whose edit through the document
     /// ([`crate::Document::edit`]) moved the caret on the reader's behalf.
-    /// Call `cx.notify()` after it.
     pub fn reveal_caret(&mut self) {
         let core = self.view.front_end_mut();
         let now = core.clock().now_ms();
         core.blink_mut().note_activity(now);
         core.reveal_caret();
-    }
-
-    fn flat_position_for_point(&mut self, p: Point<Pixels>, window: &Window) -> Option<usize> {
-        let (x, y) = self.to_document(p)?;
-        let shaper = self.shaper(window);
-        Some(
-            self.query(|editor, layout| {
-                layout.position_for_point(editor.document(), x, y, &shaper)
-            }),
-        )
-    }
-
-    fn flat_bounds(&mut self, pos: usize, window: &Window) -> Option<Bounds<Pixels>> {
-        let shaper = self.shaper(window);
-        let r = self
-            .query(|editor, layout| layout.bounds_for_position(editor.document(), pos, &shaper));
-        self.to_window(r)
-    }
-
-    fn flat_rects(&mut self, range: Range, window: &Window) -> Vec<Bounds<Pixels>> {
-        let shaper = self.shaper(window);
-        let rects =
-            self.query(|editor, layout| layout.rects_for_range(editor.document(), range, &shaper));
-        rects
-            .into_iter()
-            .filter_map(|r| self.to_window(r))
-            .collect()
-    }
-
-    pub(crate) fn laid_out_bounds_for_range(
-        &mut self,
-        range: Range,
-        window: &Window,
-    ) -> Option<Bounds<Pixels>> {
-        let shaper = self.shaper(window);
-        let mut rects = self.query(|editor, layout| {
-            (layout.block_count() > 0)
-                .then(|| layout.laid_out_rects_for_range(editor.document(), range, &shaper))
-        })?;
-        let layout = self.view.layout_mut();
-        let first = layout.block_at_position(range.start);
-        let last = layout.block_at_position(range.end.saturating_sub(1));
-        for block in first..=last {
-            if layout.block_layout(block).is_none() {
-                rects.push(layout.block_bounds(block));
-            }
-        }
-        rects
-            .into_iter()
-            .filter_map(|r| self.to_window(r))
-            .reduce(|a, b| a.union(&b))
     }
 
     fn is_focused(&self, window: &Window) -> bool {
@@ -1214,8 +759,6 @@ impl EditorView {
         self.deliver(Event::Pointer(pointer), window, cx);
     }
 
-    /// One autoscroll step, as the frame after one that asked for it runs
-    /// it: for a test window, whose platform delivers no frame requests.
     #[doc(hidden)]
     pub fn autoscroll_now(&mut self, _window: &Window, cx: &mut Context<Self>) {
         cx.notify();
@@ -1236,16 +779,17 @@ impl EditorView {
     }
 
     #[cfg(feature = "gpui")]
-    fn run_key(&self, node: gpui::accesskit::NodeId) -> Option<u64> {
-        self.a11y_nodes
-            .borrow()
-            .iter()
-            .find(|(id, _)| *id == node)
-            .map(|(_, key)| *key)
-    }
-
-    #[cfg(feature = "gpui")]
-    fn act(&mut self, action: A11yAction<'_>, cx: &mut Context<Self>) {
+    fn act(
+        &mut self,
+        action: gpui::accesskit::Action,
+        data: Option<&gpui::accesskit::ActionData>,
+        target: Option<gpui::accesskit::NodeId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let decoded = crate::tree::action(action, data, target, &self.a11y_nodes.borrow());
+        let Some(action) = decoded else {
+            return false;
+        };
         let shaper = crate::view::MonoShaper { advance: 10.0 };
         let mut platform = GpuiPlatform::default();
         let mut clipboard = GpuiClipboard { app: cx };
@@ -1260,17 +804,12 @@ impl EditorView {
         if platform.frame || changed || self.unshown() {
             self.redraw(cx);
         }
+        true
     }
 
     /// One AccessKit action aimed at the view's node: what its action
     /// listeners call, and what a test without a screen reader can call
     /// in their place. Answers whether the view took the action.
-    ///
-    /// A selection moves
-    /// whatever the view is, and an edit (`ReplaceSelectedText`, or
-    /// `SetValue`, which makes the value the whole text) is refused while
-    /// the view does not accept input. A selection naming a run the last
-    /// frame did not expose is not taken.
     #[cfg(feature = "gpui")]
     pub fn a11y_action(
         &mut self,
@@ -1278,50 +817,25 @@ impl EditorView {
         data: Option<&gpui::accesskit::ActionData>,
         cx: &mut Context<Self>,
     ) -> bool {
-        use gpui::accesskit::{Action, ActionData};
-        match (action, data) {
-            (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
-                let (Some(anchor), Some(focus)) = (
-                    self.run_key(selection.anchor.node),
-                    self.run_key(selection.focus.node),
-                ) else {
-                    return false;
-                };
-                self.act(
-                    A11yAction::SetSelection {
-                        anchor: (anchor, selection.anchor.character_index),
-                        focus: (focus, selection.focus.character_index),
-                    },
-                    cx,
-                );
-            }
-            (Action::ReplaceSelectedText, Some(ActionData::Value(text))) => {
-                self.act(A11yAction::ReplaceSelection(text), cx);
-            }
-            (Action::SetValue, Some(ActionData::Value(text))) => {
-                self.act(A11yAction::SetValue(text), cx);
-            }
-            _ => return false,
-        }
-        true
+        self.act(action, data, None, cx)
     }
 
     /// AccessKit's `ScrollIntoView` aimed at one of the view's run nodes,
     /// which the Windows adapter sends for a text range's `ScrollIntoView`
     /// to the run the range starts or ends in
-    /// ([`crate::view::accessible::A11yRequest::ScrollIntoView`]). Answers whether the node was a
-    /// run of the last frame's.
+    /// ([`crate::view::accessible::A11yRequest::ScrollIntoView`]).
     #[cfg(feature = "gpui")]
     pub fn a11y_scroll_into_view(
         &mut self,
         node: gpui::accesskit::NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(key) = self.run_key(node) else {
-            return false;
-        };
-        self.act(A11yAction::ScrollIntoView(key), cx);
-        true
+        self.act(
+            gpui::accesskit::Action::ScrollIntoView,
+            None,
+            Some(node),
+            cx,
+        )
     }
 
     fn take_window_settings(&mut self, window: &Window) -> Theme {
@@ -1329,7 +843,7 @@ impl EditorView {
             self.view.layout_mut().set_typography(typography);
         }
         self.view.front_end_mut().set_scale(window.scale_factor());
-        self.effective_theme(window.appearance())
+        self.style().effective_theme(window.appearance())
     }
 
     fn fitted_size(&mut self, width: Option<f32>, window: &Window, cx: &mut App) -> (f32, f32) {
@@ -1346,15 +860,13 @@ impl EditorView {
     /// The height the view takes at `width` fitted to its content, drawing
     /// nothing: shaped by the window's text system in the fonts, theme and
     /// scale the view's next frame takes from the window, kept between the
-    /// bounds of [`FrontEnd::sizing`] (unbounded while the view fills its
-    /// host). What a host asks to lay out around a note before it is on
-    /// screen, or to size one it shows read-only; the element asks the
-    /// same of GPUI's layout every frame.
+    /// bounds of [`FrontEnd::sizing`](crate::adapter::front_end::FrontEnd::sizing) (unbounded while the view fills its
+    /// host).
     pub fn measure(&mut self, width: f32, window: &Window) -> crate::view::fit::Fitted {
         let theme = self.take_window_settings(window);
         self.view.front_end_mut().set_theme(theme);
         let shaper = self.shaper(window);
-        self.bound(|bound| bound.measure(&shaper, width))
+        self.view.with_bound(|bound| bound.measure(&shaper, width))
     }
 
     fn frame(
@@ -1382,6 +894,15 @@ impl EditorView {
         let mut plan = PlanSurface::default();
         let (framed, platform) =
             self.door(window, cx, |view, kit| view.frame(area, kit, &mut plan));
+        self.took(&framed);
+        Framing {
+            framed,
+            platform,
+            parts: plan.parts,
+        }
+    }
+
+    fn took(&mut self, framed: &Framed) {
         self.shown = self.generation();
         let origin = framed.origin;
         self.last_exposed = self
@@ -1410,105 +931,19 @@ impl EditorView {
             self.host_scroll = framed.host_scroll;
         }
         self.last_nodes.clone_from(&framed.nodes);
-        Framing {
-            framed,
-            platform,
-            parts: plan.parts,
-        }
-    }
-
-    crate::model::pub_for_testing! {
-        #[cfg_attr(not(feature = "testing"), allow(dead_code, reason = "a headless frame for tests"))]
-        fn prepaint_with(
-            &mut self,
-            bounds: Bounds<Pixels>,
-            theme: Theme,
-            shaper: &dyn Shaper,
-            focused: bool,
-        ) -> Prepaint {
-            self.view.front_end_mut().set_theme(theme);
-            self.view.front_end_mut().set_focused(focused);
-            self.bounds = Some(bounds);
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            let at = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-            #[cfg_attr(
-                not(feature = "reflow"),
-                expect(unused_mut, reason = "the motion takes its frame out")
-            )]
-            let (mut prepared, origin) = self.bound(|bound| {
-                let prepared = bound.prepare(shaper, (width, height));
-                let origin = bound.place(at, width, prepared.viewport);
-                (prepared, origin)
-            });
-            self.shown = self.generation();
-            #[cfg(feature = "reflow")]
-            let reflow = prepared.reflow.take();
-            if prepared.host_reveal.is_some() {
-                self.host_reveal = prepared.host_reveal;
-            }
-            let to_window = |r: Rect| to_window_rect(r, origin);
-            let blocks: Vec<(usize, (f32, f32), Rc<BlockLayout>)> = prepared
-                .blocks
-                .iter()
-                .map(|(i, (x, y), layout)| (*i, (origin.0 + x, origin.1 + y), layout.clone()))
-                .collect();
-            self.last_exposed = blocks.clone();
-            let paint::Decorations {
-                selection,
-                caret,
-                selected_atoms,
-                ..
-            } = prepared.decorations;
-            #[cfg(feature = "reflow")]
-            let nodes = match &reflow {
-                Some(motion) => motion.nodes.clone(),
-                None => prepared.nodes,
-            };
-            #[cfg(not(feature = "reflow"))]
-            let nodes = prepared.nodes;
-            self.last_nodes.clone_from(&nodes);
-            #[cfg(feature = "reflow")]
-            let (selection, caret, selected_atoms) = if reflow.is_some() {
-                (Vec::new(), None, Vec::new())
-            } else {
-                (selection, caret, selected_atoms)
-            };
-            Prepaint {
-                steps: prepared.steps,
-                blocks,
-                theme,
-                typography: self.view.typography().clone(),
-                selection: selection.into_iter().map(to_window).collect(),
-                selected_atoms,
-                decorations: prepared.annotations,
-                caret: caret.map(to_window),
-                frame: prepared.frame,
-                nodes,
-                origin,
-                #[cfg(feature = "reflow")]
-                reflow,
-            }
-        }
     }
 
     /// One frame drawn headless into a list, in paint order: every
     /// rectangle, line, label and block of text the view, its extensions
     /// and its node and inline views draw, with the clips around them
-    /// ([`crate::view::Drawn`]). It is drawn as a still
-    /// ([`crate::adapter::front_end::Area::still`]) in `theme`, laid out
-    /// by `shaper`, focused or not: the column's top-left at
-    /// `bounds.origin`, unscrolled, with no background and the caret shown
-    /// whatever its blink. For a test that reads what a frame paints
-    /// without a window to paint into; the window's own frames are not
-    /// drawn this way.
+    /// ([`crate::view::Drawn`]).
     #[cfg(feature = "testing")]
     #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
     pub fn draw_with(
         &mut self,
         bounds: Bounds<Pixels>,
         theme: Theme,
-        shaper: &dyn Shaper,
+        shaper: &dyn crate::view::shaper::Shaper,
         focused: bool,
     ) -> Vec<crate::view::Drawn> {
         self.view.front_end_mut().set_theme(theme);
@@ -1528,8 +963,7 @@ impl EditorView {
             platform: &mut platform,
         };
         let framed = self.view.frame(area, &mut kit, &mut surface);
-        self.shown = self.generation();
-        self.last_nodes.clone_from(&framed.nodes);
+        self.took(&framed);
         surface.into_log()
     }
 }
@@ -1577,8 +1011,8 @@ impl EntityInputHandler for EditorView {
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<StdRange<usize>> {
         self.view
-            .source
-            .read(|editor| ime::marked_range_utf16(editor, &self.view.layout))
+            .mount
+            .read_editor(|editor| ime::marked_range_utf16(editor, &self.view.layout))
             .ok()?
     }
 
@@ -1644,26 +1078,22 @@ impl EntityInputHandler for EditorView {
     }
 }
 
-/// A host's gestures and the presentation ([`crate::view::presentation`]).
 impl EditorView {
     /// Begin a gesture owned by the view's extension of type `E`
     /// ([`crate::extension::Gesture`]): what a hosted element's own
     /// press handler calls (a grip in a node), since the element may be
     /// gone before the drag ends (scrolled off, collapsed) and GPUI's own
-    /// drag listeners with it. Every move and the release then reach `E`'s
-    /// [`crate::extension::Extension::gesture`] wherever the pointer
-    /// is, the view takes no press, Escape cancels it, and the view takes
-    /// focus so Escape arrives. Answers false when the view has no
-    /// extension of type `E`. A host may still paint its image in GPUI's
-    /// own drag layer (`on_drag`): the gesture is what routes the pointer
-    /// and autoscrolls.
+    /// drag listeners with it.
     pub fn begin_gesture<E: crate::view::extension::Extension>(
         &mut self,
         gesture: crate::view::extension::Gesture,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.bound(|bound| bound.begin_gesture::<E>(gesture)) {
+        if !self
+            .view
+            .with_bound(|bound| bound.begin_gesture::<E>(gesture))
+        {
             return false;
         }
         let handle = self.focus_handle(cx);
@@ -1676,14 +1106,16 @@ impl EditorView {
     /// [`crate::extension::GestureEvent::Cancel`]. Nothing happens when no
     /// gesture runs.
     pub fn cancel_gesture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.core().gesture().is_none() {
+        if self.view.front_end().gesture().is_none() {
             return;
         }
         let response = {
             let shaper = self.shaper(window);
             let mut clipboard = GpuiClipboard { app: cx };
             let mut board = crate::view::seam::Board::lent(&mut clipboard);
-            let answer = self.bound(|bound| bound.cancel_gesture(&shaper, &mut board));
+            let answer = self
+                .view
+                .with_bound(|bound| bound.cancel_gesture(&shaper, &mut board));
             board.flush();
             answer
         };
@@ -1692,44 +1124,10 @@ impl EditorView {
             platform.focus = true;
         }
         platform.frame = response.redraw || response.animate;
-        let response =
-            self.bound(|bound| crate::view::seam::Seam::announce(bound, response.consumed));
+        let response = self
+            .view
+            .with_bound(|bound| crate::view::seam::Seam::announce(bound, response.consumed));
         self.apply(response, platform, window, cx);
-    }
-
-    pub(crate) fn node_image(
-        &mut self,
-        node: crate::engine::NodeRef,
-        window: &Window,
-    ) -> Option<crate::view::layout::NodeImage> {
-        let shaper = self.shaper(window);
-        self.query(|editor, layout| layout.node_image(editor.document(), node, &shaper))
-    }
-
-    pub(crate) fn node_room(
-        &mut self,
-        node: crate::engine::NodeRef,
-        window: &Window,
-    ) -> Option<f32> {
-        let shaper = self.shaper(window);
-        self.query(|editor, layout| layout.node_room(editor.document(), node, &shaper))
-    }
-
-    pub(crate) fn set_presentation(
-        &mut self,
-        presentation: crate::view::presentation::Presentation,
-        cx: &mut Context<Self>,
-    ) {
-        self.bound(|bound| bound.set_presentation(presentation));
-        cx.notify();
-    }
-
-    pub(crate) fn gap_frames(&mut self) -> Vec<(usize, Bounds<Pixels>)> {
-        let frames = self.layout_mut().gap_frames();
-        frames
-            .into_iter()
-            .filter_map(|(gap, frame)| Some((gap, self.to_window(frame)?)))
-            .collect()
     }
 }
 
@@ -1746,7 +1144,6 @@ impl Render for EditorView {
         if self.hosting.subscriptions.is_empty() {
             self.hosting.subscriptions = Self::hosted_focus_listeners(&focus, window, cx);
         }
-        let label = self.a11y_label.clone();
         let cursor = to_cursor_style(self.cursor);
         let root = div().id("editor-document");
         let root = match self.view.front_end().sizing() {
@@ -1764,8 +1161,11 @@ impl Render for EditorView {
             root
         };
         #[cfg(feature = "gpui")]
-        let root = self.accessible(root, &label, window, cx);
-        root.child(EditorElement::new(cx.entity(), label))
+        let root = {
+            let label = self.a11y_label.clone();
+            self.accessible(root, &label, window, cx)
+        };
+        root.child(EditorElement::new(cx.entity()))
     }
 }
 
@@ -1784,15 +1184,7 @@ impl EditorView {
         } else {
             Role::Document
         };
-        let actions: &[gpui::accesskit::Action] = if node.accepts_edits {
-            &[
-                gpui::accesskit::Action::SetTextSelection,
-                gpui::accesskit::Action::ReplaceSelectedText,
-                gpui::accesskit::Action::SetValue,
-            ]
-        } else {
-            &[gpui::accesskit::Action::SetTextSelection]
-        };
+        let actions = crate::tree::root_actions(node.accepts_edits);
         let mut root = root.role(role).aria_label(label.to_owned());
         if let Some(hint) = self.view.layout_mut().empty_hint() {
             root = root.aria_placeholder(hint.to_owned());
@@ -1880,77 +1272,11 @@ fn push_tree(
 #[derive(Debug)]
 pub(crate) struct EditorElement {
     view: Entity<EditorView>,
-    #[cfg_attr(not(feature = "gpui"), allow(dead_code))]
-    a11y_label: String,
 }
 
 impl EditorElement {
-    pub(crate) fn new(view: Entity<EditorView>, a11y_label: impl Into<String>) -> EditorElement {
-        EditorElement {
-            view,
-            a11y_label: a11y_label.into(),
-        }
-    }
-}
-
-crate::model::pub_for_testing_item! {
-    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
-    /// What a frame would draw, prepared headless ([`EditorView::prepaint_with`]),
-    /// in window coordinates: for a test that reads a frame without a window
-    /// to paint into.
-    #[derive(Debug)]
-    pub struct Prepaint {
-        /// What the view itself draws this frame, in document space and in
-        /// order ([`crate::adapter::front_end::paint`]). Every field below that carries
-        /// geometry is one of these steps in window coordinates, kept for
-        /// the consumers that read them.
-        pub steps: Vec<paint::Step>,
-        /// The exposed blocks: index, window origin, layout.
-        pub blocks: Vec<(usize, (f32, f32), Rc<BlockLayout>)>,
-        /// The colors in effect.
-        pub theme: Theme,
-        /// The typography in effect (what a [`BlockRenderer`] is told).
-        pub typography: Typography,
-        /// Selection rectangles (empty when collapsed, or while the view does
-        /// not accept input).
-        pub selection: Vec<Bounds<Pixels>>,
-        /// The inline atoms the selection covers, as `(block, character
-        /// offset)`. The selection quad goes under the text and an atom's
-        /// chip goes over it, so the chip is what has to show the selection
-        /// ([`crate::extension::AtomInfo::selected`]).
-        ///
-        /// Empty while the view does not accept input, as `selection` is:
-        /// the engine's selection may be set then but is not drawn, so a chip
-        /// inside it does not highlight either.
-        pub selected_atoms: Vec<(usize, usize)>,
-        /// The range annotations on screen of the kinds the extensions draw,
-        /// in document order, each with the rows it covers in document
-        /// space: what every extension's `Canvas` carries this frame.
-        ///
-        /// Empty unless an installed bundle draws the kind
-        /// (`DocumentLayout::draw_annotations`), because the view draws
-        /// nothing for an annotation on its own. Public so a headless test
-        /// can assert the geometry without a window to paint into.
-        pub decorations: Vec<crate::view::frame::MeasuredAnnotation>,
-        /// The caret bar (`None` for a range selection, or while the view does
-        /// not accept input).
-        pub caret: Option<Bounds<Pixels>>,
-        /// The frame as the extension sees it.
-        pub frame: Frame,
-        /// The nodes a view is registered for that the frame exposes, in
-        /// **document space** ([`crate::extension::frame::Prepared::nodes`]; while
-        /// text moves, where the motion has them): what the node views paint
-        /// and what the element hosts their live elements for.
-        pub nodes: Vec<crate::view::node::ExposedNode>,
-        /// Window coordinates of document-space `(0, 0)`.
-        pub origin: (f32, f32),
-        /// While text moves after a change of what is hidden
-        /// ([`ViewStyleMut::set_reflow`](crate::gpui::ViewStyleMut::set_reflow)): the motion at this frame
-        /// ([`crate::extension::frame::Prepared::reflow`]).
-        /// The caret, the selection and the selected atoms are empty then.
-        #[cfg(feature = "reflow")]
-        #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
-        pub reflow: Option<ReflowFrame>,
+    pub(crate) fn new(view: Entity<EditorView>) -> EditorElement {
+        EditorElement { view }
     }
 }
 
@@ -2059,7 +1385,7 @@ impl Element for EditorElement {
                     let mut platform = std::mem::take(&mut framing.platform);
                     platform.merge(again.platform);
                     let mut response = std::mem::take(&mut framing.framed.response);
-                    merge_response(&mut response, again.framed.response);
+                    response.merge(again.framed.response);
                     framing = Framing {
                         framed: Framed {
                             response,
@@ -2117,8 +1443,8 @@ impl Element for EditorElement {
                 let handle = view.focus_handle(cx);
                 let marked_start = view
                     .view
-                    .source
-                    .read(|editor| editor.composition_range())
+                    .mount
+                    .read_editor(|editor| editor.composition_range())
                     .ok()
                     .flatten()
                     .map(|r| r.start);
@@ -2241,32 +1567,4 @@ impl Element for EditorElement {
             }
         });
     }
-
-    #[cfg(feature = "gpui")]
-    fn a11y_role(&self) -> Option<Role> {
-        None
-    }
-
-    #[cfg(feature = "gpui")]
-    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
-        node.set_label(self.a11y_label.clone());
-    }
-
-    #[cfg(feature = "gpui")]
-    fn a11y_synthetic_children(
-        &mut self,
-        _prepaint: &mut Drawing,
-        _builder: &mut A11ySubtreeBuilder,
-    ) {
-    }
-}
-
-fn merge_response(into: &mut Response, more: Response) {
-    into.consumed |= more.consumed;
-    into.changed += more.changed;
-    if more.height.is_some() {
-        into.height = more.height;
-    }
-    into.failed.extend(more.failed);
-    into.forwarded.extend(more.forwarded);
 }

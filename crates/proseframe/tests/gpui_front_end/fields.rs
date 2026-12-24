@@ -6,7 +6,7 @@ use gpui::{
     AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render, Styled,
     TestAppContext, VisualTestContext, Window, div, px,
 };
-use proseframe::engine::SurfaceConfig;
+use proseframe::engine::{Command, SurfaceConfig};
 use proseframe::gpui::{EditorEvent, EditorView};
 use proseframe::model::{
     AttrKind, AttrRef, AttrSpec, AttrValue, Block, BlockSpec, ContainerId, Document, Schema,
@@ -15,6 +15,7 @@ use proseframe::model::{
 use proseframe::view::clock::ManualClock;
 
 use crate::focus::focus;
+use crate::front_end_kit::FieldLink;
 use crate::mounted::{self, Handle, typography};
 
 fn schema() -> Schema {
@@ -78,15 +79,29 @@ fn open(cx: &mut TestAppContext) -> Rig<'_> {
         SurfaceConfig::rich_text().formatting(false),
         &ManualClock::new(0),
     );
+    let link = Rc::new(FieldLink::new(&outer_doc, &inner_doc, bound));
     let (outer_mount, inner_mount) = (outer_doc.clone(), inner_doc);
     let (root, cx) = cx.add_window_view(move |_, cx| {
         let outer = cx.new(|cx| mounted::view(&outer_mount, typography(), cx));
         let inner = cx.new(|cx| mounted::view(&inner_mount, typography(), cx));
-        inner.update(cx, |inner, cx| inner.bind_text(&outer, bound, cx));
+        let inward = link.clone();
         cx.subscribe(&inner, move |_, _, event: &EditorEvent, _| match event {
-            EditorEvent::ForwardUndo => log.borrow_mut().push("undo"),
-            EditorEvent::ForwardRedo => log.borrow_mut().push("redo"),
+            EditorEvent::Changed => link.sync(&[]),
+            EditorEvent::ForwardUndo => {
+                log.borrow_mut().push("undo");
+                link.sync(&[Command::Undo]);
+            }
+            EditorEvent::ForwardRedo => {
+                log.borrow_mut().push("redo");
+                link.sync(&[Command::Redo]);
+            }
             _ => {}
+        })
+        .detach();
+        cx.subscribe(&outer, move |_, _, event: &EditorEvent, _| {
+            if matches!(event, EditorEvent::Changed) {
+                inward.sync(&[]);
+            }
         })
         .detach();
         Root { outer, inner }

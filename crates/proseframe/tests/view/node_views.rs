@@ -322,17 +322,71 @@ fn the_quotation_keeps_its_inset_and_bar_through_its_node_view() {
 }
 
 #[test]
-fn a_quoted_list_item_keeps_its_marker_indent_and_gains_the_inset() {
-    let mut doc = doc(&[(&[], "item")]);
-    doc.set_block_type(0, BlockType::bullet(0)).unwrap();
-    let item = doc.block(0).unwrap().block;
-    doc.set_block_type(0, item.within(builtin::BLOCKQUOTE))
-        .unwrap();
-    doc.take_changes();
-    let mut layout = layout_for(&doc, 300.0);
-    let laid_out = layout.ensure_block(&doc, 0, &SHAPER);
-    assert_eq!(laid_out.text_x, 30.0 + 20.0);
-    assert!(laid_out.style.quote);
+fn the_quotations_view_gives_its_inset_and_bar_to_what_it_is_registered_for() {
+    type Setup = fn(&mut DocumentLayout);
+    let cases: [(&str, &str, bool, Setup, f32, bool); 5] = [
+        (
+            "a quotation",
+            builtin::BLOCKQUOTE,
+            false,
+            |_| {},
+            20.0,
+            true,
+        ),
+        (
+            "a quoted list item keeps its marker indent",
+            builtin::BLOCKQUOTE,
+            true,
+            |_| {},
+            30.0 + 20.0,
+            true,
+        ),
+        (
+            "the view removed",
+            builtin::BLOCKQUOTE,
+            false,
+            |layout| assert!(layout.remove_node_view(builtin::BLOCKQUOTE).is_some()),
+            0.0,
+            false,
+        ),
+        (
+            "another container",
+            "aside",
+            false,
+            |layout| {
+                layout.set_node_view("aside", Rc::new(QuoteView));
+            },
+            20.0,
+            true,
+        ),
+        (
+            "another view for the quotation",
+            builtin::BLOCKQUOTE,
+            false,
+            |layout| {
+                layout.set_node_view(builtin::BLOCKQUOTE, Rc::new(Card::new(7.0, 0.0, 0.0, 0.0)));
+            },
+            7.0,
+            false,
+        ),
+    ];
+    for (name, container, bullet, setup, text_x, bar) in cases {
+        let mut doc = doc(&[(&[], "text")]);
+        if bullet {
+            doc.set_block_type(0, BlockType::bullet(0)).unwrap();
+        }
+        let block = doc.block(0).unwrap().block;
+        doc.set_block_type(0, block.within(container)).unwrap();
+        doc.take_changes();
+        let mut layout = layout_for(&doc, 300.0);
+        setup(&mut layout);
+        let laid_out = layout.ensure_block(&doc, 0, &SHAPER);
+        assert_eq!(
+            (laid_out.text_x, laid_out.style.quote),
+            (text_x, bar),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -343,36 +397,6 @@ fn a_quoted_blocks_estimate_takes_the_inset_before_anything_is_shaped() {
     assert_eq!(layout.total_height(), 3.0 * 20.0 + 10.0);
     let plain = doc(&[(&[], &text)]);
     assert_eq!(layout_for(&plain, 200.0).total_height(), 2.0 * 20.0 + 10.0);
-}
-
-#[test]
-fn removing_the_quotations_view_takes_its_inset_and_bar_away() {
-    let doc = doc(&[(&[builtin::BLOCKQUOTE], "quoted")]);
-    let mut layout = layout_for(&doc, 300.0);
-    assert!(layout.remove_node_view(builtin::BLOCKQUOTE).is_some());
-    let laid_out = layout.ensure_block(&doc, 0, &SHAPER);
-    assert_eq!(laid_out.text_x, 0.0);
-    assert!(!laid_out.style.quote);
-}
-
-#[test]
-fn the_quotations_view_registered_for_another_container_gives_it_the_bar() {
-    let doc = doc(&[(&["aside"], "aside text")]);
-    let mut layout = layout_for(&doc, 300.0);
-    layout.set_node_view("aside", Rc::new(QuoteView));
-    let laid_out = layout.ensure_block(&doc, 0, &SHAPER);
-    assert_eq!(laid_out.text_x, 20.0);
-    assert!(laid_out.style.quote);
-}
-
-#[test]
-fn a_view_registered_for_blockquote_replaces_the_inset_and_the_bar() {
-    let doc = doc(&[(&[builtin::BLOCKQUOTE], "quoted")]);
-    let mut layout = layout_for(&doc, 300.0);
-    layout.set_node_view(builtin::BLOCKQUOTE, Rc::new(Card::new(7.0, 0.0, 0.0, 0.0)));
-    let laid_out = layout.ensure_block(&doc, 0, &SHAPER);
-    assert_eq!(laid_out.text_x, 7.0);
-    assert!(!laid_out.style.quote);
 }
 
 const UNDER: Color = Color::rgb(0x00ff00);
@@ -990,19 +1014,16 @@ fn padded_host() -> (TestHost, Rect) {
 }
 
 #[test]
-fn a_code_blocks_panel_inside_a_hosts_node_stands_in_its_text_frame() {
+fn a_code_panel_a_block_atom_and_a_quotation_bar_inside_a_hosts_node_stand_in_its_text_frame() {
     let (mut host, text_frame) = padded_host();
     let theme = host.theme();
     let drawn = host.draw();
     let panels = rects_in(&drawn, theme.code_block_background);
     assert_eq!(panels.len(), 1);
     assert_eq!(
-        panels[0].x, text_frame.x,
-        "the panel starts at the text frame"
-    );
-    assert_eq!(
-        panels[0].width, text_frame.width,
-        "and ends at its right edge"
+        (panels[0].x, panels[0].width),
+        (text_frame.x, text_frame.width),
+        "the code panel spans the text frame"
     );
     let code = host.layout.block_layout(1).unwrap().clone();
     assert_eq!(
@@ -1013,24 +1034,12 @@ fn a_code_blocks_panel_inside_a_hosts_node_stands_in_its_text_frame() {
         code.style.indent,
         host.layout.typography().code_block_padding
     );
-}
 
-#[test]
-fn a_block_atoms_box_inside_a_hosts_node_stands_in_its_text_frame() {
-    let (mut host, text_frame) = padded_host();
-    host.prepare();
     let place = host.layout.block_place(2);
-    assert_eq!(place.x, text_frame.x);
-    assert_eq!(place.width, text_frame.width);
+    assert_eq!((place.x, place.width), (text_frame.x, text_frame.width));
     let rule = host.layout.block_bounds(2);
     assert_eq!((rule.x, rule.width), (text_frame.x, text_frame.width));
-}
 
-#[test]
-fn a_quotation_inside_a_hosts_node_draws_its_bar_in_the_text_frame() {
-    let (mut host, text_frame) = padded_host();
-    let theme = host.theme();
-    let drawn = host.draw();
     let bars = rects_in(&drawn, theme.quote_bar);
     assert_eq!(bars.len(), 1);
     assert_eq!(
@@ -1150,17 +1159,15 @@ fn a_view_that_draws_its_selection_gets_no_fill_over_its_node() {
     assert_eq!(rects_in(&drawn, RING), vec![nodes[0].frame], "its own look");
     let prepared = host.prepare();
     assert_eq!(prepared.decorations.node_selection, None);
-}
 
-#[test]
-fn a_view_may_leave_one_nodes_selection_to_the_editor() {
-    let mut host = self_selecting_host();
-    let selection = host.theme().selection;
     select_node(&mut host, 3, Some(0));
-    let nodes = host.node_frames();
-    assert!(nodes[1].selected);
+    assert!(host.node_frames()[1].selected);
     let drawn = host.draw();
-    assert_eq!(rects_in(&drawn, selection).len(), 1, "the editor's fill");
+    assert_eq!(
+        rects_in(&drawn, selection).len(),
+        1,
+        "a view may leave one node's selection to the editor"
+    );
 }
 
 #[test]
@@ -1252,31 +1259,61 @@ fn tinted_host() -> TestHost {
 }
 
 #[test]
-fn text_selected_inside_a_node_is_drawn_in_its_views_fill() {
-    let mut host = tinted_host();
-    let selection = host.theme().selection;
-    let inside = host.block_start(1).unwrap();
-    host.select(inside, inside + 2);
-    let drawn = host.draw();
-    assert_eq!(rects_in(&drawn, TINT).len(), 1, "the view's fill");
-    assert!(rects_in(&drawn, selection).is_empty(), "not the theme's");
-    let prepared = host.prepare();
-    assert_eq!(prepared.decorations.selection.len(), 1);
-    assert_eq!(prepared.decorations.selection_tints, vec![(0, TINT)]);
-}
+fn a_selection_takes_the_fill_of_the_innermost_node_with_one_over_its_blocks_only() {
+    type Select = fn(&mut TestHost);
+    let cases: [(&str, Select, [usize; 3]); 5] = [
+        (
+            "text inside a node",
+            |host| {
+                let inside = host.block_start(1).unwrap();
+                host.select(inside, inside + 2);
+            },
+            [0, 1, 0],
+        ),
+        (
+            "a range through the node",
+            |host| {
+                let before = host.block_start(0).unwrap() + 1;
+                let after = host.block_start(5).unwrap() + 2;
+                host.select(before, after);
+            },
+            [3, 2, 1],
+        ),
+        (
+            "text in the inner node",
+            |host| {
+                let deep = host.block_start(3).unwrap();
+                host.select(deep, deep + 3);
+            },
+            [0, 0, 1],
+        ),
+        (
+            "the node selected",
+            |host| select_node(host, 1, Some(0)),
+            [0, 1, 0],
+        ),
+        (
+            "a node with no fill selected",
+            |host| select_node(host, 4, Some(0)),
+            [1, 0, 0],
+        ),
+    ];
+    for (name, select, want) in cases {
+        let mut host = tinted_host();
+        let selection = host.theme().selection;
+        select(&mut host);
+        let drawn = host.draw();
+        let counts = [selection, TINT, INNER_TINT].map(|fill| rects_in(&drawn, fill).len());
+        assert_eq!(counts, want, "{name}: {drawn:#?}");
+    }
 
-#[test]
-fn a_range_through_a_node_takes_its_fill_over_its_blocks_only() {
     let mut host = tinted_host();
     let selection = host.theme().selection;
     let before = host.block_start(0).unwrap() + 1;
     let after = host.block_start(5).unwrap() + 2;
     host.select(before, after);
-    let drawn = host.draw();
-    assert_eq!(rects_in(&drawn, selection).len(), 3, "{drawn:#?}");
-    assert_eq!(rects_in(&drawn, TINT).len(), 2);
-    assert_eq!(rects_in(&drawn, INNER_TINT).len(), 1);
-    let order: Vec<Color> = drawn
+    let order: Vec<Color> = host
+        .draw()
         .iter()
         .filter_map(|d| d.fill())
         .filter(|fill| [selection, TINT, INNER_TINT].contains(fill))
@@ -1285,32 +1322,14 @@ fn a_range_through_a_node_takes_its_fill_over_its_blocks_only() {
         order,
         vec![selection, TINT, TINT, INNER_TINT, selection, selection]
     );
-}
 
-#[test]
-fn the_innermost_node_with_a_fill_decides() {
-    let mut host = tinted_host();
-    let deep = host.block_start(3).unwrap();
-    host.select(deep, deep + 3);
-    let drawn = host.draw();
-    assert_eq!(rects_in(&drawn, INNER_TINT).len(), 1);
-    assert!(rects_in(&drawn, TINT).is_empty());
-}
-
-#[test]
-fn a_node_selection_is_drawn_in_its_views_fill() {
-    let mut host = tinted_host();
-    let selection = host.theme().selection;
+    let inside = host.block_start(1).unwrap();
+    host.select(inside, inside + 2);
+    let prepared = host.prepare();
+    assert_eq!(prepared.decorations.selection.len(), 1);
+    assert_eq!(prepared.decorations.selection_tints, vec![(0, TINT)]);
     select_node(&mut host, 1, Some(0));
-    let drawn = host.draw();
-    assert_eq!(rects_in(&drawn, TINT).len(), 1, "{drawn:#?}");
-    assert!(rects_in(&drawn, selection).is_empty());
     assert_eq!(host.prepare().decorations.node_selection_tint, Some(TINT));
-
-    select_node(&mut host, 4, Some(0));
-    let drawn = host.draw();
-    assert_eq!(rects_in(&drawn, selection).len(), 1, "the plain aside's");
-    assert!(rects_in(&drawn, TINT).is_empty());
 }
 
 #[derive(Default)]

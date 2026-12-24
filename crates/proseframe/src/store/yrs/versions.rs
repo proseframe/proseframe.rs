@@ -56,6 +56,13 @@ impl Versions {
         }
     }
 
+    pub(super) fn forget_deletes(&mut self, ds: &IdSet) {
+        if !ds.is_empty() {
+            self.pending = self.pending.diff(ds);
+            self.deleted = self.deleted.diff(ds);
+        }
+    }
+
     pub(super) fn deleted(&self) -> &IdSet {
         &self.deleted
     }
@@ -81,16 +88,25 @@ impl Versions {
     pub(super) fn view(&self, version: &Version) -> Option<VersionView> {
         let key: [u8; 16] = version.as_bytes().try_into().ok()?;
         let at = *self.by_key.get(&key)?;
+        Some(VersionView {
+            sv: self.records[at].sv.clone(),
+            ds: self.deleted_by(at),
+        })
+    }
+
+    pub(super) fn deleted_at(&self, sv: &StateVector) -> Option<IdSet> {
+        let at = self.records.iter().rposition(|r| r.sv == *sv)?;
+        Some(self.deleted_by(at))
+    }
+
+    fn deleted_by(&self, at: usize) -> IdSet {
         let mut ds = IdSet::new();
         for r in &self.records[..=at] {
             if !r.ds.is_empty() {
                 ds.merge_with(r.ds.clone());
             }
         }
-        Some(VersionView {
-            sv: self.records[at].sv.clone(),
-            ds,
-        })
+        ds
     }
 
     pub(super) fn for_copy(&self, nonce: u64) -> Versions {

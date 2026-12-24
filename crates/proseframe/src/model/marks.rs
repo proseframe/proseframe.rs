@@ -1,15 +1,5 @@
 //! Formatting marks: the open [`Mark`] value and the mark API on
 //! [`Document`].
-//!
-//! Formatting is stored as marks on the text: one name,
-//! one scalar value. The schema's [`crate::model::MarkSpec`] for a name decides
-//! how a [`Mark`] maps onto that value (a mark with no attribute stores
-//! `true`; a mark with one attribute stores that attribute's value), what
-//! its expansion policy is (whether text typed at a boundary inherits it)
-//! and which other marks it excludes.
-//!
-//! A mark the schema does not know is still readable and writable: its
-//! value is kept as a string under the attribute [`UNKNOWN_MARK_ATTR`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -147,13 +137,6 @@ impl From<Expansion> for Expand {
 
 impl Document {
     pub_for_internals_item! {
-        /// Override the schema's expansion policy for a mark name in this
-        /// document.
-        ///
-        /// The policy decides typing at the edges of marks written from now
-        /// on. At the edges of marks already written under another policy,
-        /// what typed text gets is store-defined (case 3 of
-        /// [`crate::store::Store::mark`]): set the policy before marking.
         fn configure_expansion(&mut self, name: &str, expansion: Expansion) {
             self.expansion.insert(name.to_owned(), expansion);
         }
@@ -183,20 +166,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Apply (`on`) or clear a formatting mark over `range`. Applying a
-        /// mark first clears the marks its spec excludes, in the same entry.
-        ///
-        /// Applied, the mark goes only where it may stand, as ProseMirror's
-        /// `addMark` marks only the nodes whose parent allows it: never on
-        /// the tokens of an inline container that is not an
-        /// [atom](crate::model::InlineSpec::atom), and never inside a node
-        /// whose type does not allow it ([`crate::model::InlineSpec::marks`]).
-        /// A range where it may stand nowhere changes nothing.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidRange`] for a range outside the document, [`ModelError::Schema`] for a
-        /// mark the schema refuses, and the store's error.
         fn set_mark(&mut self, range: impl Into<Range>, mark: &Mark, on: bool) -> Result<()> {
             let range = range.into();
             self.check_mark_range(&range)?;

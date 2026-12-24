@@ -38,10 +38,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Render,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, rgb, size,
+    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Render, Window, div,
+    prelude::*, px, rgb,
 };
-use gpui_platform::application;
 use proseframe::document::{Edit, EditOptions, Error, Feature, Initial, Kit, Session};
 use proseframe::engine::Boundary;
 use proseframe::extension::{Canvas, Extension, Frame, Host, Layer, Painter, Slot};
@@ -257,73 +256,54 @@ impl Extension for Headers {
 
 fn main() {
     let dark = std::env::args().any(|a| a == "--dark");
-    application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds {
-            origin: point(px(120.0), px(80.0)),
-            size: size(px(1000.0), px(760.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("edit motion".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let turns = conversation();
-                let names = Rc::new(RefCell::new(Names {
-                    now: turns.iter().map(|t| t.speaker).collect(),
-                    before: Vec::new(),
-                }));
-                // The host's model is the truth: the text is read, not
-                // typed into.
-                let doc = {
-                    let names = names.clone();
-                    let headers = Feature::new("headers").extension(move || Headers {
-                        names: names.clone(),
-                        frames: Vec::new(),
-                    });
-                    document(&turns, headers)
-                };
-                let view = cx.new(|cx| {
-                    let mut view = EditorView::new(doc.clone(), cx);
-                    view.style_mut().set_theme_override(dark.then(Theme::dark));
-                    view.set_a11y_label("Conversation".to_owned());
-                    view.style_mut().set_reflow(true);
-                    view.style_mut().set_text_input(false);
-                    view
+    proseframe_examples::run(
+        "edit motion",
+        (120.0, 80.0),
+        (1000.0, 760.0),
+        move |window, cx| {
+            let turns = conversation();
+            let names = Rc::new(RefCell::new(Names {
+                now: turns.iter().map(|t| t.speaker).collect(),
+                before: Vec::new(),
+            }));
+            // The host's model is the truth: the text is read, not
+            // typed into.
+            let doc = {
+                let names = names.clone();
+                let headers = Feature::new("headers").extension(move || Headers {
+                    names: names.clone(),
+                    frames: Vec::new(),
                 });
-                view.update(cx, |view, cx| {
-                    view.style_mut().set_presentation(presentation(&turns), cx)
-                });
-                let demo = cx.new(|cx| Demo {
-                    doc,
-                    view,
-                    turns,
-                    names,
-                    chosen: 0,
-                    undo: Vec::new(),
-                    redo: Vec::new(),
-                    slow: false,
-                    motion: true,
-                    dark,
-                    focus: cx.focus_handle(),
-                });
-                window.focus(&demo.read(cx).focus.clone(), cx);
-                demo
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+                document(&turns, headers)
+            };
+            let view = cx.new(|cx| {
+                let mut view = EditorView::new(doc.clone(), cx);
+                view.style_mut().set_theme_override(dark.then(Theme::dark));
+                view.set_a11y_label("Conversation".to_owned());
+                view.style_mut().set_reflow(true);
+                view.style_mut().set_text_input(false);
+                view
+            });
+            view.update(cx, |view, cx| {
+                view.style_mut().set_presentation(presentation(&turns), cx)
+            });
+            let demo = cx.new(|cx| Demo {
+                doc,
+                view,
+                turns,
+                names,
+                chosen: 0,
+                undo: Vec::new(),
+                redo: Vec::new(),
+                slow: false,
+                motion: true,
+                dark,
+                focus: cx.focus_handle(),
+            });
+            window.focus(&demo.read(cx).focus.clone(), cx);
+            demo
+        },
+    );
 }
 
 struct Demo {

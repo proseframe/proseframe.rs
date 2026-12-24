@@ -5,8 +5,6 @@ use crate::model::document::Document;
 use crate::model::error::{ModelError, Result};
 
 pub_for_internals_item! {
-    /// The UTF-8 byte offset of code point `cp` in `text` (`cp` may equal the
-    /// code point count, giving `text.len()`). `None` when out of range.
     pub fn byte_offset(text: &str, cp: usize) -> Option<usize> {
         if cp == 0 {
             return Some(0);
@@ -19,8 +17,6 @@ pub_for_internals_item! {
 }
 
 pub_for_internals_item! {
-    /// The code point offset of byte `byte` in `text`. `None` when `byte` is
-    /// out of range or not on a code point boundary.
     pub fn code_point_offset(text: &str, byte: usize) -> Option<usize> {
         if byte > text.len() || !text.is_char_boundary(byte) {
             return None;

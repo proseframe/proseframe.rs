@@ -1,26 +1,11 @@
 use crate::model::common;
 
-use common::{check_cache, show, sync};
+use common::{check_cache, layout, show, sync};
 use proseframe::engine::{Boundary, Command, Editor, NodeRef, Platform, SurfaceConfig};
 use proseframe::model::testing;
 use proseframe::model::{Annotation, Block, BlockType, Document, Mark, MarkSpec, builtin};
 
 const TRIALS: usize = 16;
-
-fn blocks(doc: &Document) -> Vec<(String, String)> {
-    doc.blocks()
-        .map(|b| {
-            (
-                b.block.type_name,
-                doc.block_text(b.index).unwrap_or_default(),
-            )
-        })
-        .collect()
-}
-
-fn row(type_name: &str, text: &str) -> (String, String) {
-    (type_name.to_owned(), text.to_owned())
-}
 
 fn hello() -> (Document, Document) {
     let mut a = testing::fresh();
@@ -41,15 +26,7 @@ fn text_typed_at_the_start_stays_in_its_block_when_a_peer_puts_a_block_before_it
             .unwrap();
         b.insert(1, "TYPED").unwrap();
         sync(&mut a, &mut b);
-        assert_eq!(
-            blocks(&a),
-            vec![
-                row(builtin::HORIZONTAL_RULE, ""),
-                row(builtin::PARAGRAPH, "TYPEDhello")
-            ],
-            "{}",
-            show(&a)
-        );
+        assert_eq!(layout(&a), "hr: p:TYPEDhello", "{}", show(&a));
         assert_eq!(a.validate(), vec![]);
         check_cache(&a);
         check_cache(&b);
@@ -68,15 +45,7 @@ fn a_block_put_before_the_first_keeps_its_own_text_apart_from_a_peers() {
         a.insert(1, "Title").unwrap();
         b.insert(1, "TYPED").unwrap();
         sync(&mut a, &mut b);
-        assert_eq!(
-            blocks(&a),
-            vec![
-                row(builtin::HEADING, "Title"),
-                row(builtin::PARAGRAPH, "TYPEDhello")
-            ],
-            "{}",
-            show(&a)
-        );
+        assert_eq!(layout(&a), "h:Title p:TYPEDhello", "{}", show(&a));
         check_cache(&a);
     }
 }
@@ -92,30 +61,18 @@ fn undo_and_redo_of_a_block_put_before_the_first() {
     d.set_time_ms(5_000);
     d.insert_block_at_start(Block::new(builtin::HORIZONTAL_RULE))
         .unwrap();
-    assert_eq!(
-        blocks(&d),
-        vec![
-            row(builtin::HORIZONTAL_RULE, ""),
-            row(builtin::HEADING, "hello")
-        ]
-    );
+    assert_eq!(layout(&d), "hr: h:hello");
     assert!(d.undo().unwrap());
-    assert_eq!(blocks(&d), vec![row(builtin::HEADING, "hello")]);
+    assert_eq!(layout(&d), "h:hello");
     assert_eq!(d.block(0).unwrap().block.int_attr("level"), Some(2));
     check_cache(&d);
     assert!(d.undo().unwrap());
-    assert_eq!(blocks(&d), vec![row(builtin::PARAGRAPH, "hello")]);
+    assert_eq!(layout(&d), "p:hello");
     assert_eq!(d.block(0).unwrap().block.attrs.len(), 0);
     check_cache(&d);
     assert!(d.redo().unwrap());
     assert!(d.redo().unwrap());
-    assert_eq!(
-        blocks(&d),
-        vec![
-            row(builtin::HORIZONTAL_RULE, ""),
-            row(builtin::HEADING, "hello")
-        ]
-    );
+    assert_eq!(layout(&d), "hr: h:hello");
     assert_eq!(d.validate(), vec![]);
     check_cache(&d);
 }
@@ -139,17 +96,11 @@ fn undoing_a_retype_from_a_rule_keeps_a_peers_text_out_of_the_rule() {
     sync(&mut a, &mut b);
     assert!(a.undo().unwrap());
     sync(&mut a, &mut b);
-    assert_eq!(
-        blocks(&a),
-        vec![
-            row(builtin::HORIZONTAL_RULE, ""),
-            row(builtin::PARAGRAPH, "z")
-        ]
-    );
+    assert_eq!(layout(&a), "hr: p:z");
     assert_eq!(a.validate(), vec![]);
     check_cache(&a);
     assert!(a.redo().unwrap());
-    assert_eq!(blocks(&a), vec![row(builtin::PARAGRAPH, "az")]);
+    assert_eq!(layout(&a), "p:az");
     assert_eq!(a.validate(), vec![]);
     check_cache(&a);
 }
@@ -170,13 +121,7 @@ fn undoing_a_paragraph_after_a_rule_keeps_a_peers_text_out_of_the_rule() {
     sync(&mut a, &mut b);
     assert!(a.undo().unwrap());
     sync(&mut a, &mut b);
-    assert_eq!(
-        blocks(&a),
-        vec![
-            row(builtin::HORIZONTAL_RULE, ""),
-            row(builtin::PARAGRAPH, "z")
-        ]
-    );
+    assert_eq!(layout(&a), "hr: p:z");
     assert_eq!(a.validate(), vec![]);
     check_cache(&a);
 }
@@ -194,12 +139,7 @@ fn undoing_a_block_put_before_the_first_keeps_a_peers_text_inside_a_block() {
         b.insert(1, "peer").unwrap();
         assert!(a.undo().unwrap());
         sync(&mut a, &mut b);
-        assert_eq!(
-            blocks(&a),
-            vec![row(builtin::PARAGRAPH, "peerhello")],
-            "{}",
-            show(&a)
-        );
+        assert_eq!(layout(&a), "p:peerhello", "{}", show(&a));
         assert_eq!(a.validate(), vec![]);
         check_cache(&a);
         check_cache(&b);
@@ -226,13 +166,7 @@ fn concurrent_retypes_read_without_an_attribute_the_merged_type_does_not_have() 
     }
     let carried = a.block(0).unwrap().block;
     a.split_block(3, carried).unwrap();
-    assert_eq!(
-        blocks(&a),
-        vec![
-            row(builtin::PARAGRAPH, "he"),
-            row(builtin::PARAGRAPH, "llo")
-        ]
-    );
+    assert_eq!(layout(&a), "p:he p:llo");
     assert_eq!(a.validate(), vec![]);
     check_cache(&a);
 }
@@ -276,7 +210,9 @@ fn moved(d: Document, block: usize, to: usize) -> Document {
 }
 
 fn texts(d: &Document) -> Vec<String> {
-    blocks(d).into_iter().map(|(_, text)| text).collect()
+    (0..d.block_count())
+        .map(|i| d.block_text(i).unwrap_or_default())
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug)]

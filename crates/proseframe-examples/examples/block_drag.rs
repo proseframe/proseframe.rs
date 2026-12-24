@@ -24,11 +24,7 @@
 use std::rc::Rc;
 use std::{env, process};
 
-use gpui::{
-    App, Bounds, Context, Entity, Render, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, point, prelude::*, px, rgb, size,
-};
-use gpui_platform::application;
+use gpui::{Context, Entity, Render, Window, div, prelude::*, rgb};
 use proseframe::document::{Feature, Initial, Kit, Session};
 use proseframe::engine::SurfaceConfig;
 use proseframe::gpui::EditorView;
@@ -48,31 +44,12 @@ fn main() {
             }
         }
     }
-    application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds {
-            origin: point(px(160.0), px(100.0)),
-            size: size(px(760.0), px(820.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("block drag".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|cx| Page::new(reduced, cx)),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    proseframe_examples::run(
+        "block drag",
+        (160.0, 100.0),
+        (760.0, 820.0),
+        move |_, cx| cx.new(|cx| Page::new(reduced, cx)),
+    );
 }
 
 /// The window: the document, and the block drag's overlay over it.

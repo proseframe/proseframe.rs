@@ -26,8 +26,9 @@ What was copied, and where:
 
   src/egui/a11y.rs  crates/base/src/table.rs -- `push_run` sets the
                     copied properties on an `accesskit::Node` through
-                    `set_text_run_properties` (src/accesskit_runs.rs,
-                    shared with the GPUI front end): row_index,
+                    `set_text_run_properties`
+                    (src/adapter/front_end/tree.rs, shared with the GPUI
+                    front end): row_index,
                     column_index, row_span, column_span and the cell's
                     description, on the run rather than on a cell node
                     of its own, so that a text input's children stay

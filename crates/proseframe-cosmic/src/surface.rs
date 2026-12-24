@@ -2,20 +2,18 @@ use std::any::Any;
 use std::rc::Rc;
 
 use cosmic_text::{CacheKey, SwashContent, SwashImage};
-use proseframe::adapter::front_end::shaper::MarkerInk;
-use proseframe::extension::layout::BlockLayout;
-use proseframe::extension::shaper::Shaper;
-use proseframe::extension::{Frame, MITER_LIMIT, Painter, polyline_is_drawable};
+use proseframe::adapter::front_end::paint::TextShadow;
+use proseframe::adapter::front_end::shaper::{DrawnBullet, MarkerInk};
+use proseframe::adapter::front_end::{BlockText, GlyphPlace, Glyphs, Label, PartKey, Surface};
+use proseframe::extension::{MITER_LIMIT, polyline_is_drawable};
 use proseframe::view::Rect;
-use proseframe::view::theme::Color;
+use proseframe::view::theme::{Color, Theme};
 use tiny_skia::{
-    FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Rect as SkRect,
-    Stroke, Transform,
+    FillRule, LineCap, LineJoin, Mask, Paint, PathBuilder, Pixmap, PremultipliedColorU8,
+    Rect as SkRect, Stroke, Transform,
 };
 
 use crate::shaper::{CosmicLine, CosmicShaper};
-
-pub type Exposed = (usize, (f32, f32), Rc<BlockLayout>);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
@@ -26,41 +24,37 @@ pub struct Placement {
     pub ascent: f32,
 }
 
-pub struct SkiaPainter {
+type Clip = (i32, i32, i32, i32);
+
+pub struct SkiaSurface {
     pixmap: Pixmap,
     scale: f32,
-    origin: (f32, f32),
-    frame: Frame,
-    blocks: Vec<Exposed>,
+    theme: Theme,
     shaper: Rc<CosmicShaper>,
     swash: cosmic_text::SwashCache,
-    clip: Option<(i32, i32, i32, i32)>,
-    animate: bool,
+    clip: Option<Clip>,
+    opacity: f32,
 }
 
-impl SkiaPainter {
+impl SkiaSurface {
     pub fn new(
         size: (f32, f32),
         scale: f32,
-        origin: (f32, f32),
-        frame: Frame,
-        blocks: Vec<Exposed>,
+        theme: Theme,
         shaper: Rc<CosmicShaper>,
-    ) -> SkiaPainter {
+    ) -> SkiaSurface {
         let width = (size.0 * scale).round().max(1.0) as u32;
         let height = (size.1 * scale).round().max(1.0) as u32;
         let mut pixmap = Pixmap::new(width, height).expect("a page has a positive size");
-        pixmap.fill(sk_color(frame.theme.background));
-        SkiaPainter {
+        pixmap.fill(sk_color(theme.background));
+        SkiaSurface {
             pixmap,
             scale,
-            origin,
-            frame,
-            blocks,
+            theme,
             shaper,
             swash: cosmic_text::SwashCache::new(),
             clip: None,
-            animate: false,
+            opacity: 1.0,
         }
     }
 
@@ -68,23 +62,8 @@ impl SkiaPainter {
         self.pixmap
     }
 
-    pub fn wants_animation(&self) -> bool {
-        self.animate
-    }
-
-    pub fn shaper(&self) -> Rc<CosmicShaper> {
-        Rc::clone(&self.shaper)
-    }
-
-    pub fn of(painter: &mut dyn Painter) -> &mut SkiaPainter {
-        painter
-            .backend()
-            .downcast_mut::<SkiaPainter>()
-            .expect("this Painter is not tiny-skia's")
-    }
-
-    fn path(&self, r: Rect, radius: f32) -> Option<tiny_skia::Path> {
-        let (x, y) = (r.x + self.origin.0, r.y + self.origin.1);
+    fn path(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
+        let (x, y) = (r.x, r.y);
         let (w, h) = (r.width, r.height);
         if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
             return None;
@@ -130,16 +109,34 @@ impl SkiaPainter {
         b.finish()
     }
 
-    pub fn quad(&mut self, rect: Rect, radius: f32, fill: Color, border_width: f32, border: Color) {
+    fn mask(&self) -> Result<Option<Mask>, ()> {
+        let Some((x0, y0, x1, y1)) = self.clip else {
+            return Ok(None);
+        };
+        let rect = SkRect::from_ltrb(x0 as f32, y0 as f32, x1 as f32, y1 as f32).ok_or(())?;
+        let mut mask = Mask::new(self.pixmap.width(), self.pixmap.height()).ok_or(())?;
+        mask.fill_path(
+            &PathBuilder::from_rect(rect),
+            FillRule::Winding,
+            false,
+            Transform::identity(),
+        );
+        Ok(Some(mask))
+    }
+
+    fn quad(&mut self, rect: Rect, radius: f32, fill: Color, border_width: f32, border: Color) {
+        let Ok(mask) = self.mask() else {
+            return;
+        };
         let transform = Transform::from_scale(self.scale, self.scale);
         if fill.a > 0.0
-            && let Some(path) = self.path(rect, radius)
+            && let Some(path) = Self::path(rect, radius)
         {
             let mut paint = Paint::default();
             paint.set_color(sk_color(fill));
             paint.anti_alias = true;
             self.pixmap
-                .fill_path(&path, &paint, FillRule::Winding, transform, None);
+                .fill_path(&path, &paint, FillRule::Winding, transform, mask.as_ref());
         }
         if border_width > 0.0 && border.a > 0.0 {
             let inset = border_width / 2.0;
@@ -149,7 +146,7 @@ impl SkiaPainter {
                 (rect.width - border_width).max(0.0),
                 (rect.height - border_width).max(0.0),
             );
-            if let Some(path) = self.path(inner, (radius - inset).max(0.0)) {
+            if let Some(path) = Self::path(inner, (radius - inset).max(0.0)) {
                 let mut paint = Paint::default();
                 paint.set_color(sk_color(border));
                 paint.anti_alias = true;
@@ -158,76 +155,131 @@ impl SkiaPainter {
                     ..Stroke::default()
                 };
                 self.pixmap
-                    .stroke_path(&path, &paint, &stroke, transform, None);
+                    .stroke_path(&path, &paint, &stroke, transform, mask.as_ref());
             }
         }
     }
 
-    pub fn draw_line(&mut self, line: &CosmicLine, at: Placement, fallback: Color) {
+    fn draw_line(&mut self, line: &CosmicLine, at: Placement, fallback: Color, opacity: f32) {
         for (r, row) in line.rows.iter().enumerate() {
             let baseline = at.top + r as f32 * at.line_height + at.glyph_box_top + at.ascent;
             for (i, glyph) in row.glyphs.iter().enumerate() {
-                let color = row
+                let mut color = row
                     .colors
                     .get(i)
                     .copied()
                     .map(view_color)
                     .unwrap_or(fallback);
+                color.a *= opacity;
                 self.glyph(glyph, at.left, baseline, color);
             }
         }
     }
 
-    pub fn draw_shadow(
-        &mut self,
-        line: &CosmicLine,
-        (at, start_byte, bytes): (
-            Placement,
-            usize,
-            &proseframe::extension::layout::AtomByteMap,
-        ),
-        shadow: &proseframe::adapter::front_end::paint::TextShadow,
-        opacity: f32,
-    ) {
+    fn text(&mut self, text: &BlockText<'_>) {
+        let (ink, opacity) = (self.theme.text, self.opacity);
+        for (line, at) in text.lines() {
+            let (Some(cosmic), Some((glyph_box_top, ascent))) =
+                (line.downcast::<CosmicLine>(), at.baseline)
+            else {
+                continue;
+            };
+            self.draw_line(cosmic, placed(at, glyph_box_top, ascent), ink, opacity);
+        }
+    }
+
+    fn shadow(&mut self, text: &BlockText<'_>, shadow: &TextShadow) {
+        let layout = text.layout();
         let copies = shadow.copies();
-        for (r, row) in line.rows.iter().enumerate() {
-            let baseline = at.top + r as f32 * at.line_height + at.glyph_box_top + at.ascent;
-            for glyph in &row.glyphs {
-                if !bytes
-                    .real_byte(glyph.start + start_byte)
-                    .is_some_and(|byte| shadow.bytes.contains(&byte))
-                {
-                    continue;
-                }
-                for ((dx, dy), color) in &copies {
-                    let mut ink = *color;
-                    ink.a *= opacity;
-                    self.glyph(glyph, at.left + dx, baseline + dy, ink);
+        for ((line, at), paint) in text.lines().zip(&layout.paint) {
+            let (Some(cosmic), Some((glyph_box_top, ascent))) =
+                (line.downcast::<CosmicLine>(), at.baseline)
+            else {
+                continue;
+            };
+            let at = placed(at, glyph_box_top, ascent);
+            for (r, row) in cosmic.rows.iter().enumerate() {
+                let baseline = at.top + r as f32 * at.line_height + at.glyph_box_top + at.ascent;
+                for glyph in &row.glyphs {
+                    if !layout
+                        .atom_bytes
+                        .real_byte(glyph.start + paint.start_byte)
+                        .is_some_and(|byte| shadow.bytes.contains(&byte))
+                    {
+                        continue;
+                    }
+                    for ((dx, dy), color) in &copies {
+                        let mut ink = *color;
+                        ink.a *= self.opacity;
+                        self.glyph(glyph, at.left + dx, baseline + dy, ink);
+                    }
                 }
             }
         }
     }
 
-    fn glyph(&mut self, glyph: &cosmic_text::LayoutGlyph, left: f32, baseline: f32, color: Color) {
-        let physical = glyph.physical(
-            (
-                (left + self.origin.0) * self.scale,
-                (baseline + self.origin.1) * self.scale,
-            ),
-            self.scale,
-        );
-        self.blit(physical.cache_key, physical.x, physical.y, color);
+    fn marker(&mut self, ink: Option<&MarkerInk>, at: GlyphPlace) {
+        let muted = self.theme.muted;
+        if let Some(bullet) = ink.and_then(MarkerInk::downcast::<DrawnBullet>) {
+            let q = bullet
+                .in_color(faded(muted, self.opacity))
+                .quad((at.left, at.top), at.line_height);
+            self.quad(q.rect, q.radius, q.fill, q.border_width, q.border);
+            return;
+        }
+        let Some(line) = ink.and_then(MarkerInk::downcast::<CosmicLine>) else {
+            return;
+        };
+        let Some(row) = line.rows.first() else {
+            return;
+        };
+        let box_top = (at.line_height - row.ascent - row.descent) / 2.0;
+        let placement = placed(at, box_top, row.ascent);
+        self.draw_line(line, placement, muted, self.opacity);
     }
 
-    pub fn clipped(&mut self, rect: Rect, body: impl FnOnce(&mut SkiaPainter)) {
+    fn label(&mut self, label: &Label<'_>) {
+        let Some(line) = label.ink.and_then(MarkerInk::downcast::<CosmicLine>) else {
+            return;
+        };
+        let Some(row) = line.rows.first() else {
+            return;
+        };
+        let (width, ascent, descent) = (row.width, row.ascent, row.descent);
+        let rect = label.bounds;
+        let placement = Placement {
+            left: rect.x + (rect.width - width).max(0.0) / 2.0,
+            top: rect.y + (rect.height - (ascent + descent)) / 2.0,
+            line_height: ascent + descent,
+            glyph_box_top: 0.0,
+            ascent,
+        };
+        if label.clip {
+            self.clipped(rect, |surface| {
+                surface.draw_line(line, placement, label.color, 1.0);
+            });
+        } else {
+            self.draw_line(line, placement, label.color, 1.0);
+        }
+    }
+
+    fn clipped(&mut self, rect: Rect, body: impl FnOnce(&mut SkiaSurface)) {
         let previous = self.clip;
-        let x0 = ((rect.x + self.origin.0) * self.scale).floor() as i32;
-        let y0 = ((rect.y + self.origin.1) * self.scale).floor() as i32;
-        let x1 = ((rect.right() + self.origin.0) * self.scale).ceil() as i32;
-        let y1 = ((rect.bottom() + self.origin.1) * self.scale).ceil() as i32;
-        self.clip = Some((x0, y0, x1, y1));
+        let x0 = (rect.x * self.scale).floor() as i32;
+        let y0 = (rect.y * self.scale).floor() as i32;
+        let x1 = (rect.right() * self.scale).ceil() as i32;
+        let y1 = (rect.bottom() * self.scale).ceil() as i32;
+        self.clip = Some(match previous {
+            Some((px0, py0, px1, py1)) => (x0.max(px0), y0.max(py0), x1.min(px1), y1.min(py1)),
+            None => (x0, y0, x1, y1),
+        });
         body(self);
         self.clip = previous;
+    }
+
+    fn glyph(&mut self, glyph: &cosmic_text::LayoutGlyph, left: f32, baseline: f32, color: Color) {
+        let physical = glyph.physical((left * self.scale, baseline * self.scale), self.scale);
+        self.blit(physical.cache_key, physical.x, physical.y, color);
     }
 
     fn blit(&mut self, key: CacheKey, x: i32, y: i32, color: Color) {
@@ -239,23 +291,7 @@ impl SkiaPainter {
     }
 }
 
-impl Painter for SkiaPainter {
-    fn frame(&self) -> &Frame {
-        &self.frame
-    }
-
-    fn origin(&self) -> (f32, f32) {
-        self.origin
-    }
-
-    fn exposed_blocks(&self) -> &[Exposed] {
-        &self.blocks
-    }
-
-    fn request_animation_frame(&mut self) {
-        self.animate = true;
-    }
-
+impl Surface for SkiaSurface {
     fn fill_rect(&mut self, rect: Rect, radius: f32, color: Color) {
         self.quad(rect, radius, color, 0.0, Color::TRANSPARENT);
     }
@@ -271,51 +307,15 @@ impl Painter for SkiaPainter {
         self.quad(rect, radius, fill, border_width, border);
     }
 
-    fn measure_label(&self, text: &str, family: &str, size: f32) -> f32 {
-        let label = self
-            .shaper
-            .shape_label(text, Some(family), size, Color::TRANSPARENT);
-        match label
-            .line
-            .as_ref()
-            .and_then(MarkerInk::downcast::<CosmicLine>)
-        {
-            Some(line) => line.rows.first().map_or(0.0, |row| row.width),
-            None => label.width,
-        }
-    }
-
-    fn draw_label(&mut self, rect: Rect, text: &str, family: &str, size: f32, color: Color) {
-        let shaper = self.shaper();
-        let label = shaper.shape_label(text, Some(family), size, color);
-        let Some(line) = label
-            .line
-            .as_ref()
-            .and_then(MarkerInk::downcast::<CosmicLine>)
-        else {
-            return;
-        };
-        let Some(row) = line.rows.first() else {
-            return;
-        };
-        let (width, ascent, descent) = (row.width, row.ascent, row.descent);
-        let placement = Placement {
-            left: rect.x + (rect.width - width).max(0.0) / 2.0,
-            top: rect.y + (rect.height - (ascent + descent)) / 2.0,
-            line_height: ascent + descent,
-            glyph_box_top: 0.0,
-            ascent,
-        };
-        self.draw_line(line, placement, color);
-    }
-
     fn stroke_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
         if !polyline_is_drawable(points, width, color) {
             return;
         }
+        let Ok(mask) = self.mask() else {
+            return;
+        };
         let mut builder = PathBuilder::new();
-        for (i, (x, y)) in points.iter().enumerate() {
-            let (x, y) = (x + self.origin.0, y + self.origin.1);
+        for (i, &(x, y)) in points.iter().enumerate() {
             if i == 0 {
                 builder.move_to(x, y);
             } else {
@@ -340,12 +340,51 @@ impl Painter for SkiaPainter {
             &paint,
             &stroke,
             Transform::from_scale(self.scale, self.scale),
-            None,
+            mask.as_ref(),
         );
     }
 
-    fn backend(&mut self) -> &mut dyn Any {
-        self
+    fn draw_glyphs(&mut self, glyphs: Glyphs<'_>) {
+        match glyphs {
+            Glyphs::Text(text) => self.text(&text),
+            Glyphs::Shadow { text, shadow } => self.shadow(&text, shadow),
+            Glyphs::Marker { ink, at, .. } => self.marker(ink, at),
+            Glyphs::Label(label) => self.label(&label),
+            _ => {}
+        }
+    }
+
+    fn clip(&mut self, rect: Rect, paint: &mut dyn FnMut(&mut dyn Surface)) {
+        self.clipped(rect, |surface| paint(surface));
+    }
+
+    fn part(&mut self, _: PartKey, paint: &mut dyn FnMut(&mut dyn Surface)) {
+        paint(self);
+    }
+
+    fn set_opacity(&mut self, opacity: f32) {
+        self.opacity = opacity.clamp(0.0, 1.0);
+    }
+
+    fn native(&mut self) -> Option<&mut dyn Any> {
+        Some(self)
+    }
+}
+
+fn placed(at: GlyphPlace, glyph_box_top: f32, ascent: f32) -> Placement {
+    Placement {
+        left: at.left,
+        top: at.top,
+        line_height: at.line_height,
+        glyph_box_top,
+        ascent,
+    }
+}
+
+fn faded(color: Color, opacity: f32) -> Color {
+    Color {
+        a: color.a * opacity,
+        ..color
     }
 }
 

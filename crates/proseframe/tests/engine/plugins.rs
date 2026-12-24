@@ -162,82 +162,110 @@ static BREAK_INSTEAD: PluginKey<BreakInstead> = PluginKey::new("break-instead");
 
 fn in_callout(text: &str) -> Editor {
     let mut ed = editor();
-    ed.execute(Command::InsertText(text.into())).unwrap();
+    typed(&mut ed, text);
     ed.execute(Command::SetBlockType(Block::new(CALLOUT)))
         .unwrap();
     ed
 }
 
-fn highlight() -> Command {
+fn typed(ed: &mut Editor, text: &str) {
+    ed.execute(Command::InsertText(text.into())).unwrap();
+}
+
+fn custom(name: &str) -> Command {
     Command::Custom {
-        name: "highlight".into(),
+        name: name.into(),
         args: CommandArgs::new(),
     }
 }
 
-#[test]
-fn a_custom_command_is_one_undo_entry_with_the_built_ins_treatment() {
-    let mut ed = editor();
-    ed.execute(Command::InsertText("hello there".into()))
-        .unwrap();
-    ed.execute(Command::SelectAll).unwrap();
-    let outcome = ed.execute(highlight()).unwrap();
-    assert!(outcome.is_applied(), "{outcome:?}");
-    assert!(outcome.document_changed(), "the mark reached the document");
-    let applied = match &outcome {
-        proseframe::engine::Outcome::Applied(a) => a,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(applied.scroll_to, Some(ed.selection().head()));
-    assert!(ed.render().contains("{highlight=true}"), "{}", ed.render());
+fn run(ed: &mut Editor, name: &str) -> Result<Outcome, ModelError> {
+    ed.execute(custom(name))
+}
 
-    ed.execute(Command::Undo).unwrap();
-    assert!(!ed.render().contains("highlight"), "{}", ed.render());
+type Handler = fn(&mut Editor, &CommandArgs) -> Result<CommandStep, ModelError>;
+
+fn with_command(name: &str, handler: Handler) -> Editor {
+    let mut ed = editor();
+    ed.register_command(name, handler).unwrap();
+    ed
+}
+
+fn key(ed: &mut Editor, keystroke: &str) -> Outcome {
+    ed.handle_key(&Keystroke::parse_for(keystroke, Platform::Mac).unwrap())
+        .unwrap()
+}
+
+fn undo(ed: &mut Editor) -> Outcome {
+    ed.execute(Command::Undo).unwrap()
+}
+
+fn highlight() -> Command {
+    custom("highlight")
 }
 
 #[test]
-fn a_custom_command_may_reject_and_change_nothing() {
+fn a_custom_command_runs_by_name_with_its_arguments_or_from_a_key_as_one_undo_entry() {
     let mut ed = editor();
-    ed.execute(Command::InsertText("hello".into())).unwrap();
+    typed(&mut ed, "hello there");
+    ed.execute(Command::SelectAll).unwrap();
+    let outcome = ed.execute(highlight()).unwrap();
+    assert!(outcome.document_changed(), "{outcome:?}");
+    let Outcome::Applied(applied) = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(applied.scroll_to, Some(ed.selection().head()));
+    assert!(ed.render().contains("{highlight=true}"), "{}", ed.render());
+    undo(&mut ed);
+    assert!(!ed.render().contains("highlight"), "{}", ed.render());
+
+    ed.execute(Command::Custom {
+        name: "highlight".into(),
+        args: CommandArgs::new().with("mark", "flagged"),
+    })
+    .unwrap();
+    assert!(ed.render().contains("{flagged=true}"), "{}", ed.render());
+    undo(&mut ed);
+    key(&mut ed, "mod-shift-h");
+    assert!(ed.render().contains("{highlight=true}"), "{}", ed.render());
+}
+
+#[test]
+fn a_custom_command_may_reject_and_an_unknown_name_is_a_rejection_not_an_error() {
+    let mut ed = editor();
+    typed(&mut ed, "hello");
     let before = ed.render();
     let outcome = ed.execute(highlight()).unwrap();
     assert_eq!(outcome.rejection(), Some(&Rejection::NothingSelected));
     assert_eq!(ed.render(), before);
-}
-
-#[test]
-fn an_unregistered_name_is_a_rejection_not_an_error() {
-    let mut ed = editor();
-    let outcome = ed
-        .execute(Command::Custom {
-            name: "nope".into(),
-            args: CommandArgs::new(),
-        })
-        .unwrap();
     assert_eq!(
-        outcome.rejection(),
+        run(&mut ed, "nope").unwrap().rejection(),
         Some(&Rejection::UnknownCommand("nope".into()))
     );
 }
 
 #[test]
-fn a_failing_handler_rolls_its_whole_group_back() {
-    let mut ed = editor();
-    ed.register_command("half-done", |ed, _| {
-        let pos = ed.selection().head();
-        ed.document_mut().insert(pos, "abc")?;
-        ed.document_mut().insert(usize::MAX, "x")?;
-        Ok(CommandStep::done())
-    })
-    .unwrap();
-    ed.execute(Command::InsertText("keep".into())).unwrap();
-    let before = ed.render();
-    let err = ed.execute(Command::Custom {
-        name: "half-done".into(),
-        args: CommandArgs::new(),
-    });
-    assert!(err.is_err(), "{err:?}");
-    assert_eq!(ed.render(), before);
+fn a_failing_handler_rolls_its_whole_command_back() {
+    let handlers: [Handler; 2] = [
+        |ed, _| {
+            let pos = ed.selection().head();
+            ed.document_mut().insert(pos, "abc")?;
+            ed.document_mut().insert(usize::MAX, "x")?;
+            Ok(CommandStep::done())
+        },
+        |ed, _| {
+            ed.execute(Command::InsertText("more".into()))?;
+            ed.execute(Command::Undo)?;
+            Ok(CommandStep::scroll())
+        },
+    ];
+    for (n, handler) in handlers.into_iter().enumerate() {
+        let mut ed = with_command("fails", handler);
+        typed(&mut ed, "kept");
+        let err = run(&mut ed, "fails");
+        assert!(err.is_err(), "{n}: {err:?}");
+        assert_eq!(ed.render(), "kept|", "{n}");
+    }
 }
 
 #[test]
@@ -257,15 +285,15 @@ fn a_handler_that_leaves_its_own_group_open_leaves_no_group_open() {
         })
         .unwrap();
     }
-    let out = ed.execute(custom("refuse-in-group")).unwrap();
-    assert!(!out.is_applied());
-    assert_eq!(ed.document().undo_group_depth(), 0);
-    assert_eq!(ed.document().block_text(0).unwrap(), "hello");
-
-    assert!(ed.execute(custom("finish-in-group")).unwrap().is_applied());
-    assert_eq!(ed.document().undo_group_depth(), 0);
-    assert_eq!(ed.document().block_text(0).unwrap(), "ahello");
-    assert!(ed.execute(Command::Undo).unwrap().is_applied());
+    for (name, applied, text) in [
+        ("refuse-in-group", false, "hello"),
+        ("finish-in-group", true, "ahello"),
+    ] {
+        assert_eq!(run(&mut ed, name).unwrap().is_applied(), applied);
+        assert_eq!(ed.document().undo_group_depth(), 0);
+        assert_eq!(ed.document().block_text(0).unwrap(), text);
+    }
+    assert!(undo(&mut ed).is_applied());
     assert_eq!(ed.document().block_text(0).unwrap(), "hello");
 }
 
@@ -275,13 +303,6 @@ fn on_a_failing_store() -> (Editor, Switch) {
     let mut ed = Editor::with_document(doc, SurfaceConfig::rich_text());
     type_str(&mut ed, "hello");
     (ed, switch)
-}
-
-fn custom(name: &str) -> Command {
-    Command::Custom {
-        name: name.into(),
-        args: CommandArgs::new(),
-    }
 }
 
 #[test]
@@ -295,11 +316,11 @@ fn a_refused_command_whose_rollback_fails_once_leaves_no_group_open() {
     .unwrap();
     let before = ed.render();
     switch.fail_mark_after(1);
-    let out = ed.execute(custom("bold-then-refuse"));
+    let out = run(&mut ed, "bold-then-refuse");
     assert!(out.is_err(), "{out:?}");
     assert!(!ed.document().in_undo_group());
     assert_eq!(ed.render(), before, "the engine's level took it all back");
-    assert!(ed.execute(Command::Undo).unwrap().is_applied());
+    assert!(undo(&mut ed).is_applied());
     assert_eq!(ed.document().block_text(0).unwrap(), "");
 }
 
@@ -315,11 +336,11 @@ fn execute_returns_when_the_rollback_keeps_failing_body() {
         Err(ModelError::Invariant("the handler failed".into()))
     })
     .unwrap();
-    let out = ed.execute(custom("bold-then-fail"));
+    let out = run(&mut ed, "bold-then-fail");
     assert!(matches!(out, Err(ModelError::Store(_))), "{out:?}");
     assert!(!ed.document().in_undo_group());
     switch.refuse_marks(false);
-    assert!(ed.execute(Command::Undo).unwrap().is_applied());
+    assert!(undo(&mut ed).is_applied());
     assert!(ed.document().marks_at(1).is_empty(), "the bold is gone");
     assert_eq!(ed.document().block_text(0).unwrap(), "hello");
 }
@@ -335,86 +356,43 @@ fn execute_returns_when_the_rollback_keeps_failing() {
 
 #[test]
 fn a_handler_may_execute_built_in_commands_and_their_changes_are_reported() {
-    let mut ed = editor();
-    ed.register_command("shout", |ed, _| {
+    let mut ed = with_command("shout", |ed, _| {
         let start = ed.selection().head();
         ed.execute(Command::InsertText("hi".into()))?;
         let end = ed.selection().head();
         ed.set_selection(Selection::new(start, end))?;
         ed.execute(Command::TransformCase(Case::Upper))?;
         Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    ed.execute(Command::InsertText("a ".into())).unwrap();
+    });
+    typed(&mut ed, "a ");
     pause(&mut ed);
-    let outcome = ed
-        .execute(Command::Custom {
-            name: "shout".into(),
-            args: CommandArgs::new(),
-        })
-        .unwrap();
+    let outcome = run(&mut ed, "shout").unwrap();
     assert!(outcome.changes().len() >= 2, "{:?}", outcome.changes());
     assert_eq!(ed.render(), "a ⟨HI⟩");
-    ed.execute(Command::Undo).unwrap();
+    undo(&mut ed);
     assert_eq!(ed.render(), "a |");
 }
 
 #[test]
-fn arguments_reach_the_handler() {
-    let mut ed = editor();
-    ed.execute(Command::InsertText("word".into())).unwrap();
-    ed.execute(Command::SelectAll).unwrap();
-    ed.execute(Command::Custom {
-        name: "highlight".into(),
-        args: CommandArgs::new().with("mark", "flagged"),
-    })
-    .unwrap();
-    assert!(ed.render().contains("{flagged=true}"), "{}", ed.render());
-}
-
-#[test]
-fn a_custom_command_can_be_bound_to_a_key() {
-    let mut ed = editor();
-    ed.execute(Command::InsertText("bound".into())).unwrap();
-    ed.execute(Command::SelectAll).unwrap();
-    ed.handle_key(&Keystroke::parse_for("mod-shift-h", Platform::Mac).unwrap())
-        .unwrap();
-    assert!(ed.render().contains("{highlight=true}"), "{}", ed.render());
-}
-
-#[test]
-fn an_interceptor_refuses_enter_inside_a_custom_block() {
+fn a_plugin_refuses_enter_in_its_block_and_every_refused_command_reaches_the_finished_hook() {
     let mut ed = in_callout("note this");
+    forget_seen(&mut ed);
     let outcome = ed.execute(Command::SplitBlock).unwrap();
     assert_eq!(
         outcome.rejection(),
         Some(&Rejection::Plugin("a callout is one block".into()))
     );
     assert_eq!(ed.document().blocks().count(), 1);
-    let mut ed = editor();
-    ed.execute(Command::InsertText("plain".into())).unwrap();
-    assert!(ed.execute(Command::SplitBlock).unwrap().is_applied());
-    assert_eq!(ed.document().blocks().count(), 2);
-}
-
-#[test]
-fn a_command_a_plugin_refused_still_reaches_the_finished_hook() {
-    let mut ed = in_callout("note");
-    forget_seen(&mut ed);
-    let outcome = ed.execute(Command::SplitBlock).unwrap();
-    assert!(outcome.rejection().is_some(), "{outcome:?}");
     ed.execute(Command::SelectAll).unwrap();
     assert_eq!(seen(&ed), ["SplitBlock", "SelectAll"]);
-}
 
-#[test]
-fn a_command_the_engine_refused_does_reach_the_finished_hook() {
     let mut ed = editor();
-    ed.execute(Command::InsertText("top level".into())).unwrap();
+    typed(&mut ed, "plain");
     forget_seen(&mut ed);
-    let outcome = ed.execute(Command::Lift).unwrap();
-    assert!(outcome.rejection().is_some(), "{outcome:?}");
-    assert_eq!(seen(&ed), ["Lift"]);
+    assert!(ed.execute(Command::Lift).unwrap().rejection().is_some());
+    assert!(ed.execute(Command::SplitBlock).unwrap().is_applied());
+    assert_eq!(ed.document().blocks().count(), 2);
+    assert_eq!(seen(&ed), ["Lift", "SplitBlock"]);
 }
 
 #[test]
@@ -431,13 +409,12 @@ fn a_refusal_wins_over_a_rewrite_and_a_follow_up_sees_both_what_was_asked_and_wh
 
     let mut ed = editor();
     ed.install(&BREAK_INSTEAD, BreakInstead).unwrap();
-    ed.execute(Command::InsertText("plain".into())).unwrap();
+    typed(&mut ed, "plain");
     assert!(ed.execute(Command::SplitBlock).unwrap().is_applied());
     assert_eq!(ed.document().blocks().count(), 1);
     assert_eq!(
         ed.plugin(&HIGHLIGHTER).unwrap().rewritten,
-        ["SplitBlock -> InsertLineBreak"],
-        "the follow-up is told both what was asked for and what ran"
+        ["SplitBlock -> InsertLineBreak"]
     );
 }
 
@@ -449,80 +426,63 @@ fn hooks_are_skipped_for_a_command_a_handler_executes() {
         Ok(CommandStep::scroll())
     })
     .unwrap();
-    let outcome = ed
-        .execute(Command::Custom {
-            name: "split-anyway".into(),
-            args: CommandArgs::new(),
-        })
-        .unwrap();
-    assert!(outcome.is_applied(), "{outcome:?}");
+    assert!(run(&mut ed, "split-anyway").unwrap().is_applied());
     assert_eq!(ed.document().blocks().count(), 2);
     assert_eq!(seen(&ed).len(), 3, "{:?}", seen(&ed));
 }
 
 #[test]
-fn the_built_in_table_is_a_registration_set() {
+fn the_built_in_rules_and_the_typography_rules_are_registration_sets() {
     let ed = editor();
     let names = ed.input_rules().names();
     assert_eq!(names[0], "strike");
     assert!(names.contains(&"bold-star"), "{names:?}");
     assert!(names.contains(&"horizontal-rule"), "{names:?}");
     assert!(!names.contains(&"en-dash"), "{names:?}");
-    assert_eq!(names[names.len() - 2], "callout");
-    assert_eq!(names[names.len() - 1], "interrobang");
+    assert_eq!(names[names.len() - 2..], ["callout", "interrobang"]);
+
+    for (typography, without_en_dash, text, want) in [
+        (false, false, "a--b", "a--b|"),
+        (true, false, "a--b", "a\u{2013}b|"),
+        (true, true, "a--b", "a--b|"),
+        (true, true, "a---b", "a\u{2014}b|"),
+    ] {
+        let mut ed = editor();
+        if typography {
+            ed.input_rules_mut().add_typography();
+        }
+        if without_en_dash {
+            assert!(ed.input_rules_mut().remove("en-dash").is_some());
+        }
+        type_str(&mut ed, text);
+        assert_eq!(ed.render(), want, "{text}");
+    }
 }
 
 #[test]
-fn the_typography_rules_are_a_registration_set_of_their_own() {
-    let mut ed = editor();
-    type_str(&mut ed, "a--b");
-    assert_eq!(ed.render(), "a--b|");
-
-    let mut ed = editor();
-    ed.input_rules_mut().add_typography();
-    type_str(&mut ed, "a--b");
-    assert_eq!(ed.render(), "a\u{2013}b|");
-    assert!(ed.input_rules_mut().remove("en-dash").is_some());
-    let mut ed = editor();
-    ed.input_rules_mut().add_typography();
-    ed.input_rules_mut().remove("en-dash");
-    type_str(&mut ed, "a--b");
-    assert_eq!(ed.render(), "a--b|");
-    let mut ed = editor();
-    ed.input_rules_mut().add_typography();
-    ed.input_rules_mut().remove("en-dash");
-    type_str(&mut ed, "a---b");
-    assert_eq!(ed.render(), "a\u{2014}b|");
-}
-
-#[test]
-fn a_registered_rule_groups_as_the_built_ins_do_and_the_next_backspace_takes_it_back() {
-    let mut ed = editor();
-    type_str(&mut ed, "! ");
-    assert_eq!(ed.render(), "[callout] |");
-    ed.execute(Command::DeleteBackward(
-        proseframe::engine::Granularity::Grapheme,
-    ))
-    .unwrap();
-    assert_eq!(ed.render(), "! |");
-
-    let mut ed = editor();
-    type_str(&mut ed, "! ");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "|");
-    let mut ed = editor();
-    type_str(&mut ed, "!");
-    pause(&mut ed);
-    type_str(&mut ed, " ");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "!|");
-}
-
-#[test]
-fn a_registered_text_rule_replaces_as_it_is_typed() {
-    let mut ed = editor();
-    type_str(&mut ed, "what?!");
-    assert_eq!(ed.render(), "what\u{203D}|");
+fn a_registered_rule_replaces_as_it_is_typed_and_groups_as_the_built_ins_do() {
+    for (steps, want) in [
+        (&["what?!"][..], "what\u{203D}|"),
+        (&["! "][..], "[callout] |"),
+        (&["! ", "backspace"][..], "! |"),
+        (&["! ", "undo"][..], "|"),
+        (&["!", "pause", " ", "undo"][..], "!|"),
+    ] {
+        let mut ed = editor();
+        for step in steps {
+            match *step {
+                "pause" => pause(&mut ed),
+                "undo" => {
+                    undo(&mut ed);
+                }
+                "backspace" => {
+                    key(&mut ed, "backspace");
+                }
+                text => type_str(&mut ed, text),
+            }
+        }
+        assert_eq!(ed.render(), want, "{steps:?}");
+    }
 }
 
 #[test]
@@ -537,10 +497,8 @@ fn registered_rules_obey_the_surfaces_switch_and_the_block_specs() {
     assert_eq!(ed.render(), "! note|");
 
     let mut ed = editor();
-    ed.execute(Command::SetBlockType(Block::new(
-        proseframe::model::builtin::CODE_BLOCK,
-    )))
-    .unwrap();
+    ed.execute(Command::SetBlockType(Block::new(builtin::CODE_BLOCK)))
+        .unwrap();
     type_str(&mut ed, "! what?!");
     assert_eq!(ed.render(), "``` ! what?!|");
 }
@@ -555,7 +513,7 @@ fn copy_all(ed: &mut Editor) -> ClipboardPayload {
 }
 
 #[test]
-fn a_copy_transformer_stamps_the_fragment_and_the_html() {
+fn a_copy_hook_stamps_the_fragment_and_the_html_and_the_stamp_never_lands_in_a_paste() {
     let mut ed = in_callout("cited");
     let payload = copy_all(&mut ed);
     let fragment = payload.fragment.as_ref().expect("a fragment");
@@ -563,50 +521,24 @@ fn a_copy_transformer_stamps_the_fragment_and_the_html() {
         fragment.blocks[0].block.str_attr(ORIGIN),
         Some("highlighter")
     );
-    assert!(
-        payload
-            .html
-            .as_deref()
-            .unwrap()
-            .contains("data-attr-origin"),
-        "{:?}",
-        payload.html
-    );
-    assert!(
-        ed.copy_selection().unwrap().fragment.unwrap().blocks[0]
-            .block
-            .str_attr(ORIGIN)
-            .is_none()
-    );
-}
+    let html = payload.html.as_deref().unwrap();
+    assert!(html.contains("data-attr-origin"), "{html}");
+    let uncopied = ed.copy_selection().unwrap().fragment.unwrap();
+    assert!(uncopied.blocks[0].block.str_attr(ORIGIN).is_none());
 
-#[test]
-fn a_paste_transformer_strips_what_copy_added() {
-    let mut source = in_callout("cited");
-    let payload = copy_all(&mut source);
-    let mut target = editor();
-    target.execute(Command::Paste(payload)).unwrap();
-    let blocks: Vec<Block> = target.document().blocks().map(|b| b.block).collect();
-    assert!(
-        blocks.iter().all(|b| b.str_attr(ORIGIN).is_none()),
-        "{blocks:?}"
-    );
-    assert_eq!(target.render(), "[callout] cited|");
-}
-
-#[test]
-fn without_the_paste_hook_the_stamp_the_schema_never_declared_is_dropped() {
-    let mut source = in_callout("cited");
-    let payload = copy_all(&mut source);
-    let mut target = editor();
-    target.uninstall(&HIGHLIGHTER).expect("the plugin");
-    target.execute(Command::Paste(payload)).unwrap();
-    let blocks: Vec<Block> = target.document().blocks().map(|b| b.block).collect();
-    assert!(
-        blocks.iter().all(|b| b.str_attr(ORIGIN).is_none()),
-        "{blocks:?}"
-    );
-    assert_eq!(target.render(), "[callout] cited|");
+    for with_hook in [true, false] {
+        let mut target = editor();
+        if !with_hook {
+            target.uninstall(&HIGHLIGHTER).expect("the plugin");
+        }
+        target.execute(Command::Paste(payload.clone())).unwrap();
+        let blocks: Vec<Block> = target.document().blocks().map(|b| b.block).collect();
+        assert!(
+            blocks.iter().all(|b| b.str_attr(ORIGIN).is_none()),
+            "{with_hook}: {blocks:?}"
+        );
+        assert_eq!(target.render(), "[callout] cited|");
+    }
 }
 
 #[test]
@@ -627,25 +559,17 @@ fn a_paste_hook_may_override_the_preference_order() {
     static HTML_WINS: PluginKey<HtmlWins> = PluginKey::new("html-wins");
 
     let mut source = editor();
-    source
-        .execute(Command::InsertText("from the fragment".into()))
-        .unwrap();
+    typed(&mut source, "from the fragment");
     let mut payload = copy_all(&mut source);
     payload.html = Some("<p><strong>from the html</strong></p>".into());
-
-    let mut plain = editor();
-    plain.execute(Command::Paste(payload.clone())).unwrap();
-    assert_eq!(plain.render(), "from the fragment|");
-
-    let mut overridden = editor();
-    overridden.install(&HTML_WINS, HtmlWins).unwrap();
-    overridden.execute(Command::Paste(payload)).unwrap();
-    assert_eq!(overridden.render(), "**from the html**|");
-}
-
-fn key(ed: &mut Editor, keystroke: &str) -> proseframe::engine::Outcome {
-    ed.handle_key(&Keystroke::parse_for(keystroke, Platform::Mac).unwrap())
-        .unwrap()
+    for (install, want) in [(false, "from the fragment|"), (true, "**from the html**|")] {
+        let mut ed = editor();
+        if install {
+            ed.install(&HTML_WINS, HtmlWins).unwrap();
+        }
+        ed.execute(Command::Paste(payload.clone())).unwrap();
+        assert_eq!(ed.render(), want);
+    }
 }
 
 #[test]
@@ -655,22 +579,18 @@ fn a_layer_rebinds_a_default_and_popping_it_puts_the_default_back() {
         ed.config().keymap.layer_names(),
         vec!["defaults", "highlighter"]
     );
-    ed.execute(Command::InsertText("layered".into())).unwrap();
+    typed(&mut ed, "layered");
     ed.execute(Command::SelectAll).unwrap();
-
     key(&mut ed, "mod-b");
     assert!(ed.render().contains("**"), "{}", ed.render());
-
     key(&mut ed, "mod-e");
     assert!(ed.render().contains("{highlight=true}"), "{}", ed.render());
     assert!(!ed.render().contains('`'), "{}", ed.render());
-
     let cleared = key(&mut ed, "mod-\\");
     assert!(
         matches!(cleared.rejection(), Some(Rejection::Unbound(_))),
         "{cleared:?}"
     );
-
     ed.config_mut().keymap.pop_layer();
     assert_eq!(ed.config().keymap.layer_names(), vec!["defaults"]);
     key(&mut ed, "mod-e");
@@ -679,197 +599,112 @@ fn a_layer_rebinds_a_default_and_popping_it_puts_the_default_back() {
 }
 
 #[test]
-fn a_nested_rejection_rolls_back_only_itself() {
-    let mut ed = editor();
-    ed.register_command("refuse", |_ed, _| {
-        Ok(CommandStep::rejected(Rejection::NothingSelected))
-    })
-    .unwrap();
-    ed.register_command("three-parts", |ed, _| {
-        ed.execute(Command::InsertText("first ".into()))?;
-        let refused = ed.execute(Command::Custom {
-            name: "refuse".into(),
-            args: CommandArgs::new(),
-        })?;
-        assert!(refused.rejection().is_some());
-        ed.execute(Command::InsertText("second".into()))?;
-        Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    ed.execute(Command::InsertText("x ".into())).unwrap();
-    pause(&mut ed);
-    let outcome = ed
-        .execute(Command::Custom {
-            name: "three-parts".into(),
-            args: CommandArgs::new(),
+fn a_nested_refusal_or_failure_rolls_back_only_itself() {
+    let handlers: [Handler; 3] = [
+        |ed, _| {
+            ed.execute(Command::InsertText("first ".into()))?;
+            let refused = ed.execute(custom("refuse"))?;
+            assert!(refused.rejection().is_some());
+            ed.execute(Command::InsertText("second".into()))?;
+            Ok(CommandStep::scroll())
+        },
+        |ed, _| {
+            ed.execute(Command::InsertText("first ".into()))?;
+            assert!(ed.execute(custom("boom")).is_err());
+            ed.execute(Command::InsertText("second".into()))?;
+            Ok(CommandStep::scroll())
+        },
+        |ed, _| {
+            ed.execute(Command::InsertText("first ".into()))?;
+            let start = ed.selection().head();
+            let failed: proseframe::model::Result<()> = ed.grouped(|ed| {
+                ed.document_mut().insert(start, "half")?;
+                ed.document_mut().insert(usize::MAX, "x")?;
+                Ok(())
+            });
+            assert!(failed.is_err());
+            ed.execute(Command::InsertText("second".into()))?;
+            Ok(CommandStep::scroll())
+        },
+    ];
+    for (n, handler) in handlers.into_iter().enumerate() {
+        let mut ed = with_command("three-parts", handler);
+        ed.register_command("refuse", |_, _| {
+            Ok(CommandStep::rejected(Rejection::NothingSelected))
         })
         .unwrap();
-    assert!(outcome.is_applied(), "{outcome:?}");
-    assert_eq!(ed.render(), "x first second|");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "x |");
-}
-
-#[test]
-fn a_nested_error_rolls_back_only_itself() {
-    let mut ed = editor();
-    ed.register_command("boom", |ed, _| {
-        ed.document_mut().insert(usize::MAX, "x")?;
-        Ok(CommandStep::done())
-    })
-    .unwrap();
-    ed.register_command("survives", |ed, _| {
-        ed.execute(Command::InsertText("first ".into()))?;
-        let _ = ed.execute(Command::Custom {
-            name: "boom".into(),
-            args: CommandArgs::new(),
-        });
-        ed.execute(Command::InsertText("second".into()))?;
-        Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    ed.execute(Command::InsertText("x ".into())).unwrap();
-    pause(&mut ed);
-    ed.execute(Command::Custom {
-        name: "survives".into(),
-        args: CommandArgs::new(),
-    })
-    .unwrap();
-    assert_eq!(ed.render(), "x first second|");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "x |");
-}
-
-#[test]
-fn a_built_in_failing_inside_a_group_rolls_back_only_its_own_group() {
-    let mut ed = editor();
-    ed.register_command("grouped-failure", |ed, _| {
-        ed.execute(Command::InsertText("first ".into()))?;
-        let start = ed.selection().head();
-        let failed: proseframe::model::Result<()> = ed.grouped(|ed| {
-            ed.document_mut().insert(start, "half")?;
+        ed.register_command("boom", |ed, _| {
             ed.document_mut().insert(usize::MAX, "x")?;
-            Ok(())
-        });
-        assert!(failed.is_err());
-        ed.execute(Command::InsertText("second".into()))?;
-        Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    ed.execute(Command::InsertText("x ".into())).unwrap();
-    ed.execute(Command::Custom {
-        name: "grouped-failure".into(),
-        args: CommandArgs::new(),
-    })
-    .unwrap();
-    assert_eq!(ed.render(), "x first second|");
+            Ok(CommandStep::done())
+        })
+        .unwrap();
+        typed(&mut ed, "x ");
+        pause(&mut ed);
+        assert!(run(&mut ed, "three-parts").unwrap().is_applied(), "{n}");
+        assert_eq!(ed.render(), "x first second|", "{n}");
+        undo(&mut ed);
+        assert_eq!(ed.render(), "x |", "{n}");
+    }
 }
+
 #[test]
 fn a_custom_command_groups_with_the_typing_it_touches_by_time() {
-    let mut ed = editor();
-    ed.register_command("insert-d", |ed, _| {
-        ed.execute(Command::InsertText("d".into()))?;
-        Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    type_str(&mut ed, "ab");
-    ed.execute(Command::Custom {
-        name: "insert-d".into(),
-        args: CommandArgs::new(),
-    })
-    .unwrap();
-    type_str(&mut ed, "e");
-    assert_eq!(ed.render(), "abde|");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "|", "one step: every change touched the last");
-
-    let mut ed = editor();
-    ed.register_command("insert-d", |ed, _| {
-        ed.execute(Command::InsertText("d".into()))?;
-        Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    type_str(&mut ed, "ab");
-    pause(&mut ed);
-    ed.execute(Command::Custom {
-        name: "insert-d".into(),
-        args: CommandArgs::new(),
-    })
-    .unwrap();
-    pause(&mut ed);
-    type_str(&mut ed, "e");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "abd|", "the typing goes on its own");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "ab|", "then the command");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(ed.render(), "|");
+    for (paused, after_undos) in [(false, &["|"][..]), (true, &["abd|", "ab|", "|"][..])] {
+        let mut ed = with_command("insert-d", |ed, _| {
+            ed.execute(Command::InsertText("d".into()))?;
+            Ok(CommandStep::scroll())
+        });
+        type_str(&mut ed, "ab");
+        if paused {
+            pause(&mut ed);
+        }
+        run(&mut ed, "insert-d").unwrap();
+        if paused {
+            pause(&mut ed);
+        }
+        type_str(&mut ed, "e");
+        assert_eq!(ed.render(), "abde|");
+        for want in after_undos {
+            undo(&mut ed);
+            assert_eq!(ed.render(), *want, "paused: {paused}");
+        }
+    }
 }
 
 #[test]
 fn a_nested_refusal_with_no_other_work_leaves_no_undo_entry() {
-    let mut ed = editor();
-    ed.register_command("insert-then-refuse", |ed, _| {
+    let mut ed = with_command("insert-then-refuse", |ed, _| {
         let at = ed.selection().head();
         ed.document_mut().insert(at, "d")?;
         Ok(CommandStep::rejected(Rejection::NothingSelected))
-    })
-    .unwrap();
+    });
     ed.register_command("only-the-nested-one", |ed, _| {
-        let refused = ed.execute(Command::Custom {
-            name: "insert-then-refuse".into(),
-            args: CommandArgs::new(),
-        })?;
+        let refused = ed.execute(custom("insert-then-refuse"))?;
         assert!(refused.rejection().is_some(), "{refused:?}");
         Ok(CommandStep::scroll())
     })
     .unwrap();
     type_str(&mut ed, "ab");
     let depth = ed.document().undo_depth();
-
-    let outcome = ed
-        .execute(Command::Custom {
-            name: "only-the-nested-one".into(),
-            args: CommandArgs::new(),
-        })
-        .unwrap();
-    assert!(outcome.is_applied(), "{outcome:?}");
+    assert!(run(&mut ed, "only-the-nested-one").unwrap().is_applied());
     assert_eq!(ed.render(), "ab|");
-    assert_eq!(
-        ed.document().undo_depth(),
-        depth,
-        "the emptied group left no entry behind"
-    );
-
-    ed.execute(Command::Undo).unwrap();
+    assert_eq!(ed.document().undo_depth(), depth);
+    undo(&mut ed);
     assert_eq!(ed.render(), "|");
 }
 
 #[test]
-fn a_nested_rejection_keeps_the_change_records_before_it() {
-    let mut ed = editor();
-    ed.register_command("insert-then-refuse", |ed, _| {
+fn a_nested_outcome_reports_its_own_records_and_the_outermost_reports_all() {
+    let mut ed = with_command("insert-then-refuse", |ed, _| {
         ed.execute(Command::InsertText("abc".into()))?;
         let refused = ed.execute(Command::Lift)?;
         assert!(refused.rejection().is_some(), "{refused:?}");
         Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    let outcome = ed
-        .execute(Command::Custom {
-            name: "insert-then-refuse".into(),
-            args: CommandArgs::new(),
-        })
-        .unwrap();
-    assert!(
-        !outcome.changes().is_empty(),
-        "the view must still be told the block changed: {outcome:?}"
-    );
+    });
+    let outcome = run(&mut ed, "insert-then-refuse").unwrap();
+    assert!(!outcome.changes().is_empty(), "{outcome:?}");
     assert_eq!(ed.render(), "abc|");
-}
 
-#[test]
-fn a_nested_outcome_does_not_re_report_its_siblings_records() {
     let mut ed = editor();
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorder = seen.clone();
@@ -882,63 +717,38 @@ fn a_nested_outcome_does_not_re_report_its_siblings_records() {
         Ok(CommandStep::scroll())
     })
     .unwrap();
-    let outcome = ed
-        .execute(Command::Custom {
-            name: "two-inserts".into(),
-            args: CommandArgs::new(),
-        })
-        .unwrap();
-    assert_eq!(*seen.borrow(), vec![1, 1], "each reports only its own");
-    assert_eq!(outcome.changes().len(), 2, "the outermost reports both");
+    let outcome = run(&mut ed, "two-inserts").unwrap();
+    assert_eq!(*seen.borrow(), vec![1, 1]);
+    assert_eq!(outcome.changes().len(), 2);
 }
 
 #[test]
-fn a_handlers_own_inserts_never_fire_an_input_rule() {
-    let mut ed = editor();
-    ed.register_command("bullet-text", |ed, _| {
+fn a_handlers_own_inserts_never_fire_an_input_rule_but_its_commands_do_their_work() {
+    let mut ed = with_command("bullet-text", |ed, _| {
         for c in "- item".chars() {
             ed.execute(Command::InsertText(c.to_string()))?;
         }
         Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    ed.execute(Command::Custom {
-        name: "bullet-text".into(),
-        args: CommandArgs::new(),
-    })
-    .unwrap();
+    });
+    run(&mut ed, "bullet-text").unwrap();
     assert_eq!(ed.render(), "- item|");
     assert_eq!(
         ed.document().block(0).unwrap().block.type_name,
-        proseframe::model::builtin::PARAGRAPH
+        builtin::PARAGRAPH
     );
-    ed.execute(Command::DeleteBackward(
-        proseframe::engine::Granularity::Grapheme,
-    ))
-    .unwrap();
+    key(&mut ed, "backspace");
     assert_eq!(ed.render(), "- ite|");
-}
 
-#[test]
-fn a_handler_that_wants_a_rules_effect_executes_the_command() {
-    let mut ed = editor();
-    ed.register_command("bulleted", |ed, _| {
-        ed.execute(Command::ToggleList(
-            proseframe::model::builtin::BULLET_ITEM.to_owned(),
-        ))?;
+    let mut ed = with_command("bulleted", |ed, _| {
+        ed.execute(Command::ToggleList(builtin::BULLET_ITEM.to_owned()))?;
         ed.execute(Command::InsertText("item".into()))?;
         Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    ed.execute(Command::Custom {
-        name: "bulleted".into(),
-        args: CommandArgs::new(),
-    })
-    .unwrap();
+    });
+    run(&mut ed, "bulleted").unwrap();
     assert_eq!(ed.render(), "- item|");
     assert_eq!(
         ed.document().block(0).unwrap().block.type_name,
-        proseframe::model::builtin::BULLET_ITEM
+        builtin::BULLET_ITEM
     );
 }
 
@@ -956,29 +766,24 @@ impl Plugin for RefuseTyping {
 static REFUSE_TYPING: PluginKey<RefuseTyping> = PluginKey::new("refuse-typing");
 
 #[test]
-fn a_plugin_refusal_still_commits_a_composition_first() {
+fn a_plugin_refusal_commits_a_composition_first_and_ends_an_input_rules_grace_period() {
     let mut ed = editor();
     ed.install(&REFUSE_TYPING, RefuseTyping).unwrap();
     ed.begin_composition().unwrap();
     ed.update_composition("ka", 2).unwrap();
-    assert!(ed.is_composing());
-
     let outcome = ed.execute(Command::InsertText("x".into())).unwrap();
     assert_eq!(
         outcome.rejection(),
         Some(&Rejection::Plugin("no typing".into()))
     );
-    assert!(!ed.is_composing(), "the composition was committed first");
+    assert!(!ed.is_composing());
     assert_eq!(ed.render(), "ka|");
-}
 
-#[test]
-fn a_plugin_refusal_ends_an_input_rules_grace_period() {
     let mut ed = editor();
     type_str(&mut ed, "- ");
     assert_eq!(
         ed.document().block(0).unwrap().block.type_name,
-        proseframe::model::builtin::BULLET_ITEM
+        builtin::BULLET_ITEM
     );
     ed.install(&REFUSE_TYPING, RefuseTyping).unwrap();
     assert!(
@@ -987,73 +792,40 @@ fn a_plugin_refusal_ends_an_input_rules_grace_period() {
             .rejection()
             .is_some()
     );
-    ed.execute(Command::DeleteBackward(
-        proseframe::engine::Granularity::Grapheme,
-    ))
-    .unwrap();
+    key(&mut ed, "backspace");
     assert_eq!(ed.document().block_text(0).unwrap_or_default(), "");
     assert_eq!(
         ed.document().block(0).unwrap().block.type_name,
-        proseframe::model::builtin::PARAGRAPH
+        builtin::PARAGRAPH
     );
 }
 
 #[test]
-fn undo_from_inside_a_handler_fails_the_whole_command() {
-    let mut ed = editor();
-    ed.register_command("undo-inside", |ed, _| {
-        ed.execute(Command::InsertText("more".into()))?;
-        ed.execute(Command::Undo)?;
-        Ok(CommandStep::scroll())
-    })
-    .unwrap();
-    ed.execute(Command::InsertText("kept".into())).unwrap();
-    let err = ed.execute(Command::Custom {
-        name: "undo-inside".into(),
-        args: CommandArgs::new(),
-    });
-    assert!(err.is_err(), "{err:?}");
-    assert_eq!(ed.render(), "kept|", "the whole custom command rolled back");
-}
-
-#[test]
-fn arguments_may_be_scalars_lists_or_nested_maps() {
+fn arguments_may_be_scalars_lists_or_nested_maps_and_reach_the_handler() {
     use proseframe::engine::ArgValue;
 
+    let authors = vec![ArgValue::from("Ochs"), ArgValue::from("Capps")];
     let args = CommandArgs::new()
         .with("source", "doi:10.1000/182")
         .with("page", 41_i64)
         .with("primary", true)
-        .with(
-            "authors",
-            vec![ArgValue::from("Ochs"), ArgValue::from("Capps")],
-        )
+        .with("authors", authors.clone())
         .with("locator", CommandArgs::new().with("page", 41_i64));
-
     assert_eq!(args.str("source"), Some("doi:10.1000/182"));
     assert_eq!(args.int("page"), Some(41));
     assert_eq!(args.bool("primary"), Some(true));
-    let authors = args.list("authors").expect("a list");
-    assert_eq!(authors.len(), 2);
-    assert_eq!(authors[1].as_str(), Some("Capps"));
+    let list = args.list("authors").expect("a list");
+    assert_eq!((list.len(), list[1].as_str()), (2, Some("Capps")));
     assert_eq!(args.map("locator").and_then(|m| m.int("page")), Some(41));
-    assert_eq!(args.list("source"), None);
-    assert_eq!(args.str("authors"), None);
-
+    assert_eq!((args.list("source"), args.str("authors")), (None, None));
     assert_eq!(args.clone(), args);
     assert!(format!("{args:?}").contains("Capps"));
     assert_eq!(
         args.to_string(),
         "authors=[Ochs,Capps] locator={page=41} page=41 primary=true source=doi:10.1000/182"
     );
-}
 
-#[test]
-fn a_handler_reads_a_nested_argument() {
-    use proseframe::engine::ArgValue;
-
-    let mut ed = editor();
-    ed.register_command("join-authors", |ed, args| {
+    let mut ed = with_command("join-authors", |ed, args| {
         let names: Vec<&str> = args
             .list("authors")
             .unwrap_or(&[])
@@ -1063,39 +835,26 @@ fn a_handler_reads_a_nested_argument() {
         let pos = ed.selection().head();
         ed.document_mut().insert(pos, &names.join(" and "))?;
         Ok(CommandStep::scroll())
-    })
-    .unwrap();
+    });
     ed.execute(Command::Custom {
         name: "join-authors".into(),
-        args: CommandArgs::new().with(
-            "authors",
-            vec![ArgValue::from("Ochs"), ArgValue::from("Capps")],
-        ),
+        args: CommandArgs::new().with("authors", authors),
     })
     .unwrap();
     assert_eq!(ed.render(), "|Ochs and Capps");
 }
 
 #[test]
-fn two_plugins_cannot_claim_one_name() {
+fn a_plugin_name_and_a_command_name_are_claimed_once() {
     let mut ed = editor();
-    let err = ed.install(&HIGHLIGHTER, Highlighter::default());
     assert_eq!(
-        err,
-        Err(PluginError::PluginNameTaken("highlighter".into())),
-        "a duplicate name is refused, not silently added"
+        ed.install(&HIGHLIGHTER, Highlighter::default()),
+        Err(PluginError::PluginNameTaken("highlighter".into()))
     );
     assert_eq!(ed.plugin_names(), vec!["highlighter"]);
-}
-
-#[test]
-fn two_handlers_cannot_claim_one_command_name() {
-    let mut ed = editor();
-    let err = ed.register_command("highlight", |_ed, _| Ok(CommandStep::done()));
     assert_eq!(
-        err,
-        Err(PluginError::CommandNameTaken("highlight".into())),
-        "the first plugin's handler is not replaced behind its back"
+        ed.register_command("highlight", |_ed, _| Ok(CommandStep::done())),
+        Err(PluginError::CommandNameTaken("highlight".into()))
     );
     assert!(ed.replace_command("highlight", |_ed, _| Ok(CommandStep::done())));
     assert!(!ed.replace_command("brand-new", |_ed, _| Ok(CommandStep::done())));
@@ -1103,21 +862,15 @@ fn two_handlers_cannot_claim_one_command_name() {
 
 #[test]
 fn a_handler_reaches_its_plugins_state() {
-    let mut ed = editor();
-    ed.register_command("how-many", |ed, _| {
+    let mut ed = with_command("how-many", |ed, _| {
         let seen = ed.plugin(&HIGHLIGHTER).map(|p| p.seen.len()).unwrap_or(0);
         let pos = ed.selection().head();
         ed.document_mut().insert(pos, &seen.to_string())?;
         Ok(CommandStep::scroll())
-    })
-    .unwrap();
+    });
     ed.execute(Command::SelectAll).unwrap();
     ed.execute(Command::SelectAll).unwrap();
-    ed.execute(Command::Custom {
-        name: "how-many".into(),
-        args: CommandArgs::new(),
-    })
-    .unwrap();
+    run(&mut ed, "how-many").unwrap();
     assert_eq!(ed.render(), "⟨2⟩");
 }
 
@@ -1132,7 +885,12 @@ fn a_plugin_moves_a_composition_where_its_typing_goes() {
         }
     }
     static FRONT: PluginKey<Front> = PluginKey::new("front");
-    let open = || {
+    for (selection, typed, cancel, want) in [
+        (Selection::caret(3), &["e", "é"][..], false, ">éabcd"),
+        (Selection::caret(3), &["e"][..], true, "abcd"),
+        (Selection::caret(2), &["é"][..], false, "aébcd"),
+        (Selection::new(3, 4), &["é"][..], false, "abéd"),
+    ] {
         let mut doc = testing::fresh();
         doc.insert(1, "abcd").unwrap();
         let mut ed = Editor::with_document(
@@ -1140,38 +898,23 @@ fn a_plugin_moves_a_composition_where_its_typing_goes() {
             SurfaceConfig::rich_text(),
         );
         ed.install(&FRONT, Front).unwrap();
-        ed
-    };
-    let text = |ed: &Editor| ed.document().block_text(0).unwrap();
-    let mut ed = open();
-    ed.set_selection(Selection::caret(3)).unwrap();
-    ed.begin_composition().unwrap();
-    ed.update_composition("e", 1).unwrap();
-    ed.update_composition("é", 1).unwrap();
-    ed.end_composition().unwrap();
-    assert_eq!(text(&ed), ">éabcd");
-    assert_eq!(ed.selection(), Selection::caret(3));
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(text(&ed), "abcd", "one undo step");
-    let mut ed = open();
-    ed.set_selection(Selection::caret(3)).unwrap();
-    ed.begin_composition().unwrap();
-    ed.update_composition("e", 1).unwrap();
-    ed.cancel_composition().unwrap();
-    assert_eq!(text(&ed), "abcd");
-    assert_eq!(ed.selection(), Selection::caret(3));
-    let mut ed = open();
-    ed.set_selection(Selection::caret(2)).unwrap();
-    ed.begin_composition().unwrap();
-    ed.update_composition("é", 1).unwrap();
-    ed.end_composition().unwrap();
-    assert_eq!(text(&ed), "aébcd");
-    let mut ed = open();
-    ed.set_selection(Selection::new(3, 4)).unwrap();
-    ed.begin_composition().unwrap();
-    ed.update_composition("é", 1).unwrap();
-    ed.end_composition().unwrap();
-    assert_eq!(text(&ed), "abéd");
+        ed.set_selection(selection.clone()).unwrap();
+        ed.begin_composition().unwrap();
+        for text in typed {
+            ed.update_composition(text, 1).unwrap();
+        }
+        if cancel {
+            ed.cancel_composition().unwrap();
+        } else {
+            ed.end_composition().unwrap();
+        }
+        assert_eq!(ed.document().block_text(0).unwrap(), want, "{typed:?}");
+        if selection == Selection::caret(3) {
+            assert_eq!(ed.selection(), Selection::caret(3));
+            undo(&mut ed);
+            assert_eq!(ed.document().block_text(0).unwrap(), "abcd");
+        }
+    }
 }
 
 #[derive(Default)]

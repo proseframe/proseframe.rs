@@ -18,47 +18,24 @@
 //! defaults; a host that wants its own sets a `Typography` with
 //! `view.style_mut().set_typography(..)`.
 
-use gpui::{
-    App, AppContext, Bounds, Context, Entity, FontWeight, Render, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, point, prelude::*, px, rgb, size,
-};
-use gpui_platform::application;
+use gpui::{AppContext, Context, Entity, FontWeight, Render, Window, div, prelude::*, px, rgb};
 use proseframe::document::{Initial, Kit, Session};
 use proseframe::gpui::EditorView;
 use proseframe::model::{BlockType, Fragment, FragmentBuilder, ListKind, Mark, builtin};
 use proseframe::{Automerge, Document};
 
 fn main() {
-    application().run(|cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds {
-            origin: point(px(120.0), px(80.0)),
-            size: size(px(1280.0), px(820.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("inherited fonts".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |_, cx| {
-                // One call per view: nothing else to set up.
-                let plain = cx.new(|cx| EditorView::new(document(), cx));
-                let georgia = cx.new(|cx| EditorView::new(document(), cx));
-                cx.new(|_| SideBySide { plain, georgia })
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    proseframe_examples::run(
+        "inherited fonts",
+        (120.0, 80.0),
+        (1280.0, 820.0),
+        |_, cx| {
+            // One call per view: nothing else to set up.
+            let plain = cx.new(|cx| EditorView::new(document(), cx));
+            let georgia = cx.new(|cx| EditorView::new(document(), cx));
+            cx.new(|_| SideBySide { plain, georgia })
+        },
+    );
 }
 
 /// The window: one editor in a plain `div`, one in a `div` that sets a

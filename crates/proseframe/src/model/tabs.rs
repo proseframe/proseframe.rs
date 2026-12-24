@@ -3,9 +3,6 @@ use crate::model::schema::{AttrKind, AttrSpec, AttrValue, builtin};
 /// Where a tab stop puts the text after a tab: Word's left, center, right
 /// and decimal tab stops (`w:tab w:val`, `tab-stops:` in the HTML Word
 /// writes).
-///
-/// The values are logical, as [`crate::model::Alignment`]'s are: the
-/// start side of a left-to-right paragraph is its left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TabKind {
@@ -52,16 +49,6 @@ pub struct TabStop {
 }
 
 /// A text block's own tab stops, in its [`builtin::TAB_STOPS`] attribute.
-///
-/// A tab goes to the first stop past where it starts. Past the last one
-/// it goes to the next multiple of
-/// [`crate::view::typography::Typography::tab_size`], as it does in a
-/// block without stops.
-///
-/// Stored as a string (`From<&TabStops> for AttrValue`); read back with
-/// `TabStops::try_from(value)`. The stops are kept in order of position;
-/// a stop at a position that is not a positive, finite number is dropped,
-/// and of two at one position the later is kept.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabStops(Vec<TabStop>);
 

@@ -1,11 +1,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use automerge::legacy::{self, ElementId as LegacyElement, Key, OpType};
+use automerge::legacy::{Key, OpType};
 use automerge::{
     AutoCommit, Change, ChangeHash, ObjId as ExId, ObjType, Prop, ROOT, ReadDoc, hydrate,
 };
 
-use super::convert;
+use super::{convert, seek};
 use crate::store::{Map, ObjectId, Result, StoreError, Value};
 
 const CONTENT: &str = "content";
@@ -16,15 +16,6 @@ const LAYOUT: [&str; 4] = ["id", CONTENT, META, OBJECTS];
 /// A read of a Proseframe document straight from an Automerge document,
 /// with no store, model or editor around it: for an index or a search
 /// that keeps documents as Automerge bytes and reads many of them.
-///
-/// It borrows the document and reads the layout a Proseframe document
-/// writes: the text under `content`, its block markers, the `meta` map and
-/// the side objects under `objects`. Where two replicas each created an
-/// `objects` map before they merged, every one of them is read, the
-/// winner first, as the model reads them.
-///
-/// [`Self::touched`] says what a batch of changes touched, so a reader can
-/// refresh only that.
 #[derive(Debug)]
 pub struct Inspection<'a> {
     doc: &'a AutoCommit,
@@ -244,10 +235,7 @@ impl<'a> Inspection<'a> {
             let actor = expanded.actor_id.clone();
             for (k, op) in expanded.operations.iter().enumerate() {
                 let ctr = expanded.start_op.get() + k as u64;
-                let obj = match &op.obj {
-                    legacy::ObjectId::Root => ROOT,
-                    legacy::ObjectId::Id(legacy::OpId(c, a)) => ExId::Id(*c, a.clone(), 0),
-                };
+                let obj = seek::exid_of_object(&op.obj);
                 let place = places
                     .entry(obj.clone())
                     .or_insert_with(|| self.place_of(&obj))
@@ -269,12 +257,7 @@ impl<'a> Inspection<'a> {
                                 out.unknown = true;
                                 continue;
                             };
-                            let at = match at {
-                                LegacyElement::Head => None,
-                                LegacyElement::Id(legacy::OpId(c, a)) => {
-                                    Some(ExId::Id(*c, a.clone(), 0))
-                                }
-                            };
+                            let at = seek::exid_after(at);
                             if op.insert {
                                 let made = ExId::Id(ctr, actor.clone(), 0);
                                 inserted.insert(made.clone(), at.clone());

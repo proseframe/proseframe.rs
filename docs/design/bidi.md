@@ -165,10 +165,10 @@ Checked in the code on this branch.
 | `MonoShaper` (`view/shaper.rs`) | lays an `Rtl` request out from the right, a row at a time (`view/shaper.rs:1080`) |
 | GPUI shaper (`gpui/shaper.rs`) | a run with a strong right-to-left character is shaped as before: CoreText's natural direction is right to left. A `Rtl` run with none (the `).` ending a Hebrew sentence) gets a RIGHT-TO-LEFT MARK before it and has its glyph taken back out (`needs_rtl_mark`, `:450`; `shape_marked`, `:637`). A line whose glyphs come back out of character order is broken into rows logically by the shaper itself, after spaces, from CoreText's advances (`logical_row_starts`, `:907`), because GPUI wraps by walking glyphs in visual order |
 | GPUI fork | none |
-| GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/paint_hooks.rs:303`) |
+| GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/glyphs.rs:303`) |
 | cosmic shaper (`proseframe-cosmic/src/shaper.rs`) | the same mark for a `Rtl` run with no strong right-to-left character (`:321`, `:676`); every line set left-aligned (`:197`), since cosmic-text right-aligns a right-to-left line in its buffer and a run shaped with `wrap_width: f32::MAX` came back at x ≈ `f32::MAX`; cosmic-text does its own bidi and logical wrapping |
-| cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:67`) |
-| egui shaper | names a line's glyphs a word at a time (`name_by_runs`, `egui/shaper.rs:811`). epaint shapes each run of one face in the direction harfrust guesses from its script (`epaint-0.36.2/src/text/text_layout.rs:1370`, `:1431`), so a Hebrew or Arabic word comes back in drawn order, joined, then zero-width echoes of its letters (`:383`, continuation glyphs that assume clusters ascend), and a letter's points or dots as glyphs of their own. Each word is matched from its last letter back, so rows break in reading order and each letter has its glyph's width. What it cannot do, with the line: a face that has both the right-to-left letters and the spaces between them makes the line one run, wrapped in drawn order, and it stays one row, wider than the column (`join_rows`, `:907`); a bracket from another face than its letters is drawn unmirrored, its run's direction guessed from the bracket alone; the bundled faces have no Hebrew or Arabic, so the host adds one |
+| cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
+| egui shaper | names a line's glyphs a word at a time (`name_by_runs`, `egui/shaper.rs:811`). epaint shapes each run of one face in the direction harfrust guesses from its script (`epaint-0.36.2/src/text/text_layout.rs:1370`, `:1431`), so a Hebrew or Arabic word comes back in drawn order, joined, then zero-width echoes of its letters (`:383`, continuation glyphs that assume clusters ascend), and a letter's points or dots as glyphs of their own. Each word is matched from its last letter back, so rows break in reading order and each letter has its glyph's width. A line with right-to-left text is laid out in pieces (`pieces`): cut at each change of level, around the spaces inside right-to-left text and around each mirrored character, so a face that has both the letters and the spaces still wraps a word at a time, and a bracket is drawn as the one that faces the other way, whichever face it comes from. What it cannot do: the bundled faces have no Hebrew or Arabic, so the host adds one |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:228`) |
 | Accessibility (GPUI and egui) | runs cut at each change of direction and report it (`view/a11y.rs:1021`, `accesskit_runs.rs:18`) |
 | A third-party front end's accessibility | sets `TextRunNode::right_to_left` as the run's direction; its positions already count from a right-to-left run's right edge |
@@ -228,8 +228,9 @@ cells, the mirror of a right-to-left paragraph, the substitution path, the shapi
 puts a right-to-left list item's indent and marker on the right.
 
 `tests/egui/right_to_left.rs`: AccessKit's text direction on each run; a long Hebrew line wraps in
-reading order with a space narrower than every letter; a word measures the same after pointed
-Hebrew, dotted Arabic or a bracket as alone, with the fixture faces installed.
+reading order with a space narrower than every letter; the same with a face that
+has the spaces too; a word measures the same after pointed Hebrew, dotted Arabic or a bracket as
+alone, and a bracket between right-to-left words faces them, with the fixture faces installed.
 `tests/egui/contracts.rs`: an `Rtl` run's glyphs name their own characters.
 
 `tests/engine/html.rs`: `dir` (any case) and `direction` read on the block and around it, not on
@@ -275,13 +276,14 @@ byte-identical before and after both changes.
   start of the next.
 - The `\n` ending a block in the accessibility runs reads as its last character does.
 
-## Open
+## Line clamp
 
-- The line clamp's ellipsis (`view/fit.rs:551`) cuts a row at an x and keeps what is left of it:
-  `ClampCut::cut_x` (`view/paint.rs:271`) says "what is left of it shows". A right-to-left row is
-  cut on its left and keeps its right, and a mixed row's kept text is not one stretch on screen, so
-  this needs `ClampCut` to say more than one x.
-- The margin rail's word measurements (`annotate/src/layout_rows.rs:119`) read `xs` as positions,
-  and the selection seed that uses them (`contours/src/selection_boundary.rs:689`) grows a first
-  row's piece from the left; in a right-to-left row both sides change, which is the selection
-  motion's design.
+A line clamp cuts its last line where the paragraph ends, as a browser's `text-overflow: ellipsis`
+does: on the right, or on the left of a right-to-left paragraph. The cut is made on screen, not in
+the text's order, so what stays is one stretch even in a row of mixed direction, and
+`ClampCut::shown` is that stretch. `LineBox::rtl` tells the host which side the line ends on.
+
+## Fonts
+
+A host whose documents hold Hebrew or Arabic adds a face that has the letters. egui's default fonts
+do not have them, and no Proseframe crate bundles one.

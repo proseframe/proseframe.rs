@@ -7,7 +7,8 @@
 #[cfg_attr(docsrs, doc(cfg(feature = "internals")))]
 pub use crate::view::bullet::{BulletShape, DrawnBullet};
 pub use crate::view::shaper::{
-    GlyphIndex, LineGlyph, LineMetrics, LineShape, MarkerInk, ShapeRequest, ShapedLineData,
-    ShapedMarker, ShapedText, line_fragments, line_no_break_ranges, no_break_violations,
-    splits_no_break, wrap_row_starts,
+    GlyphIndex, HardLine, LineGlyph, LineMetrics, LineShape, MarkerInk, RTL_MARK, ShapeRequest,
+    ShapedLineData, ShapedLines, ShapedMarker, ShapedText, hard_lines, is_emoji, line_fragments,
+    line_no_break_ranges, needs_rtl_mark, no_break_violations, rising_row_starts, splits_no_break,
+    wrap_row_starts,
 };

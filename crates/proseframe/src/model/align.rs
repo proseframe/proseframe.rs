@@ -2,14 +2,6 @@ use crate::model::schema::{AttrKind, AttrSpec, AttrValue, builtin};
 
 /// How a text block sets its rows: CSS `text-align` and
 /// `text-align-last`, and Word's paragraph alignment (`w:jc`).
-///
-/// The values are logical, as CSS's `start` and `end` are: the start
-/// side of a left-to-right paragraph is its left.
-///
-/// Stored as a string in the block's [`builtin::ALIGN`] attribute
-/// (`From<Alignment> for AttrValue`); read back with
-/// `Alignment::try_from(value)`. A block without the attribute is
-/// [`Alignment::Start`], the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Alignment {

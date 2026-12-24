@@ -71,26 +71,6 @@ impl<B: Backend> Mounted for Document<B> {
 
 /// A front end's hold on a shared document ([`crate::Document`]): one
 /// view of it among any number.
-///
-/// Every view of a document shares its selection, its Undo and its
-/// composition. Each keeps its own layout and [`FrontEnd`], so each can be
-/// at its own width, scroll and theme. A front end keeps a `Mount` beside
-/// them and borrows the document for one call at a time ([`Mount::bind`]),
-/// never across a callback of its toolkit.
-///
-/// A change made anywhere (by this view, another view or code holding the
-/// document) reaches each view through [`Mount::observe`]. A front end
-/// subscribes once, when it mounts, and asks its toolkit for a frame from
-/// there. The observer runs after the change, with nothing borrowed, on the
-/// document's thread, but it may run inside the front end's own event
-/// handling: it schedules the frame rather than drawing or calling back
-/// into the view (GPUI's `EditorView` spawns a task, egui's
-/// `EditorWidget` asks its `Context` for a repaint). [`Mount::generation`]
-/// lets the front end skip a frame its last one already shows.
-///
-/// The composition belongs to the view that opened it. A frame of another
-/// view leaves it open, even a view that takes no input, and input that
-/// arrives at another view commits it first.
 pub struct Mount {
     doc: Rc<dyn Mounted>,
     binding: u64,
@@ -203,9 +183,7 @@ impl Mount {
 
     /// `f` over the front end's state, its layout and the document joined
     /// for one call, as a [`Bound`]. The layout first takes in what
-    /// changed since it last looked. What `f` changes is stamped with the
-    /// session's author, clock and the profile's typing reason, and is told
-    /// to every observer of the document after `f` returns.
+    /// changed since it last looked.
     ///
     /// # Errors
     ///

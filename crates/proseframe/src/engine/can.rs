@@ -1,4 +1,5 @@
 use crate::model::Document;
+use crate::model::tablemap::Axis;
 
 use crate::engine::blocks;
 use crate::engine::command::{Command, Effect, Outcome};
@@ -11,45 +12,7 @@ impl Editor {
     /// Whether [`Editor::execute`] would apply `cmd` -- answer
     /// [`Outcome::Applied`] -- here and now, **without applying it**:
     /// TipTap's `editor.can().<command>()`, and what a toolbar grays a
-    /// button out by. `false` for everything `execute` answers
-    /// [`Outcome::Rejected`] (with the same [`crate::engine::Rejection`] rules:
-    /// nothing to undo, no list item that can sink, not in a table, ...)
-    /// and for a command that would fail with an error.
-    ///
-    /// Nothing changes: not the document, its history, the selection,
-    /// the stored marks or anything else the editor holds. A command a
-    /// toolbar polls -- formatting and links, block types, lists, indent
-    /// and outdent, lift, undo and redo, the table commands -- is
-    /// answered by the first half of its own code, the part that decides
-    /// before anything is written, in microseconds. Any other command,
-    /// and a polled one in the few states its decision does not cover,
-    /// is run by `execute` itself on a throwaway copy of the editor,
-    /// which costs a copy of the document plus the command (see the
-    /// crate README, "Performance").
-    ///
-    /// On a read-only document ([`crate::engine::Access::ReadOnly`]) the
-    /// answer is `false` for every command whose effect writes or steps
-    /// through history ([`Command::effect`]), and for a command whose
-    /// effect is [`Effect::MovesOrWrites`] where it would write, so a
-    /// button for a refused edit looks disabled.
-    ///
-    /// **Plugins** ([`crate::document::Plugin`]) are asked: `false` when one
-    /// refuses the command ([`crate::document::Plugin::allows`]), and when
-    /// one rewrites it ([`crate::document::Plugin::rewrite`]) the answer is
-    /// the rewritten command's. A `can` asked from inside a plugin's
-    /// question, a [`crate::engine::CommandSpec::decide`] or a command
-    /// running inside another asks no plugin. Proseframe 0.2's
-    /// [`crate::engine::EnginePlugin`]s are not asked: their
-    /// `before_command` takes `&mut self`, and a question must not count
-    /// as a command.
-    ///
-    /// A [`Command::Custom`] command registered with a
-    /// [`crate::engine::CommandSpec::decide`] is answered by it. Any other
-    /// runs on the copy, so one with effects outside the editor should
-    /// check [`Editor::is_dry_run`] and answer before having them.
-    /// "Applied" includes a command that runs and changes nothing
-    /// (`ClearFormatting` over plain text, `UnsetLink` with no link),
-    /// as TipTap's `can()` is `true` for those too.
+    /// button out by.
     pub fn can(&self, cmd: &Command) -> bool {
         if let Command::Placed(placed) = cmd {
             return self
@@ -59,7 +22,7 @@ impl Editor {
         if *cmd == Command::IndentListItemOrInsertTab {
             return self.can(&self.indent_or_tab());
         }
-        if self.depth == 0 && !self.asking.get() && self.has_new_plugins() {
+        if self.depth == 0 && !self.asking.get() && !self.plugins.is_empty() {
             let _asking = Asking::start(&self.asking);
             return self.can_asked(cmd);
         }
@@ -106,9 +69,6 @@ impl Editor {
                 && self.writes_here(cmd)))
     }
 
-    /// Whether [`Editor::can`] answers `cmd` from the command's own
-    /// decision, without copying the document. For tests and the
-    /// performance note; the answer is the same either way.
     #[cfg(any(test, feature = "internals"))]
     #[doc(hidden)]
     #[cfg(any(test, feature = "internals"))]
@@ -157,8 +117,8 @@ impl Editor {
             AddRowBefore | AddRowAfter | AddColumnBefore | AddColumnAfter => {
                 self.decide_table_rect().is_ok()
             }
-            DeleteRow => self.decide_delete_row().is_ok(),
-            DeleteColumn => self.decide_delete_column().is_ok(),
+            DeleteRow => self.decide_delete_line(Axis::Horizontal).is_ok(),
+            DeleteColumn => self.decide_delete_line(Axis::Vertical).is_ok(),
             DeleteTable => self.decide_delete_table().is_ok(),
             MergeCells => self.decide_merge_cells().is_ok(),
             SplitCell => self.decide_split_cell().is_ok(),
@@ -172,14 +132,11 @@ impl Editor {
     }
 
     fn toggle_format_writes(&self) -> bool {
-        if self.cell_selection().is_some() {
-            return self
-                .selected_cell_ranges()
-                .iter()
-                .any(|r| !self.clipped_runs(*r).is_empty());
-        }
-        let range = self.selection.range();
-        !range.is_empty() && !self.clipped_runs(range).is_empty()
+        let ranges = match self.cell_selection() {
+            Some(_) => self.selected_cell_ranges(),
+            None => vec![self.selection.range()],
+        };
+        ranges.iter().any(|r| !self.clipped_runs(*r).is_empty())
     }
 
     fn decide_toggle_block_type(&self, wanted: &crate::model::Block) -> Option<bool> {
@@ -192,33 +149,26 @@ impl Editor {
         let Some(wrapper) = wanted.parents.last() else {
             return Some(true);
         };
-        let span = self.block_span_of(self.selection.range());
+        let span = self.selected_blocks();
         if !self.wrap_active_over(span, wrapper) {
             return Some(self.wrap_fits_selection());
         }
         let tree = self.tree();
-        if tree
-            .lift_target(&self.selected_block_range(&tree))
+        tree.lift_target(&self.selected_block_range(&tree))
             .is_none()
-        {
-            return Some(false);
-        }
-        None
+            .then_some(false)
     }
 
     fn decide_toggle_list(&self, item_type: &str) -> Option<bool> {
         use crate::engine::editing::ListBranch;
         match self.toggle_list_branch(item_type) {
             Err(_) => Some(false),
-            Ok(ListBranch::Lift) => Some(match self.list_items_to_lift() {
-                None => false,
-                Some(items) => {
-                    matches!(
-                        self.would_retype_any(&items, crate::engine::editing::lifted_item),
-                        Ok(true)
-                    )
-                }
-            }),
+            Ok(ListBranch::Lift) => Some(self.list_items_to_lift().is_some_and(|items| {
+                matches!(
+                    self.would_retype_any(&items, crate::engine::editing::lifted_item),
+                    Ok(true)
+                )
+            })),
             Ok(ListBranch::Retype(_)) => Some(true),
             Ok(ListBranch::Wrap) => None,
         }

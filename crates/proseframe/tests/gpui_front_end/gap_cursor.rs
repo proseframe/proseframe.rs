@@ -33,7 +33,7 @@ fn frame(view: &Entity<EditorView>, window: &mut VisualTestContext) {
                 origin: point(px(10.0), px(30.0)),
                 size: size(px(600.0), px(400.0)),
             };
-            view.prepaint_with(bounds, Theme::light(), &shaper, true);
+            view.draw_with(bounds, Theme::light(), &shaper, true);
         });
     });
 }

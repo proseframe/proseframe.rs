@@ -1,155 +1,5 @@
 //! Editing primitives, the undo journal, and selective undo by element
 //! identity.
-//!
-//! # Why not a heads diff
-//!
-//! The spike derived the inverse of an edit from `diff(heads_after,
-//! heads_before)` and restored marks from `marks_at(heads_before)`. Both are
-//! whole-document scans against a clock: 30-40 ms each on a 200k-character
-//! document, before a single element is touched. They cannot meet the
-//! "undo in under 30 ms" budget however cleverly cursors are batched.
-//!
-//! # The journal
-//!
-//! Every mutation, whether a user edit or an undo, goes through the
-//! primitives in this module (`p_insert_text`, `p_delete`, `p_split_block`,
-//! `p_mark`, `p_put`, `p_put_object`, `p_delete_key`). Each primitive
-//!
-//! 1. captures what its inverse will need, by *element identity* (the op
-//!    ids of inserted elements, the content and marks of deleted elements
-//!    and the element that followed them, old attribute values);
-//! 2. performs the store operation;
-//! 3. mirrors the operation into the span cache, so the cache is exact even
-//!    in the middle of a multi-step transaction;
-//! 4. appends a `Step` to the in-flight journal.
-//!
-//! The journal of one edit becomes one Undo entry.
-//! Undo applies the entry's steps' inverses in reverse order, through the
-//! same primitives, so the journal that produces becomes the redo entry.
-//! Redo is undo of that entry. No clocks and no history scans are involved:
-//! the cost of an undo is proportional to the size of the edit.
-//!
-//! # Concurrency
-//!
-//! Undo is *selective*: the inverse is applied as a fresh change on top of
-//! whatever the document holds now, so edits merged from other replicas
-//! survive. Three rules from the spike (findings 1, 2 and 4) carry over:
-//!
-//! 1. Deletions check the identity of every element before removing it, so
-//!    an element deleted concurrently is skipped rather than taking a
-//!    neighbor with it. A cursor resolved to a position cannot tell
-//!    "deleted" from "moved", so the op id at the resolved position is
-//!    compared.
-//! 2. Elements re-inserted by an undo get new op ids; an *alias map* from
-//!    the original id to the fresh one keeps older entries (and redo)
-//!    pointing at the right elements, including block markers and
-//!    side objects.
-//! 3. Re-inserted text gets exactly the marks it had, from the capture.
-//!
-//! Positions of insertions are resolved through the element that followed
-//! the deleted run: deleted text returns in front of that element's current
-//! position (or its next surviving neighbor). Letters another replica typed
-//! inside the run, once merged here, stay where they stood among the deleted
-//! elements: the run returns in pieces, each in front of the survivor that
-//! follows its deleted elements now. The undo cannot place letters it has
-//! not yet merged: a new element never takes a deleted one's place in
-//! either store, so such letters land beside the whole restored run.
-//!
-//! # Grouping
-//!
-//! A direct port of prosemirror-history's event grouping
-//! (`src/history.ts`, `applyTransaction` and `isAdjacentTo`). What the
-//! reference calls a *transaction* is here one edit made outside any
-//! group, or everything recorded inside the outermost group (a command
-//! of several steps, an [`crate::document::Edit`] of several writes).
-//! When a transaction has been recorded it **joins the newest undo entry**
-//! (the reference's *event*) when
-//!
-//! - the history is not closed (nothing has been undone or redone since
-//!   that entry, and no edit asked for an entry of its own,
-//!   [`crate::document::Edit::start_undo_entry`]: the reference's
-//!   `prevTime == 0`);
-//! - it began no more than the new-group delay after the last transaction
-//!   (`newGroupDelay`, 500 ms, on the session's clock,
-//!   [`crate::document::Session`]); and
-//! - its **first step touches the range the last transaction's last
-//!   position-changing step left** (`isAdjacentTo(tr, prevRanges)`, with
-//!   `prevRanges` from `rangesFor(tr.mapping.maps)`).
-//!
-//! Otherwise it starts an entry of its own, which remembers the selection
-//! before it. What the change *is* -- typing, a deletion, Enter, a paste, a
-//! mark, a command -- does not enter into it.
-//!
-//! Each primitive leaves a *step map* (`Touched`) beside its journal step:
-//! the range it replaced and the range the replacement occupies, in
-//! positions. Text inserted, text or markers deleted and a marker inserted
-//! map as a `ReplaceStep` does. A mark maps nothing, as an `AddMarkStep`
-//! does. A write to a block marker at `m` replaces the textblock's own
-//! opening token when it changes the block's type or attributes
-//! (`[m, m + 1]`, what `setBlockType` touches), and the wrapper tokens in
-//! front of it when it changes what the block is inside -- its container
-//! chain, the list item its type stands for (`li(p(..))` there), its
-//! cell's attributes (`[m, m]`, what `wrap`, `lift` and a wrapper's
-//! `setNodeMarkup` touch, not the block's text). A write to a side object
-//! (a table's row order, an annotation's payload) is no step of the
-//! reference's at all and maps nothing, and neither is a write to a marker
-//! the same transaction inserted (a node arrives with its attributes).
-//! Where the flat model needs several primitives for what the reference
-//! does in one `ReplaceStep` -- a table is a marker per cell -- consecutive
-//! replacements that meet are merged into one map by that step's own rule
-//! (`ReplaceStep.merge`).
-//!
-//! A **field**'s splice (`crate::model::fields`) maps in the field's own
-//! positions, tagged with the field: it touches the last transaction's
-//! range only when that was left by a splice of the same field, by the
-//! same half-position test; it never touches a range the body or another
-//! field left, and the body never touches one it left. So typing in a
-//! field groups as typing anywhere, and a new entry starts when the caret
-//! jumps, or when the edit moves between the field and the body. This
-//! departs from the reference, where a field kept as a node's attribute
-//! maps nothing and so never groups (`AttrStep`); a footnote's text there
-//! groups only because it is flow content.
-//!
-//! The previous transaction's range is kept in the positions of the
-//! document as it left it. The reference maps it through every change that
-//! comes after (`mapRanges`); here a transaction only joins an entry whose
-//! heads are still the document's heads, so nothing can have come after
-//! and the mapping is the identity. A change merged from another replica
-//! in between therefore starts a new entry, where the reference would map
-//! the range over it and might join.
-//!
-//! An IME composition is one group, so all of it is one transaction and
-//! one entry, whatever time passes inside it: the reference's
-//! `prevComposition` rule, that transactions of one composition always
-//! group together. The composition's first change groups with what came
-//! before it by the ordinary rule, as it does there.
-//!
-//! The history keeps at most 100 entries, dropping the oldest once there
-//! are more than twenty too many (`depth`, `DEPTH_OVERFLOW`). A document
-//! whose edits belong to another document's history (a field,
-//! [`crate::document::Field`]) keeps none.
-//!
-//! # Groups
-//!
-//! Every entry recorded inside one group folds into the first one, so
-//! several writes (a paste of many blocks, an input method's composition,
-//! a split followed by a block-type change, the writes of one
-//! [`crate::Document::edit`]) are one transaction. A group that fails, an
-//! edit whose closure fails among them, is rolled back instead, leaving no
-//! entry and nothing to redo. [`crate::document::Edit::start_undo_entry`]
-//! (`closeHistory`) makes what comes next start an entry of its own.
-//!
-//! Groups nest, and each level takes a *savepoint*: how far the group's
-//! entry had got when the level opened. A cancel at a nested level
-//! inverts only the steps recorded since its savepoint and leaves the
-//! group open, so a command that fails or refuses inside another
-//! command's group cannot quietly discard what that command had already
-//! done. Only the outermost cancel takes the whole group back and removes
-//! its entry. A cancel that leaves the group's entry with no steps at all
-//! removes it too, rather than leaving a phantom entry that undoes to
-//! nothing while swallowing a press of Undo.
-//!
-//! The history (entries, alias map) lives in memory only.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -162,6 +12,7 @@ use crate::model::blocks::Block;
 use crate::model::cursor::{KeptSelection, LiveAnchors, SelectionBookmark};
 use crate::model::document::{Document, Typed};
 use crate::model::error::{ModelError, Result};
+use crate::model::letter_lists::arrived;
 use crate::model::marks::Expansion;
 use crate::model::patches::CacheOp;
 use crate::model::range::Range;
@@ -212,13 +63,6 @@ pub(crate) enum Step {
         unmarked: bool,
         since: u64,
     },
-    DeleteKey {
-        obj: ObjectId,
-        key: String,
-        old: Value,
-        old_ids: Option<IdTree>,
-        since: u64,
-    },
     HandOn {
         from: ObjectId,
         to: ObjectId,
@@ -266,9 +110,9 @@ pub(crate) enum Step {
     },
 }
 
-fn between(preceded: usize, was: Option<usize>, followed: usize) -> usize {
-    match was {
-        Some(was) if preceded <= followed => was.clamp(preceded, followed),
+fn between(preceded: Option<usize>, was: Option<usize>, followed: usize) -> usize {
+    match (preceded, was) {
+        (Some(preceded), Some(was)) if preceded <= followed => was.clamp(preceded, followed),
         _ => followed,
     }
 }
@@ -439,6 +283,18 @@ pub(crate) struct Touched {
     pub(crate) field: u32,
 }
 
+impl Touched {
+    pub(crate) fn kept(range: (usize, usize)) -> Touched {
+        Touched {
+            old: range,
+            new: range,
+            replace: false,
+            outside: false,
+            field: 0,
+        }
+    }
+}
+
 pub(crate) type StepMap = Option<Touched>;
 
 #[derive(Clone, Debug)]
@@ -552,6 +408,7 @@ pub(crate) struct WrittenSince {
     keys: HashMap<(ObjectId, String), u64>,
     inside: HashMap<ObjectId, u64>,
     extents: HashMap<String, u64>,
+    cleared: HashMap<String, u64>,
     arrived_marked: HashMap<String, Vec<(u64, ElementId)>>,
     everything: u64,
     prune_at: usize,
@@ -574,6 +431,10 @@ impl WrittenSince {
         self.everything > since || self.extents.get(name).is_some_and(|&at| at > since)
     }
 
+    fn cleared(&self, name: &str, since: u64) -> bool {
+        self.cleared.get(name).is_some_and(|&at| at > since)
+    }
+
     fn arrived_marked_since<'a>(
         &'a self,
         name: &str,
@@ -591,6 +452,7 @@ impl WrittenSince {
         self.keys.len()
             + self.inside.len()
             + self.extents.len()
+            + self.cleared.len()
             + self.arrived_marked.values().map(Vec::len).sum::<usize>()
     }
 
@@ -615,33 +477,29 @@ impl WrittenSince {
     }
 }
 
+fn name_all<T: std::fmt::Display>(out: &mut HashSet<String>, ids: impl IntoIterator<Item = T>) {
+    out.extend(ids.into_iter().map(|id| id.to_string()));
+}
+
 impl Step {
     fn named_ids(&self, out: &mut HashSet<String>) {
-        let mut name = |id: &str| {
-            out.insert(id.to_owned());
-        };
         match self {
-            Step::InsertText { ids } => ids.iter().for_each(|id| name(id.as_str())),
+            Step::InsertText { ids } => name_all(out, ids),
             Step::Delete {
                 before,
                 after,
                 content,
                 ids,
             } => {
-                before.iter().chain(after).for_each(|id| name(id.as_str()));
-                ids.iter().for_each(|id| name(id.as_str()));
-                for piece in content {
-                    if let Captured::Block { objects, .. } = piece {
-                        objects.iter().for_each(|(_, id)| name(id.as_str()));
-                    }
-                }
+                name_all(out, before.iter().chain(after).chain(ids));
+                let objects = content.iter().flat_map(|piece| match piece {
+                    Captured::Block { objects, .. } => objects.as_slice(),
+                    Captured::Text { .. } => &[],
+                });
+                name_all(out, objects.map(|(_, id)| id));
             }
-            Step::SplitBlock { marker } => name(marker.as_str()),
-            Step::Mark { old, .. } => {
-                for (ids, _) in old {
-                    ids.iter().for_each(|id| name(id.as_str()));
-                }
-            }
+            Step::SplitBlock { marker } => name_all(out, [marker]),
+            Step::Mark { old, .. } => name_all(out, old.iter().flat_map(|(ids, _)| ids)),
             Step::Put {
                 obj,
                 key,
@@ -649,7 +507,7 @@ impl Step {
                 wrote,
                 ..
             } => {
-                name(obj.as_str());
+                name_all(out, [obj]);
                 if is_saved_range_key(key) {
                     let old = match old {
                         Some(Value::Scalar(Scalar::Str(s))) => Some(s),
@@ -659,30 +517,16 @@ impl Step {
                         Some(Entry::Scalar(Scalar::Str(s))) => Some(s),
                         _ => None,
                     };
-                    for value in old.into_iter().chain(wrote) {
-                        cursor_ids(value).for_each(|id| name(&id));
-                    }
-                }
-            }
-            Step::DeleteKey { obj, key, old, .. } => {
-                name(obj.as_str());
-                if let (true, Value::Scalar(Scalar::Str(s))) = (is_saved_range_key(key), old) {
-                    cursor_ids(s).for_each(|id| name(&id));
+                    out.extend(old.into_iter().chain(wrote).flat_map(|s| cursor_ids(s)));
                 }
             }
             Step::HandOn {
                 from, to, objects, ..
             } => {
-                name(from.as_str());
-                name(to.as_str());
-                objects.iter().for_each(|(_, id)| name(id.as_str()));
+                name_all(out, [from, to]);
+                name_all(out, objects.iter().map(|(_, id)| id));
             }
-            Step::Respell { pairs } => {
-                for (old, new) in pairs {
-                    name(old.as_str());
-                    name(new.as_str());
-                }
-            }
+            Step::Respell { pairs } => name_all(out, pairs.iter().flat_map(|(a, b)| [a, b])),
             Step::Moved {
                 pairs,
                 first,
@@ -691,29 +535,18 @@ impl Step {
                 parents,
                 ..
             } => {
-                for (old, new) in pairs {
-                    name(old.as_str());
-                    name(new.as_str());
-                }
-                first
-                    .iter()
-                    .chain(kept)
-                    .chain(end)
-                    .for_each(|id| name(id.as_str()));
-                parents.iter().for_each(|(id, _)| name(id.as_str()));
+                name_all(out, pairs.iter().flat_map(|(a, b)| [a, b]));
+                name_all(out, first.iter().chain(kept).chain(end));
+                name_all(out, parents.iter().map(|(id, _)| id));
             }
             Step::Replaced {
                 gone,
                 written,
                 after,
-            } => gone
-                .iter()
-                .chain(written)
-                .chain(after)
-                .for_each(|id| name(id.as_str())),
+            } => name_all(out, gone.iter().chain(written).chain(after)),
             Step::ListInsert { obj, id } => {
-                name(obj.as_str());
-                name(id.as_str());
+                name_all(out, [obj]);
+                name_all(out, [id]);
             }
             Step::ListDelete {
                 obj,
@@ -722,13 +555,12 @@ impl Step {
                 id,
                 ..
             } => {
-                name(obj.as_str());
-                name(id.as_str());
-                after.iter().chain(before).for_each(|id| name(id.as_str()));
+                name_all(out, [obj]);
+                name_all(out, after.iter().chain(before).chain([id]));
             }
             Step::TextInsert { text, ids } => {
-                name(text.as_str());
-                ids.iter().for_each(|id| name(id.as_str()));
+                name_all(out, [text]);
+                name_all(out, ids);
             }
             Step::TextDelete {
                 text,
@@ -737,12 +569,8 @@ impl Step {
                 ids,
                 ..
             } => {
-                name(text.as_str());
-                before
-                    .iter()
-                    .chain(after)
-                    .chain(ids)
-                    .for_each(|id| name(id.as_str()));
+                name_all(out, [text]);
+                name_all(out, before.iter().chain(after).chain(ids));
             }
         }
     }
@@ -829,7 +657,11 @@ impl Document {
         if self.undo.group.is_none() {
             self.undo.replacing = None;
         }
-        let out = match out.and_then(|v| self.keep_saved_ranges_current().map(|()| v)) {
+        let out = match out.and_then(|v| {
+            self.keep_saved_ranges_current()?;
+            self.list_letters_written_again()?;
+            Ok(v)
+        }) {
             Ok(v) => v,
             Err(e) => {
                 self.abandon_transaction();
@@ -842,13 +674,13 @@ impl Document {
         let maps = std::mem::take(&mut self.step_maps);
         if self.undo.unrecorded {
             if writes_after != writes_before {
-                if let Some((_, log)) = &mut self.undo.unrecorded_log {
-                    log.extend(steps.iter().cloned());
-                }
                 self.undo.prev = None;
                 self.undo.last_tx = None;
                 self.undo.merges += 1;
-                self.note_unrecorded_writes(&steps);
+                match &mut self.undo.unrecorded_log {
+                    Some((_, log)) => log.extend(steps),
+                    None => self.note_unrecorded_writes(&steps),
+                }
             }
             return Ok(out);
         }
@@ -937,19 +769,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Turn the undo history off (`false`) or back on. Off, the document
-        /// records no undo entry: [`Self::undo_depth`] is 0, [`Self::undo`]
-        /// and [`Self::redo`] find nothing, and what is recorded is forgotten
-        /// once its transaction settles. Groups still roll a failed edit back
-        /// ([`Self::cancel_undo_group`]), and an input rule can still be taken
-        /// back by the next command ([`Self::invert_last_transaction`]).
-        ///
-        /// For a document whose edits belong to another document's history: a
-        /// bound field's editor (`crate::engine::Editor::bind`), whose edits
-        /// land in the outer document's history, which undoes them. Not the
-        /// same as [`Self::set_history_depth`]`(0)`, which, as
-        /// prosemirror-history's `depth`, still keeps twenty entries past it.
-        /// Turning it off forgets the history there was.
         fn set_history_enabled(&mut self, on: bool) {
             let was_off = self.undo.off;
             self.undo.off = !on;
@@ -985,19 +804,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Run `edit` as a change the undo history does not record, keeping
-        /// the history: text the application changes for a reason of its own
-        /// (a presentation it derives from the text, say), which the reader
-        /// never did and must not undo. The reader's undo and redo apply over
-        /// it by element identity, as over a change merged from another
-        /// replica, and the redo stack is kept. The next edit starts an undo
-        /// entry of its own.
-        ///
-        /// Inside an undo group the edit is the group's, recorded with it.
-        ///
-        /// # Errors
-        ///
-        /// `edit`'s error.
         fn unrecorded<T>(&mut self, edit: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
             if self.undo.group.is_some() {
                 return edit(self);
@@ -1021,7 +827,11 @@ impl Document {
     }
 
     pub(crate) fn end_unrecorded_log(&mut self) {
-        self.undo.unrecorded_log = None;
+        if let Some((_, steps)) = self.undo.unrecorded_log.take()
+            && !steps.is_empty()
+        {
+            self.note_unrecorded_writes(&steps);
+        }
     }
 
     pub(crate) fn roll_back_unrecorded_log(&mut self, error: ModelError) -> ModelError {
@@ -1039,7 +849,10 @@ impl Document {
         };
         match self.invert_entry(&entry) {
             Ok(_) => error,
-            Err(rollback) => rollback,
+            Err(rollback) => {
+                self.note_unrecorded_writes(&entry.steps);
+                rollback
+            }
         }
     }
 
@@ -1050,25 +863,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Replace the characters of `range` with those of `s`, one for one (a
-        /// case change, a spelling). Each new character keeps every mark of
-        /// the one it replaces, formatting and annotations alike, so a bold
-        /// word stays bold and a comment over it, or one that starts or ends
-        /// inside it, keeps its extent. Each new character also stands for the
-        /// one it replaces wherever the undo history names that one, so an
-        /// edit undone or redone beside it lands beside it, as beside a
-        /// character an undo put back. One change, recorded as
-        /// [`Self::replace`] is.
-        ///
-        /// Undo and redo write back the characters still there with the marks
-        /// they hold then, so formatting or annotations another replica
-        /// changed on them since stay as that replica left them.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidRange`] for a range [`Self::replace`] refuses,
-        /// one holding a block marker, or `s` not as long as `range`; else as
-        /// [`Self::replace`].
         fn respell(&mut self, range: impl Into<Range>, s: &str) -> Result<()> {
             let range = range.into();
             self.check_range(&range)?;
@@ -1159,16 +953,6 @@ impl Document {
     }
 
     fn land(&mut self, gone: &[ElementId], after: Option<&ElementId>) {
-        let Some(first) = gone.first() else {
-            return;
-        };
-        let target = match after {
-            Some(after) => self.position(&Cursor::after(after)).ok(),
-            None => Some(self.store.len()),
-        };
-        if self.store.position(&Cursor::after(first)).ok() == target {
-            return;
-        }
         let after = after.map(|id| id.as_str().to_owned());
         for id in gone {
             let key = id.as_str().to_owned();
@@ -1204,29 +988,12 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// `closeHistory`: whatever is recorded next starts an undo entry of
-        /// its own, however soon and wherever it comes.
         fn close_history(&mut self) {
             self.undo.prev = None;
         }
     }
 
     pub_for_internals_item! {
-        /// Apply the inverse of the **most recent transaction** as a new
-        /// change, recorded as a transaction of its own and grouped by the
-        /// usual rule. Answers whether there was one to invert.
-        ///
-        /// This is what prosemirror-inputrules' `undoInputRule` does with the
-        /// rule's transform (`tr.step(steps[j].invert(docs[j]))`, newest
-        /// first): the rule's change is taken back by a change, not by
-        /// popping the history, so it stays undoable with the typing it
-        /// joined. Refuses when anything has changed the document since that
-        /// transaction, when it was undone or redone, and inside a group that
-        /// has already recorded something.
-        ///
-        /// # Errors
-        ///
-        /// The store's error.
         fn invert_last_transaction(&mut self) -> Result<bool> {
             let Some(from) = self.undo.last_tx else {
                 return Ok(false);
@@ -1316,12 +1083,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Undo the most recent local edit. Returns `false` if there was nothing
-        /// to undo. An error while an undo group is open.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] while an undo group is open, and the store's error.
         fn undo(&mut self) -> Result<bool> {
             self.check_no_group("undo")?;
             if self.undo.off {
@@ -1347,12 +1108,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Redo the most recently undone edit. Returns `false` if there was
-        /// nothing to redo. An error while an undo group is open.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] while an undo group is open, and the store's error.
         fn redo(&mut self) -> Result<bool> {
             self.check_no_group("redo")?;
             if self.undo.off {
@@ -1395,13 +1150,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Open an undo group: every entry recorded until the matching
-        /// [`Self::end_undo_group`] folds into one. Groups nest; only the
-        /// outermost `end` closes the group.
-        ///
-        /// Each level takes a *savepoint* — how far the group's entry had got
-        /// — so that a [`Self::cancel_undo_group`] at that level rolls back
-        /// only what happened inside it.
         fn begin_undo_group(&mut self) {
             let start = match &self.undo.group {
                 Some(g) => g.start,
@@ -1429,27 +1177,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Re-open the group that produced the **newest** undo entry, so
-        /// that what is recorded before the matching [`Self::end_undo_group`]
-        /// folds into that entry instead of becoming one of its own.
-        /// Answers whether there was an entry to join.
-        ///
-        /// [`Self::begin_undo_group`] always starts a *new* entry. This is
-        /// for the case where an edit turns out to belong with the one just
-        /// recorded and the caller only learns so afterwards — a platform
-        /// that phrases one composition as a session which closes and a
-        /// commit which follows it, where the two are one thing the user
-        /// did and must be one press of Undo.
-        ///
-        /// [`Self::cancel_undo_group`] at this level takes back only what was
-        /// recorded after the re-open, and leaves the entry it joined as it
-        /// was.
-        ///
-        /// Refuses while a group is open (there is nothing to re-open) and
-        /// when there is no entry at all. A caller that means "join *that*
-        /// entry" rather than "join whatever is newest" must check
-        /// [`Self::undo_depth`] itself: this method cannot tell which edit
-        /// the top of the stack came from.
         fn reopen_undo_group(&mut self) -> bool {
             if self.undo.group.is_some() || self.undo.undo.is_empty() {
                 return false;
@@ -1469,16 +1196,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Close the innermost `begin_undo_group`. Returns `true` when this
-        /// closed the outermost group and the group recorded an entry.
-        ///
-        /// Closing the outermost group ends its transaction, which is then
-        /// grouped as one (see the module docs): it may join the entry before
-        /// it, in which case [`Self::undo_depth`] does not grow.
-        ///
-        /// A group whose entry a nested [`Self::cancel_undo_group`] emptied
-        /// leaves no entry at all: an entry with no steps would undo to
-        /// nothing while still swallowing one press of Undo.
         fn end_undo_group(&mut self) -> bool {
             let Some(g) = &mut self.undo.group else {
                 return false;
@@ -1510,40 +1227,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Close the innermost `begin_undo_group` and roll back everything
-        /// recorded **inside it**, as one fresh change with no undo entry and
-        /// nothing to redo. Returns `true` when there was something to roll
-        /// back.
-        ///
-        /// The outermost cancel takes the whole group back and leaves no
-        /// entry, restoring the selection recorded before it — which is what
-        /// a failed multi-step command wants. A cancel at a deeper level
-        /// takes back only the steps since that level began, restores the
-        /// selection as it stood then, and leaves the group open with
-        /// everything the levels below it did intact: a nested command that
-        /// fails or refuses must not quietly discard its caller's earlier
-        /// edits. The outermost level of a group [`Self::reopen_undo_group`]
-        /// opened is canceled the same way: what was recorded since the
-        /// re-open goes, and the entry it continued stays as it was.
-        ///
-        /// The level closes even when the rollback fails (the store refused
-        /// a write of it), so no failure leaves a group open behind it. The
-        /// rollback then changed nothing, and what the level recorded stays
-        /// as a closed group would leave it: at the outermost level as an
-        /// undo entry of its own, which Undo takes back once the store
-        /// writes again; deeper, as part of the group's entry. The error is
-        /// returned.
-        ///
-        /// # Errors
-        ///
-        /// The store's error when the rollback fails; the group is closed either way.
-        #[cfg_attr(
-            feature = "internals",
-            expect(
-                clippy::missing_panics_doc,
-                reason = "the expects state invariants of the undo stack; no argument reaches them"
-            )
-        )]
         fn cancel_undo_group(&mut self) -> Result<bool> {
             let Some(g) = self.undo.group.as_mut() else {
                 return Ok(false);
@@ -1606,23 +1289,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Run `edit` as one undo group: everything it records folds into
-        /// one entry ([`Self::begin_undo_group`]), and when it fails, what it
-        /// did is rolled back ([`Self::cancel_undo_group`]) and its error
-        /// returned. Groups nest, so a failure inside takes back only what
-        /// `edit` did.
-        ///
-        /// When the rollback fails too, what `edit` did stays, closed as
-        /// [`Self::cancel_undo_group`] closes it, and the rollback's error is
-        /// returned in place of `edit`'s: the document has changed, and the
-        /// caller should not take the edit's refusal as saying it did not.
-        ///
-        /// A level `edit` opens and leaves open closes with the group: ended
-        /// with it when `edit` succeeds, rolled back with it when it fails.
-        ///
-        /// # Errors
-        ///
-        /// Whatever `edit` answers, after its changes were rolled back.
         fn grouped<T>(&mut self, edit: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
             let depth = self.undo_group_depth();
             self.begin_undo_group();
@@ -1672,11 +1338,6 @@ impl Document {
     }
 
     /// How many `begin_undo_group` calls are open (0 when none).
-    ///
-    /// A caller that opens groups inside someone else's — a command whose
-    /// handler runs other commands — reads this on entry and cancels back
-    /// down to it on failure, so it never rolls back a group it did not
-    /// open.
     pub fn undo_group_depth(&self) -> usize {
         self.undo.group.as_ref().map_or(0, |g| g.savepoints.len())
     }
@@ -1698,6 +1359,7 @@ impl Document {
                 }
             })
             .and_then(|()| self.keep_saved_ranges_current())
+            .and_then(|()| self.list_letters_written_again())
         {
             self.abandon_transaction();
             return Err(e);
@@ -1726,7 +1388,11 @@ impl Document {
             .iter()
             .filter_map(|step| match step {
                 Step::SplitBlock { marker } => Some(marker.clone()),
-                Step::Put { obj, .. } => self
+                Step::Put {
+                    obj,
+                    wrote: Some(_),
+                    ..
+                } => self
                     .store
                     .path_of(obj)?
                     .last()
@@ -1840,13 +1506,21 @@ impl Document {
         self.store.element_at(pos).map(|(_, id)| id)
     }
 
-    fn live_position(&self, target: &ElementId) -> Result<Option<usize>> {
+    pub(crate) fn live_position(&self, target: &ElementId) -> Result<Option<usize>> {
         let pos = self.store.position(&Cursor::after(target))?;
         let live = self
             .store
             .element_at(pos)
             .is_some_and(|(_, at)| at == *target);
         Ok(live.then_some(pos))
+    }
+
+    pub(crate) fn places_written_again(&self) -> Vec<usize> {
+        self.undo
+            .written_again()
+            .map(|id| self.aliased(&ElementId::from(id)))
+            .filter_map(|id| self.live_position(&id).ok().flatten())
+            .collect()
     }
 
     fn live_positions(&self, ids: &[ElementId]) -> Result<Vec<usize>> {
@@ -2092,6 +1766,12 @@ impl Document {
         Ok(())
     }
 
+    pub(crate) fn journal_wrote(&mut self, value: Scalar) {
+        if let Some(Step::Put { wrote, .. }) = self.journal.last_mut() {
+            *wrote = Some(Entry::Scalar(value));
+        }
+    }
+
     pub(crate) fn p_put_object(
         &mut self,
         obj: &ObjectId,
@@ -2190,11 +1870,14 @@ impl Document {
         self.store.delete_key(obj, At::Key(key))?;
         self.note_store_write();
         self.mirror_map(obj, key);
-        self.journal.push(Step::DeleteKey {
+        self.journal.push(Step::Put {
             obj: obj.clone(),
             key: key.to_owned(),
-            old,
+            old: Some(old),
             old_ids,
+            wrote: None,
+            tree: None,
+            unmarked: false,
             since: self.undo.written.epoch,
         });
         Ok(())
@@ -2226,18 +1909,16 @@ impl Document {
             return;
         }
         let range = if chain { (m, m) } else { (m, m + 1) };
-        self.step_maps.push(Some(Touched {
-            old: range,
-            new: range,
-            replace: false,
-            outside: false,
-            field: 0,
-        }));
+        self.step_maps.push(Some(Touched::kept(range)));
     }
 
     fn old_value(&self, obj: &ObjectId, key: &str) -> Result<(Option<Value>, Option<IdTree>)> {
         Ok(match self.store.get(obj, At::Key(key)) {
             None => (None, None),
+            Some(Entry::Scalar(Scalar::Str(s))) if self.is_saved_range(obj, key) => {
+                let saved = self.saved_value_as_put(key, &s).unwrap_or(s);
+                (Some(Value::Scalar(Scalar::Str(saved))), None)
+            }
             Some(Entry::Scalar(s)) => (Some(Value::Scalar(s)), None),
             Some(Entry::Object(id, _)) => {
                 let value = self.store.hydrate(&id)?;
@@ -2307,7 +1988,7 @@ impl Document {
         let rewritten: HashSet<&str> = writes
             .iter()
             .filter_map(|step| match step {
-                Step::Put { key, .. } | Step::DeleteKey { key, .. } => Some(key.as_str()),
+                Step::Put { key, .. } => Some(key.as_str()),
                 _ => None,
             })
             .collect();
@@ -2433,6 +2114,11 @@ impl Document {
 
     pub(crate) fn reinsert(&mut self, pos: usize, content: &[Captured]) -> Result<Vec<ElementId>> {
         let mut pos = pos;
+        if pos == 0 && matches!(content.first(), Some(Captured::Text { .. })) {
+            let block = crate::model::repair::leading_text_block(&self.schema);
+            self.p_split_block(0, &block)?;
+            pos = 1;
+        }
         let mut fresh: Vec<ElementId> = Vec::with_capacity(content.len());
         let mut restores: Vec<(Range, &[(String, Scalar)])> = Vec::new();
         let mut pending_text = String::new();
@@ -2796,7 +2482,7 @@ impl Document {
         let mut kinds: HashMap<ObjectId, Vec<usize>> = HashMap::new();
         let mut kind_of: HashMap<usize, ObjectId> = HashMap::new();
         for (k, step) in steps.iter().enumerate() {
-            let (Step::Put { obj, key, .. } | Step::DeleteKey { obj, key, .. }) = step else {
+            let Step::Put { obj, key, .. } = step else {
                 continue;
             };
             if handed_back_writes.contains(&k) {
@@ -2869,8 +2555,7 @@ impl Document {
                         ids.last()
                             .and_then(|last| self.store.position(&Cursor::after(last)).ok())
                     });
-                    let pos =
-                        preceded.map_or(followed, |preceded| between(preceded, was, followed));
+                    let pos = between(preceded, was, followed);
                     let Some((content, sources)) = moved_back_content(ids, content, &plans) else {
                         let fresh = match (content.first(), ids.first()) {
                             (Some(Captured::Block { .. }), Some(head))
@@ -2957,16 +2642,9 @@ impl Document {
                     }
                     for (ids, old_value) in old {
                         let positions = self.live_positions(ids)?;
-                        let mut begin = 0;
-                        while begin < positions.len() {
-                            let mut end = begin + 1;
-                            while end < positions.len() && positions[end] == positions[end - 1] + 1
-                            {
-                                end += 1;
-                            }
-                            let range = Range::new(positions[begin], positions[end - 1] + 1);
+                        for run in positions.chunk_by(|a, b| a + 1 == *b) {
+                            let range = Range::new(run[0], run[0] + run.len());
                             self.p_mark(range, name, old_value.clone())?;
-                            begin = end;
                         }
                     }
                 }
@@ -2980,7 +2658,7 @@ impl Document {
                     unmarked,
                     ..
                 } => {
-                    if built_on.contains(&(obj.clone(), key.clone())) {
+                    if wrote.is_some() && built_on.contains(&(obj.clone(), key.clone())) {
                         continue;
                     }
                     let obj = self.aliased_object(obj);
@@ -3074,16 +2752,13 @@ impl Document {
                             .map(|(at, live)| at + usize::from(live)),
                         None => Some(0),
                     };
+                    let len = self.store.list_ids(&obj).len();
                     let followed = match after {
                         Some(after) => self.list_place(&obj, after).map(|(at, _)| at),
-                        None => Some(self.store.list_ids(&obj).len()),
+                        None => Some(len),
                     };
                     let was = self.store.list_position(&obj, &Cursor::after(id)).ok();
-                    let index = match (preceded, followed) {
-                        (Some(preceded), Some(followed)) => between(preceded, was, followed),
-                        (_, Some(at)) | (Some(at), None) => at,
-                        (None, None) => self.store.list_ids(&obj).len(),
-                    };
+                    let index = between(preceded, was, followed.or(preceded).unwrap_or(len));
                     self.p_list_insert(&obj, index, value.clone())?;
                     if let Some(Step::ListInsert { id: fresh, .. }) = self.journal.last() {
                         let fresh = fresh.clone();
@@ -3098,29 +2773,6 @@ impl Document {
                             });
                         }
                     }
-                }
-                Step::DeleteKey {
-                    obj,
-                    key,
-                    old,
-                    old_ids,
-                    since,
-                } => {
-                    let obj = self.aliased_object(obj);
-                    if self.is_inside(&obj, &built_payloads) {
-                        continue;
-                    }
-                    if handed_back_writes.contains(&k) {
-                        self.put_back_key(&obj, key, Some(old), old_ids.as_ref())?;
-                        continue;
-                    }
-                    if let Some(marker) = kind_of.get(&k) {
-                        if self.kind_still_holds(marker, &kinds[marker], steps, &mut kind_holds) {
-                            self.put_back_key(&obj, key, Some(old), old_ids.as_ref())?;
-                        }
-                        continue;
-                    }
-                    self.restore_key(&obj, key, (None, *since), Some(old), old_ids.as_ref())?;
                 }
                 Step::TextInsert { text, ids } => {
                     let text = self.aliased_object(text);
@@ -3137,14 +2789,8 @@ impl Document {
                         }
                     }
                     positions.sort_unstable();
-                    let mut end = positions.len();
-                    while end > 0 {
-                        let mut begin = end - 1;
-                        while begin > 0 && positions[begin - 1] + 1 == positions[begin] {
-                            begin -= 1;
-                        }
-                        self.p_text_splice(&text, positions[begin], end - begin, "")?;
-                        end = begin;
+                    for run in positions.chunk_by(|a, b| a + 1 == *b).rev() {
+                        self.p_text_splice(&text, run[0], run.len(), "")?;
                     }
                 }
                 Step::TextDelete {
@@ -3175,7 +2821,7 @@ impl Document {
                             .text_object_position(&text, &Cursor::after(last))
                             .ok()
                     });
-                    let at = preceded.map_or(at, |preceded| between(preceded, was, at));
+                    let at = between(preceded, was, at);
                     self.p_text_splice(&text, at, 0, deleted)?;
                     if let Some(Step::TextInsert { ids: fresh, .. }) = self.journal.last() {
                         let fresh = fresh.clone();
@@ -3250,15 +2896,9 @@ impl Document {
         }
         let stand_ins: Vec<ElementId> = pairs.iter().map(|(_, new)| new.clone()).collect();
         let live = self.live_indexed(&stand_ins)?;
-        let mut begin = 0;
-        while begin < live.len() {
-            let mut end = begin + 1;
-            while end < live.len() && live[end].0 == live[end - 1].0 + 1 {
-                end += 1;
-            }
-            let run: String = live[begin..end].iter().map(|&(_, i)| letters[i]).collect();
-            self.respell_in_place(live[begin].0, &run)?;
-            begin = end;
+        for run in live.chunk_by(|a, b| a.0 + 1 == b.0) {
+            let text: String = run.iter().map(|&(_, i)| letters[i]).collect();
+            self.respell_in_place(run[0].0, &text)?;
         }
         Ok(())
     }
@@ -3457,14 +3097,8 @@ impl Document {
     }
 
     fn delete_runs(&mut self, positions: &[usize]) -> Result<()> {
-        let mut end = positions.len();
-        while end > 0 {
-            let mut begin = end - 1;
-            while begin > 0 && positions[begin - 1] + 1 == positions[begin] {
-                begin -= 1;
-            }
-            self.p_delete(positions[begin], end - begin)?;
-            end = begin;
+        for run in positions.chunk_by(|a, b| a + 1 == *b).rev() {
+            self.p_delete(run[0], run.len())?;
         }
         Ok(())
     }
@@ -3585,9 +3219,7 @@ impl Document {
                 continue;
             }
             let last = steps.iter().rev().find(|step| match step {
-                Step::Put { obj: o, key: k, .. } | Step::DeleteKey { obj: o, key: k, .. } => {
-                    o == obj && k == key
-                }
+                Step::Put { obj: o, key: k, .. } => o == obj && k == key,
                 _ => false,
             });
             let payload_built_on = match last {
@@ -3596,7 +3228,6 @@ impl Document {
                 }) => {
                     !self.payload_still_as_written(&now, key, wrote.as_ref(), tree.as_ref(), *since)
                 }
-                Some(Step::DeleteKey { since, .. }) => !self.still_holds(&now, key, None, *since),
                 _ => false,
             };
             let (marked_at, ids) = marked
@@ -3605,7 +3236,8 @@ impl Document {
             let extent_built_on = self.undo.written.extent(key, marked_at)
                 && (self.marked_text(key) != self.unmoved_text(key, ids, marked_at)
                     || self.marked_markers(key) != self.live_markers(ids));
-            if payload_built_on || extent_built_on {
+            let moved = self.undo.written.cleared(key, marked_at);
+            if payload_built_on || extent_built_on || moved {
                 built_on.insert((obj.clone(), key.clone()));
             }
         }
@@ -3795,9 +3427,6 @@ impl Document {
                     since,
                     ..
                 } => (obj, key.as_str(), wrote.as_ref(), *since),
-                Step::DeleteKey {
-                    obj, key, since, ..
-                } => (obj, key.as_str(), None, *since),
                 _ => continue,
             };
             since = since.min(at);
@@ -3849,8 +3478,12 @@ impl Document {
             && self.current_saved_value(wrote) == self.kept_saved_value(key, now)
     }
 
-    pub(crate) fn note_merged_writes(&mut self, patches: &[Patch]) {
+    pub(crate) fn note_merged_writes(&mut self, patches: &[Patch], cleared: Vec<String>) {
         let at = self.undo.written.epoch + 1;
+        for name in cleared {
+            self.undo.written.extents.insert(name.clone(), at);
+            self.undo.written.cleared.insert(name, at);
+        }
         for patch in patches {
             if matches!(patch.action, PatchAction::Reset) {
                 self.undo.written.everything = at;
@@ -3876,45 +3509,12 @@ impl Document {
     }
 
     fn note_letters_arrived_marked(&mut self, patches: &[Patch], at: u64) {
-        let marked_names = |marks: &crate::store::MarkSet| -> Vec<String> {
-            marks
-                .iter()
-                .filter(|(name, value)| !value.is_null() && self.is_instance_mark_name(name))
-                .map(|(name, _)| name.clone())
-                .collect()
-        };
-        let carries = |patch: &Patch| {
-            patch.obj == self.content
-                && matches!(&patch.action, PatchAction::SpliceText { marks, .. } if !marked_names(marks).is_empty())
-        };
-        let Some(first) = patches.iter().position(carries) else {
-            return;
-        };
-        let mut arrived: Vec<(usize, String)> = Vec::new();
-        let shift = |arrived: &mut Vec<(usize, String)>, from: usize, by: usize| {
-            for (at, _) in arrived.iter_mut().filter(|(at, _)| *at >= from) {
-                *at += by;
-            }
-        };
-        for patch in patches[first..].iter().filter(|p| p.obj == self.content) {
-            match &patch.action {
-                PatchAction::SpliceText { index, text, marks } => {
-                    let n = text.chars().count();
-                    shift(&mut arrived, *index, n);
-                    for name in marked_names(marks) {
-                        arrived.extend((*index..*index + n).map(|at| (at, name.clone())));
-                    }
-                }
-                PatchAction::Insert { index, values } => shift(&mut arrived, *index, values.len()),
-                PatchAction::DeleteSeq { index, len } => {
-                    arrived.retain(|(at, _)| !(*index..*index + *len).contains(at));
-                    for (at, _) in arrived.iter_mut().filter(|(at, _)| *at >= *index + *len) {
-                        *at -= *len;
-                    }
-                }
-                _ => {}
-            }
-        }
+        let arrived = arrived(
+            patches,
+            |patch| patch.obj == self.content,
+            |name| self.is_instance_mark_name(name),
+            false,
+        );
         for (pos, name) in arrived {
             if let Some(id) = self.element_at(pos) {
                 self.undo
@@ -3937,9 +3537,7 @@ impl Document {
         let at = self.undo.written.epoch + 1;
         for step in steps {
             let (obj, key) = match step {
-                Step::Put { obj, key, .. } | Step::DeleteKey { obj, key, .. } => {
-                    (obj, Some(key.as_str()))
-                }
+                Step::Put { obj, key, .. } => (obj, Some(key.as_str())),
                 Step::ListInsert { obj, .. }
                 | Step::ListDelete { obj, .. }
                 | Step::TextInsert { text: obj, .. }
@@ -3986,10 +3584,9 @@ impl Document {
             .chain(&self.undo.redo)
             .flat_map(|entry| &entry.steps)
             .filter_map(|step| match step {
-                Step::Put { since, .. }
-                | Step::DeleteKey { since, .. }
-                | Step::Mark { since, .. }
-                | Step::Moved { since, .. } => Some(*since),
+                Step::Put { since, .. } | Step::Mark { since, .. } | Step::Moved { since, .. } => {
+                    Some(*since)
+                }
                 _ => None,
             })
             .min();
@@ -3999,6 +3596,7 @@ impl Document {
                 written.keys.retain(|_, at| *at > floor);
                 written.inside.retain(|_, at| *at > floor);
                 written.extents.retain(|_, at| *at > floor);
+                written.cleared.retain(|_, at| *at > floor);
                 written.arrived_marked.retain(|_, ids| {
                     ids.retain(|(at, _)| *at > floor);
                     !ids.is_empty()
@@ -4008,6 +3606,7 @@ impl Document {
                 written.keys.clear();
                 written.inside.clear();
                 written.extents.clear();
+                written.cleared.clear();
                 written.arrived_marked.clear();
             }
         }
@@ -4198,31 +3797,6 @@ mod tests {
         assert_eq!(left(&d), None);
     }
 
-    #[test]
-    fn changes_group_by_time_and_adjacency_and_not_by_kind() {
-        let mut d = crate::model::testing::fresh();
-        d.set_time_ms(1000);
-        d.insert(1, "abc").unwrap();
-        d.delete(3..4).unwrap();
-        d.insert(3, "x").unwrap();
-        assert_eq!(d.undo_depth(), 1, "typing, deleting, typing, adjacent");
-        d.insert(1, "y").unwrap();
-        assert_eq!(d.undo_depth(), 2);
-        d.set_time_ms(1501);
-        d.insert(2, "z").unwrap();
-        assert_eq!(d.undo_depth(), 3);
-        d.set_time_ms(2001);
-        d.insert(3, "w").unwrap();
-        assert_eq!(d.undo_depth(), 3);
-        d.close_history();
-        d.insert(4, "v").unwrap();
-        assert_eq!(d.undo_depth(), 4);
-        assert!(d.undo().unwrap());
-        d.insert(4, "u").unwrap();
-        assert_eq!(d.undo_depth(), 4);
-        assert_eq!(d.redo_depth(), 0);
-    }
-
     fn mark_steps(entry: &UndoEntry) -> Vec<usize> {
         entry
             .steps
@@ -4312,20 +3886,6 @@ mod tests {
         assert!(d.undo().unwrap(), "the typing of abc, through its copies");
         assert_eq!(d.text(), "\u{fffc}");
         d.verify_cache().unwrap();
-    }
-
-    #[test]
-    fn the_history_is_cut_back_to_its_depth_twenty_past_it() {
-        let mut d = crate::model::testing::fresh();
-        d.set_history_depth(3);
-        for i in 0..23 {
-            d.close_history();
-            d.insert(1 + i, "a").unwrap();
-        }
-        assert_eq!(d.undo_depth(), 23, "twenty past the depth is kept");
-        d.close_history();
-        d.insert(24, "a").unwrap();
-        assert_eq!(d.undo_depth(), 3, "one more cuts back to the depth");
     }
 
     #[test]

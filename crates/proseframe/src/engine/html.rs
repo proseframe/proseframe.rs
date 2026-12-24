@@ -1,237 +1,9 @@
 //! HTML for the system clipboard: a serializer for fragment blocks and a
 //! deliberately tolerant parser for what other applications put on the
 //! pasteboard.
-//!
-//! This is the codec behind [`ClipboardPayload::html`](crate::engine::clipboard::ClipboardPayload::html).
-//! It is pure and headless: `to_html` turns a slice of
-//! [`FragmentBlock`]s into an HTML fragment, `from_html` turns an HTML
-//! fragment back into blocks. Neither touches a `Document`, and neither
-//! does any I/O, so both are cheap to test.
-//!
-//! # Why hand-rolled
-//!
-//! No dependency. A clipboard codec parses hostile, malformed input from
-//! every application on the machine, so the less code and the fewer crates
-//! in that path the better. What is here is a small tokenizer plus a
-//! stack-based tree builder that understands exactly the subset an editor
-//! needs; it is *not* an HTML5 conformance parser and does not try to be.
-//! It has no recursion at all (the element stack is an explicit `Vec`), it
-//! caps nesting, and it never panics: every operation on parsed input is
-//! total.
-//!
-//! # Serializing
-//!
-//! Blocks map to the obvious elements: the schema's default block to
-//! `<p>`, `heading` to `<h1>`..`<h6>` (the level is clamped into 1..=6),
-//! a preformatted block to `<pre><code>`, a list item to `<li>`, and the
-//! `blockquote` container to `<blockquote>`.
-//!
-//! A block's *parent chain* becomes the nesting: each list-item parent is
-//! a `<ul>`/`<ol>` level and each container parent a `<blockquote>` (or a
-//! `<div data-block-parent="…">` for a container without an element of
-//! its own). Consecutive blocks share the levels they have in common, so
-//! a deeper item opens a new list *inside the previous `<li>`*, a
-//! shallower item closes lists, and a change of list kind at the same
-//! level closes and reopens — the shape browsers, Word and Google Docs
-//! emit, and the shape `from_html` expects, so the two are exact
-//! inverses over block structure.
-//!
-//! **Types the elements cannot name.** A schema is open, so a block may
-//! have a type no HTML element stands for. Such a block is written as
-//! `<p data-block-type="callout">` (or `<pre data-block-type="…">` when
-//! its spec is code-like), a list of such items as
-//! `<ul data-item-type="…">`, and a container as
-//! `<div data-block-parent="…">`. An
-//! [instanced](crate::model::BlockSpec::instanced) container is
-//! `<div data-block-parent="aside" data-container-id="7f3c"
-//! data-attr-tone="warn">`: its type, its id, and (from a whole
-//! [`Fragment`], [`to_html_fragment`]) its attributes; read back, it is
-//! the chain entry `aside:7f3c` and a [`FragmentContainer`], and one
-//! written without an id gets a fresh one. Attributes that the element does not
-//! already carry (everything but a heading's `level`) are written as
-//! `data-attr-<key>` and read back through the schema's [`AttrKind`], so
-//! an integer attribute comes home an integer. Other applications ignore
-//! all of it and see ordinary paragraphs and lists.
-//!
-//! Marks nest deterministically. A run's formatting is a `BTreeSet`, so it
-//! is already in a fixed order ([`Mark`]'s `Ord`); the serializer
-//! opens tags in that order and keeps a tag open across adjacent runs that
-//! share a common prefix of it, closing and reopening only what changed.
-//! Two fragments that are equal therefore serialize to byte-identical
-//! strings — nothing here iterates a hash map.
-//!
-//! Output is a bare run of block elements: no wrapper, no doctype, no
-//! `<html>` or `<body>`, and no whitespace between blocks (whitespace
-//! between tags is meaningful inside `<pre>` and merely noise elsewhere).
-//! Text is escaped for `&`, `<` and `>`, attribute values additionally for
-//! `"`, so a document can never inject markup or break out of an
-//! attribute. A literal newline inside a run is a hard line break and
-//! becomes `<br>`, except inside `<pre><code>` where it stays a newline.
-//!
-//! # Parsing
-//!
-//! The parser's job is to survive Microsoft Word, Google Docs, Notion,
-//! Apple Notes and every browser, none of which agree on anything.
-//!
-//! - **Noise is dropped before it can become text.** Comments, doctypes,
-//!   processing instructions and the entire contents of `<style>`,
-//!   `<script>` and `<title>` are skipped by the tokenizer. Word ships a
-//!   multi-kilobyte `<style>` block of `mso-` rules on every copy; none of
-//!   it may reach the document.
-//! - **Word's conditional comments.** `<!--[if gte mso 9]><xml>…<![endif]-->`
-//!   is one comment and disappears with the rest. The *paired* form Word
-//!   uses around a manually rendered list bullet —
-//!   `<!--[if !supportLists]-->·<!--[endif]-->` — is recognized as a pair,
-//!   and the text between the two halves is suppressed rather than pasted
-//!   as a literal `·`. The suppressed text is kept just long enough to
-//!   tell a numbered list (`1.`, `a.`, `iv.`) from a bulleted one (`·`,
-//!   `o`, `§`), because Word writes both as `<p class=MsoListParagraph
-//!   style='mso-list:l0 level1 lfo1'>` and the glyph is the only clue.
-//!   The downlevel-*revealed* spelling of the same pair,
-//!   `<![if !supportLists]>…<![endif]>`, is not a comment at all and is
-//!   recognized separately. `<o:p>` and friends are unknown elements and
-//!   are unwrapped.
-//! - **Google Docs' bold wrapper.** Docs wraps a copy in
-//!   `<b style="font-weight:normal" id="docs-internal-guid-…">`. Inline
-//!   styles are applied *after* the tag's own mark and can cancel it, so
-//!   that `<b>` contributes no bold while a nested
-//!   `<span style="font-weight:700">` still does. The same cancellation
-//!   makes `font-style:normal` and `text-decoration:none` work inside an
-//!   italic or underlined ancestor.
-//! - **Alignment.** A block's `text-align` (in its `style`, or the legacy
-//!   `align` attribute Word also writes:
-//!   `<p class=MsoNormal align=center style='text-align:center'>`) becomes
-//!   its [`Alignment`], and a block inside an aligned `<div>` or `<td>`
-//!   takes the alignment from there, as CSS inherits it. `left` and
-//!   `start` are the start, `right` and `end` the end. `justify` with
-//!   `text-align-last: justify`, or Word's `text-justify:
-//!   distribute-all-lines`, is [`Alignment::JustifyAll`]; any other
-//!   `text-justify` (Word's `inter-ideograph`) is how a justified row is
-//!   spread, not which rows, and is plain [`Alignment::Justify`]. Copy
-//!   writes it back as `style="text-align:…"` on the block's own element,
-//!   which Word, Google Docs and browsers read.
-//! - **Language.** A block's `lang` (or `xml:lang`), or the one of the
-//!   element around it, becomes its [`builtin::LANG`]; a `lang` on an
-//!   inline element is not read. Copy writes it back as `lang` on the
-//!   block's own element. A soft hyphen, raw or as `&shy;`, is kept, and
-//!   copy writes it raw.
-//! - **Tabs.** Word's `<span style='mso-tab-count:N'>` is N tabs, whatever
-//!   spaces it holds; a tab inside an element set `white-space: pre` (or
-//!   `pre-wrap`, or a browser's `Apple-tab-span`) is kept. Copy writes each
-//!   tab as `<span style="white-space:pre;mso-tab-count:1">` around it.
-//!   A block's `tab-stops:` style, or its class's (see the next item),
-//!   (Word's left, center, right and decimal stops, at lengths in any CSS
-//!   unit; bar and list stops are skipped) becomes its [`builtin::TAB_STOPS`], and copy writes it back in points.
-//! - **Hanging indent.** A block's negative `text-indent`, Word's hanging
-//!   indent, becomes its [`builtin::HANGING_INDENT`]: in its `style`, or
-//!   in a class rule of a `<style>` block (`p.Entry {text-indent:
-//!   -1.0in}`); its `tab-stops` are read from there too. Nothing else
-//!   is read from a stylesheet. Its
-//!   `margin-left` is not read, so a block set in further than it hangs
-//!   keeps the hang and loses the rest. A Word list paragraph's hang is
-//!   its marker's, which the list draws itself, and is not read. Copy
-//!   writes the hang back as `margin-left` and a negative `text-indent`,
-//!   both in points.
-//! - **Unknown elements are unwrapped**, keeping their children, so
-//!   `<html>`, `<body>`, `<o:p>` and whatever comes next cost nothing.
-//!   Stray close tags are ignored, unclosed elements are closed
-//!   automatically at their parent's end and at end of input.
-//!
-//! ## The whitespace rule
-//!
-//! Word and Google Docs pretty-print their markup, so the source is full
-//! of newlines and indentation between tags that must not become text.
-//! Outside `<pre>`, every run of whitespace (space, tab, newline, and
-//! U+00A0 however it was spelled) collapses to a single space, leading
-//! whitespace at the start of a block is dropped and trailing whitespace
-//! at its end never gets written. Inside `<pre>` everything is kept
-//! verbatim except that `\r\n` and `\r` become `\n`, one newline directly
-//! after `<pre>` is dropped as the HTML parsing rules require (not one
-//! after a `<code>` inside it, which is the code's own), and trailing
-//! whitespace is trimmed off the end of the block.
-//!
-//! A `<br>` is a hard break and survives collapsing, but a run of breaks
-//! at the very end of a block is dropped: `<p><br></p>` is how every
-//! browser writes an intentionally blank paragraph, not a paragraph
-//! containing a newline.
-//!
-//! ## What does not come back as it went
-//!
-//! A block that is *inside* a list item without being one — a
-//! `paragraph within [unordered-list-item]` — is written after the
-//! item's text in the item's `<li>` and reads back as it was. Written
-//! without its item (a copy that starts inside it), it is
-//! `<ul><li><p>…</p></li></ul>`, and that is what every browser and
-//! editor writes for a wrapped item, so the parser reads it back as the
-//! **item** rather than as a paragraph inside one. The trip is lossy in
-//! that one direction on purpose: guessing "paragraph inside a list item"
-//! from `<li><p>` would misread almost every real pasteboard.
-//!
-//! ## Emptiness
-//!
-//! A block that ends up with no text is dropped, so the indentation
-//! between `</p>` and `<p>` does not become a paragraph. The exception is
-//! an explicitly written and explicitly closed `<p>`, `<h1>`..`<h6>`,
-//! `<blockquote>`, `<pre>` or `<li>` that contained no nested block: that
-//! is an intentional blank line and is kept. A `<li>` holding nothing but
-//! a nested `<ul>` is therefore structure, not an empty bullet, and
-//! disappears. A `<li>` that opens with a rule (or another block atom)
-//! or a table keeps its item, empty, as ProseMirror's parser gives a list
-//! item the paragraph it opens with; unless the `<li>` opens the
-//! clipboard, the item and its list close there and the node stands
-//! after the list, as the reference's parser places it.
-//!
-//! # Round-tripping
-//!
-//! `from_html(&to_html(blocks)) == blocks` for every block type, every
-//! mark, list depths and kinds in any arrangement, links, escaped text and
-//! hard breaks. It is lossy in exactly three places, all documented on
-//! `from_html`: a trailing hard break in a block, trailing whitespace in
-//! a code block, and a run of whitespace inside text (which is collapsed).
-//!
-//! # Decisions where the brief was open
-//!
-//! - **Context wins over the tag** for `<p>` and `<div>`: inside a
-//!   `<blockquote>` they become blockquote blocks, and the first one
-//!   inside an `<li>` becomes the list item; one after it is a paragraph
-//!   of the item, as ProseMirror's `li(p, p)`.
-//!   `<blockquote><p>…</p></blockquote>` is how every web page writes a
-//!   quotation, and it would otherwise arrive as a bare paragraph. A
-//!   heading keeps its own type wherever it appears.
-//! - **Generic containers** (`<section>`, `<dd>`, `<figcaption>` and
-//!   friends) are treated exactly like `<div>`. A `<table>` is read as a
-//!   table: its rows, its `<td>` and `<th>` cells and their spans, placed
-//!   on a grid as prosemirror-tables' `computeMap` places them
-//!   (`engine/NOTICE`). A table inside a cell is flattened into that
-//!   cell's blocks, since a cell's blocks carry one table, row and column.
-//! - **Word list paragraphs become list items.** Word does not write
-//!   `<ul>`; it writes `<p class=MsoListParagraph style='mso-list:l0
-//!   level2 lfo1'>`, so `mso-list` (or the class) makes a list item and
-//!   `levelN` gives the depth. Without this a Word list pastes as a run of
-//!   paragraphs with stray bullet characters in them.
-//! - **An empty explicit block of any kind is kept**, not just an empty
-//!   `<p>`, so that a blank heading or list item survives the round trip.
-//! - **A `<code>` inside a code block still marks.** The `<code>`
-//!   immediately inside a `<pre>` is transparent, but one nested inside
-//!   *that* is a real inline mark, which is what lets a Code mark inside a
-//!   code block round-trip. A monospace `font-family` inside a `<pre>`,
-//!   however, is ignored: every code block carries one.
-//! - **Link underlines are reported.** Google Docs writes
-//!   `text-decoration:underline` on the span inside its `<a>`, so a pasted
-//!   Docs link arrives with both a Link and an Underline mark. The style
-//!   rules are applied as written rather than second-guessed; a caller
-//!   that renders links underlined anyway may want to drop it.
-//! - **Beyond the depth cap elements are unwrapped**, not discarded, so
-//!   pathological nesting costs a bounded stack without losing any text.
-//!
-//! # Bounds
-//!
-//! Nesting deeper than 100 elements is unwrapped rather than tracked, so
-//! 100 000 nested `<b>` tags cost a bounded stack and no text is lost.
-//! Unterminated comments, attributes and `<style>` blocks consume the rest
-//! of the input and stop. There is no recursion and no `unsafe`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Write};
 use std::rc::Rc;
 
 use crate::model::atoms::TEXT_KEY;
@@ -241,6 +13,7 @@ use crate::model::{
     builtin,
 };
 
+use crate::engine::blocks::{is_atom, is_code_like, is_list_item_name, list_style_name};
 use crate::engine::clipboard::{
     Fragment, FragmentAnnotation, FragmentAtom, FragmentBlock, FragmentContainer, FragmentRun,
     FragmentToken,
@@ -289,9 +62,6 @@ const MONOSPACE_FAMILIES: [&str; 7] = [
 /// One element an [`InstanceCodec`] writes for an atom: a tag, attributes and
 /// text, escaped by this module when it is written out.
 ///
-/// Built rather than spelled, because a codec's values are an atom's
-/// metadata and nothing else has escaped them yet.
-///
 /// ```
 /// # use proseframe::engine::html::AtomElement;
 /// let cite = AtomElement::new("cite")
@@ -317,11 +87,6 @@ impl AtomElement {
     }
 
     /// A void element: no text, no closing tag (`<img>`, `<input>`).
-    ///
-    /// [`Self::text`] on one is **dropped when the element is written**:
-    /// a void element has nowhere to put text. An atom whose fallback
-    /// text has to survive the round trip needs [`Self::new`] and a
-    /// closing tag, or an attribute of its own.
     pub fn void(tag: impl Into<String>) -> AtomElement {
         AtomElement {
             tag: tag.into(),
@@ -366,11 +131,7 @@ impl AtomElement {
         out.push('<');
         out.push_str(&self.tag);
         for (key, value) in &self.attrs {
-            out.push(' ');
-            out.push_str(key);
-            out.push_str("=\"");
-            write_attr(out, value);
-            out.push('"');
+            push_attr(out, key, value);
         }
         out.push('>');
     }
@@ -379,9 +140,7 @@ impl AtomElement {
         self.write_open(out);
         if !self.void {
             write_text(out, &self.text, false);
-            out.push_str("</");
-            out.push_str(&self.tag);
-            out.push('>');
+            close_tag(out, &self.tag);
         }
     }
 
@@ -396,30 +155,9 @@ impl AtomElement {
 /// An application's HTML (and plain-text) spelling for one **family** of
 /// inline atoms, which a feature puts on a document
 /// ([`crate::document::Feature::codec`]).
-///
-/// The default spelling is the `<span data-atom>` this module writes and
-/// reads, which round-trips any atom without the application saying
-/// anything. A codec is for the two things that needs an application to
-/// decide: emitting the element the rest of the world expects (`<cite
-/// data-key>` rather than a span nobody styles), and *reading* an atom
-/// out of foreign HTML that was never written here (a `<cite>` from a
-/// reference manager, an `@mention` span from a chat app).
-///
-/// Every method has a default, so a codec implements only what it wants
-/// to change. All of them are pure: nothing here touches a document.
 pub trait InstanceCodec {
     /// The element to write for one of this family's atoms. `None` keeps
     /// the default `<span data-atom>`, which is what round-trips.
-    ///
-    /// An [`AtomElement`] rather than a string: the values a codec puts
-    /// in an element come out of an atom's metadata, which came from a
-    /// document, a paste or a plugin, and this module escapes them on
-    /// the way out. A codec handing back its own markup would put
-    /// whatever a metadata key held straight onto the clipboard.
-    ///
-    /// A codec that writes its own element is responsible for a
-    /// [`Self::parse_html`] that reads it back, or the atom comes home as
-    /// plain text.
     fn to_html(&self, _atom: &FragmentAtom) -> Option<AtomElement> {
         None
     }
@@ -434,13 +172,6 @@ pub trait InstanceCodec {
     /// The atom a claimed element stands for, given its text content.
     /// Asked when the element closes. `None` gives the element up and its
     /// text is kept as ordinary text.
-    ///
-    /// Also asked when the element **opens**, with the text empty, to
-    /// tell an element that *is* an atom from one that wraps the
-    /// document's own content: only the first may swallow what is
-    /// inside it. So a codec whose atoms are a real element has to
-    /// answer on the attributes alone — the text it is handed at close
-    /// may fill in the fallback text, but it cannot be what decides.
     fn parse_html(
         &self,
         _tag: &str,
@@ -459,11 +190,7 @@ pub trait InstanceCodec {
 
     /// What one of this family's **inline container** nodes reads as on
     /// the plain-text clipboard, given what its content reads as
-    /// ([`InlineText`]). `None` keeps the content alone, as ProseMirror's
-    /// `textBetween` reads a node with content: no text of its own (slice
-    /// 0 of `docs/tickets/proseframe-inline-containers.md`, §11). A node
-    /// with chrome, a group of references written `(see Smith, 2020)`,
-    /// gives its chrome here.
+    /// ([`InlineText`]).
     fn inline_text(&self, _node: &InlineText<'_>) -> Option<String> {
         None
     }
@@ -471,12 +198,6 @@ pub trait InstanceCodec {
     /// The element to **wrap** the content one of this family's range
     /// annotations covers. `None` keeps the default `<span
     /// data-annotation>`, which is what round-trips.
-    ///
-    /// The difference between an atom and a range annotation, said once:
-    /// an atom *is* an element, an annotation goes *around* the
-    /// document's own inline content. Only the element's tag and
-    /// attributes are used; its text is not, because the covered content
-    /// is written inside it.
     fn wrap(&self, _annotation: &FragmentAnnotation) -> Option<AtomElement> {
         None
     }
@@ -511,19 +232,11 @@ pub struct InlineText<'a> {
     pub content: &'a str,
     /// The type of the next inline container node after this one among
     /// its parent's children, text between skipped; `None` when none
-    /// follows. A copy reads it from the document, so a copy that ends at
-    /// this node's close token still knows whether another node comes
-    /// next: a member's `; ` before the next member, and none after the
-    /// last. A fragment read without its document (a stored one, one
-    /// parsed from HTML) knows only what it holds.
+    /// follows.
     pub followed_by: Option<&'a str>,
 }
 
 /// The atom codecs one editor uses, by family, in registration order.
-///
-/// Order decides which codec gets a foreign element first
-/// ([`InstanceCodec::claims`]); a family's own atoms always go to that
-/// family's codec.
 #[derive(Clone, Default)]
 pub struct AtomCodecs {
     codecs: Vec<(String, Rc<dyn InstanceCodec>)>,
@@ -619,19 +332,6 @@ impl std::fmt::Debug for AtomCodecs {
 
 #[cfg(feature = "internals")]
 /// Serialize fragment blocks as an HTML fragment for the system clipboard.
-///
-/// The result is a bare run of block elements with no wrapper, no doctype
-/// and no whitespace between them. A block's parent chain is folded into
-/// nested elements — a list item's list levels into `<ul>`/`<ol>`, a
-/// container into `<blockquote>` or a `<div data-block-parent>` — and
-/// adjacent blocks share the levels they have in common. Marks nest in a
-/// fixed order and stay open across adjacent runs that share them, and
-/// text and attribute values are escaped. The output is deterministic:
-/// equal inputs give byte-identical strings.
-///
-/// `schema` decides which types are list items, which are preformatted
-/// and which is the default block; every other type keeps its name in a
-/// `data-block-type` attribute so it survives the round trip.
 pub fn to_html(blocks: &[FragmentBlock], schema: &Schema) -> String {
     to_html_with(blocks, schema, &AtomCodecs::none())
 }
@@ -647,17 +347,6 @@ pub fn to_html_with(blocks: &[FragmentBlock], schema: &Schema, codecs: &AtomCode
 /// `to_html_with` over a whole [`Fragment`], so the range annotations
 /// its runs name, and the attributes of the container instances its
 /// chains name, can be written out.
-///
-/// The blocks-only forms cannot: a run carries an annotation's *id*, and
-/// what the annotation is lives beside the blocks
-/// ([`Fragment::annotations`]), as a container's attributes do
-/// ([`Fragment::containers`]). They drop them rather than inventing
-/// them. This is what `Copy` calls.
-///
-/// The first element carries a `data-proseframe` attribute, which says
-/// the HTML is a copy out of a proseframe editor, as ProseMirror's copy
-/// carries `data-pm-slice`: a paste of it runs no paste rules, so a `*`
-/// that was text in the copy is text in the paste.
 pub fn to_html_fragment(fragment: &Fragment, schema: &Schema, codecs: &AtomCodecs) -> String {
     let annotations: BTreeMap<&str, &FragmentAnnotation> = fragment
         .annotations
@@ -707,36 +396,13 @@ fn write_html(
     let blocks: &[FragmentBlock] = regrouped.as_deref().unwrap_or(blocks);
     let shape = table_shape(schema, blocks);
     for block in blocks {
-        if is_block_atom(schema, &block.block) {
-            let want = want_levels(schema, &block.block, &shape);
-            let shared = open
-                .iter()
-                .zip(want.iter())
-                .take_while(|(a, b)| a == b)
-                .count();
-            while open.len() > shared {
-                markers.pop();
-                close_level(&mut out, &open.pop().expect("non-empty"), schema);
-            }
-            for level in want.iter().skip(shared) {
-                let cell = matches!(level, Level::Cell(..)).then_some(&block.block);
-                open_level(&mut out, level, schema, cell, containers);
-                open.push(level.clone());
-                markers.push(None);
-            }
-            write_block_atom(&mut out, &block.block);
-            continue;
-        }
-        let item = is_list_item(schema, &block.block.type_name);
+        let atom = is_atom(schema, &block.block);
+        let item = !atom && is_list_item_name(schema, &block.block.type_name);
         let mut want = want_levels(schema, &block.block, &shape);
         if item {
             want.push(Level::List(block.block.type_name.clone()));
         }
-        let shared = open
-            .iter()
-            .zip(want.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let shared = shared_prefix(&open, &want);
         while open.len() > shared {
             markers.pop();
             close_level(&mut out, &open.pop().expect("non-empty"), schema);
@@ -771,7 +437,9 @@ fn write_html(
             ));
             out.push('>');
         }
-        if item {
+        if atom {
+            write_block_atom(&mut out, &block.block);
+        } else if item {
             write_runs(&mut out, &block.runs, false, schema, codecs, annotations);
         } else {
             let (open_tag, close_tag) = block_tags(schema, &block.block);
@@ -836,17 +504,13 @@ fn text_between(
     let mut out = String::new();
     let mut open: Vec<Level> = Vec::new();
     for (n, block) in blocks.iter().enumerate() {
-        let atom = is_block_atom(schema, &block.block);
-        let item = !atom && is_list_item(schema, &block.block.type_name);
+        let atom = is_atom(schema, &block.block);
+        let item = !atom && is_list_item_name(schema, &block.block.type_name);
         let mut want = want_levels(schema, &block.block, shape);
         if item {
             want.push(Level::List(block.block.type_name.clone()));
         }
-        let shared = open
-            .iter()
-            .zip(want.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let shared = shared_prefix(&open, &want);
         let mut starts: usize = want[shared..].iter().map(Level::nodes).sum();
         if item && shared == want.len() {
             starts += 1;
@@ -887,8 +551,7 @@ fn want_levels(schema: &Schema, block: &Block, shape: &TableShape) -> Vec<Level>
     let mut out = Vec::new();
     for name in &block.parents {
         if schema.parent_spec(name).is_some_and(|spec| spec.table)
-            && let (Some(table), Some(row), Some(col)) =
-                (block.cell_table(), block.cell_row(), block.cell_col())
+            && let Some((table, row, col)) = block.cell_key()
         {
             let cell = (row.to_owned(), col.to_owned());
             out.push(Level::Table(table.to_owned()));
@@ -908,31 +571,17 @@ fn want_levels(schema: &Schema, block: &Block, shape: &TableShape) -> Vec<Level>
 fn grid_order(schema: &Schema, blocks: &[FragmentBlock]) -> Option<Vec<FragmentBlock>> {
     use crate::model::tablemap::{StoredCell, TableInput, TableMap};
 
-    let mut cells: BTreeMap<String, Vec<StoredCell>> = BTreeMap::new();
-    for (index, block) in blocks.iter().enumerate() {
-        if schema.table_container(&block.block).is_none() {
-            continue;
-        }
-        let (Some(table), Some(row), Some(col)) = (
-            block.block.cell_table(),
-            block.block.cell_row(),
-            block.block.cell_col(),
-        ) else {
-            continue;
-        };
-        cells.entry(table.to_owned()).or_default().push(StoredCell {
-            row: row.to_owned(),
-            col: col.to_owned(),
-            rowspan: block.block.cell_rowspan(),
-            colspan: block.block.cell_colspan(),
-            header: block.block.cell_header(),
-            blocks: vec![index],
-        });
-    }
+    let cells = crate::model::tables::group_cells(
+        blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| schema.table_container(&b.block).is_some())
+            .map(|(index, b)| (index, &b.block)),
+    );
     if cells.is_empty() {
         return None;
     }
-    let maps: BTreeMap<String, TableMap> = cells
+    let maps: BTreeMap<&str, TableMap> = cells
         .iter()
         .filter_map(|(table, cells)| {
             let grid = crate::model::tablemap::place_cells(cells, crate::model::MAX_TABLE_CELLS)?;
@@ -957,7 +606,7 @@ fn grid_order(schema: &Schema, blocks: &[FragmentBlock]) -> Option<Vec<FragmentB
                 widths: BTreeMap::new(),
                 cells,
             };
-            Some((table.clone(), TableMap::build(&input)))
+            Some((*table, TableMap::build(&input)))
         })
         .collect();
 
@@ -1040,11 +689,7 @@ fn table_shape(schema: &Schema, blocks: &[FragmentBlock]) -> TableShape {
         if schema.table_container(&block.block).is_none() {
             continue;
         }
-        let (Some(table), Some(row), Some(col)) = (
-            block.block.cell_table(),
-            block.block.cell_row(),
-            block.block.cell_col(),
-        ) else {
+        let Some((table, row, col)) = block.block.cell_key() else {
             continue;
         };
         let header = *shape
@@ -1073,26 +718,16 @@ fn table_shape(schema: &Schema, blocks: &[FragmentBlock]) -> TableShape {
     shape
 }
 
+fn shared_prefix<T: PartialEq>(a: &[T], b: &[T]) -> usize {
+    a.iter().zip(b).take_while(|(a, b)| a == b).count()
+}
+
 fn level_of(schema: &Schema, name: &str) -> Level {
-    if is_list_item(schema, name) {
+    if is_list_item_name(schema, name) {
         Level::List(name.to_owned())
     } else {
         Level::Container(name.to_owned())
     }
-}
-
-fn is_list_item(schema: &Schema, name: &str) -> bool {
-    list_style(schema, name).is_some()
-}
-
-fn list_style(schema: &Schema, name: &str) -> Option<ListStyle> {
-    schema.parent_spec(name).and_then(|spec| spec.list)
-}
-
-fn is_code_like(schema: &Schema, block: &Block) -> bool {
-    schema
-        .block(&block.type_name)
-        .is_some_and(|spec| spec.code_like)
 }
 
 fn open_level(
@@ -1104,7 +739,7 @@ fn open_level(
 ) {
     match level {
         Level::List(name) => {
-            let ordered = list_style(schema, name) == Some(ListStyle::Number);
+            let ordered = list_style_name(schema, name) == Some(ListStyle::Number);
             let (tag, implied) = if ordered {
                 ("<ol", builtin::ORDERED_ITEM)
             } else {
@@ -1112,9 +747,7 @@ fn open_level(
             };
             out.push_str(tag);
             if name != implied {
-                out.push_str(" data-item-type=\"");
-                write_attr(out, name);
-                out.push('"');
+                push_attr(out, "data-item-type", name);
             }
             if let Some(item) = item {
                 out.push_str(&list_attrs(item, ordered));
@@ -1128,20 +761,18 @@ fn open_level(
         Level::Container(name) if name == builtin::BLOCKQUOTE => out.push_str("<blockquote>"),
         Level::Container(entry) => match schema.container_instance(entry) {
             Some((name, id)) => {
-                out.push_str("<div data-block-parent=\"");
-                write_attr(out, name);
-                out.push_str("\" data-container-id=\"");
-                write_attr(out, id);
-                out.push('"');
+                out.push_str("<div");
+                push_attr(out, "data-block-parent", name);
+                push_attr(out, "data-container-id", id);
                 if let Some(container) = containers.get(entry) {
-                    out.push_str(&data_attr_map(&container.attrs));
+                    push_data_attrs(out, &container.attrs, None);
                 }
                 out.push('>');
             }
             None => {
-                out.push_str("<div data-block-parent=\"");
-                write_attr(out, entry);
-                out.push_str("\">");
+                out.push_str("<div");
+                push_attr(out, "data-block-parent", entry);
+                out.push('>');
             }
         },
         Level::Table(_) => out.push_str("<table>"),
@@ -1171,12 +802,8 @@ fn open_level(
 fn close_level(out: &mut String, level: &Level, schema: &Schema) {
     match level {
         Level::List(name) => {
-            out.push_str("</li>");
-            out.push_str(if list_style(schema, name) == Some(ListStyle::Number) {
-                "</ol>"
-            } else {
-                "</ul>"
-            });
+            let ordered = list_style_name(schema, name) == Some(ListStyle::Number);
+            out.push_str(if ordered { "</li></ol>" } else { "</li></ul>" });
         }
         Level::Container(name) if name == builtin::BLOCKQUOTE => out.push_str("</blockquote>"),
         Level::Container(_) => out.push_str("</div>"),
@@ -1207,22 +834,17 @@ fn block_tags(schema: &Schema, block: &Block) -> (String, &'static str) {
         );
     }
     let named = |implied: &str| {
-        if name == implied {
-            String::new()
-        } else {
-            let mut out = String::from(" data-block-type=\"");
-            write_attr(&mut out, name);
-            out.push('"');
-            out
+        let mut out = String::new();
+        if name != implied {
+            push_attr(&mut out, "data-block-type", name);
         }
+        out
     };
     if is_code_like(schema, block) {
         let attrs = data_attrs(block, &["language"]);
         let mut code = String::from("<code");
         if let Some(language) = block.str_attr("language").filter(|l| !l.is_empty()) {
-            code.push_str(" class=\"language-");
-            write_attr(&mut code, language);
-            code.push('"');
+            push_attr(&mut code, "class", &format!("language-{language}"));
         }
         code.push('>');
         (
@@ -1238,19 +860,12 @@ fn block_tags(schema: &Schema, block: &Block) -> (String, &'static str) {
     }
 }
 
-fn is_block_atom(schema: &Schema, block: &Block) -> bool {
-    crate::engine::blocks::is_atom(schema, block)
-}
-
 fn write_block_atom(out: &mut String, block: &Block) {
     if block.type_name == builtin::IMAGE {
-        out.push_str("<img src=\"");
-        write_attr(out, block.str_attr("src").unwrap_or(""));
-        out.push('"');
+        out.push_str("<img");
+        push_attr(out, "src", block.str_attr("src").unwrap_or(""));
         if let Some(alt) = block.str_attr("alt") {
-            out.push_str(" alt=\"");
-            write_attr(out, alt);
-            out.push('"');
+            push_attr(out, "alt", alt);
         }
         for key in ["width", "height"] {
             if let Some(value) = block.int_attr(key).filter(|v| *v > 0) {
@@ -1263,9 +878,7 @@ fn write_block_atom(out: &mut String, block: &Block) {
     }
     out.push_str("<hr");
     if block.type_name != builtin::HORIZONTAL_RULE {
-        out.push_str(" data-block-type=\"");
-        write_attr(out, &block.type_name);
-        out.push('"');
+        push_attr(out, "data-block-type", &block.type_name);
     }
     out.push_str(&data_attrs(block, &[]));
     out.push('>');
@@ -1280,28 +893,12 @@ fn write_atom(out: &mut String, atom: &FragmentAtom, codecs: &AtomCodecs) {
         element.write(out);
         return;
     }
-    out.push_str("<span data-atom=\"");
-    write_attr(out, &atom.family);
-    out.push('"');
+    out.push_str("<span");
+    push_attr(out, "data-atom", &atom.family);
     if let Some(id) = &atom.id {
-        out.push_str(" data-atom-id=\"");
-        write_attr(out, id);
-        out.push('"');
+        push_attr(out, "data-atom-id", id);
     }
-    for (key, value) in atom.meta.scalars() {
-        if !key.chars().all(is_attr_char) {
-            continue;
-        }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(out, &value.to_string());
-        out.push_str("\" data-atom-type-");
-        out.push_str(key);
-        out.push_str("=\"");
-        out.push_str(kind_name(value));
-        out.push('"');
-    }
+    push_data_attrs(out, atom.meta.scalars(), Some("data-atom-type-"));
     if atom.meta.text().is_none() {
         out.push_str(" data-atom-fallback=\"family\"");
     }
@@ -1422,9 +1019,8 @@ fn tab_stops_style(block: &Block) -> String {
 fn lang_attr(block: &Block) -> String {
     match block.str_attr(builtin::LANG).filter(|tag| !tag.is_empty()) {
         Some(tag) => {
-            let mut out = String::from(" lang=\"");
-            write_attr(&mut out, tag);
-            out.push('"');
+            let mut out = String::new();
+            push_attr(&mut out, "lang", tag);
             out
         }
         None => String::new(),
@@ -1496,47 +1092,46 @@ fn style_attr(declarations: &[&str]) -> String {
 }
 
 fn data_attrs(block: &Block, skip: &[&str]) -> String {
+    const STYLED: [&str; 7] = [
+        builtin::ALIGN,
+        builtin::LANG,
+        builtin::DIR,
+        builtin::TAB_STOPS,
+        builtin::HANGING_INDENT,
+        builtin::START,
+        builtin::MARKER,
+    ];
     let mut out = String::new();
-    for (key, value) in &block.attrs {
-        if crate::model::tables::is_cell_attr(key)
-            || [
-                builtin::ALIGN,
-                builtin::LANG,
-                builtin::DIR,
-                builtin::TAB_STOPS,
-                builtin::HANGING_INDENT,
-                builtin::START,
-                builtin::MARKER,
-            ]
-            .contains(&key.as_str())
-        {
-            continue;
-        }
-        if skip.contains(&key.as_str()) || !key.chars().all(is_attr_char) {
-            continue;
-        }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(&mut out, &value.to_string());
-        out.push('"');
-    }
+    let kept = block.attrs.iter().filter(|(key, _)| {
+        !crate::model::tables::is_cell_attr(key)
+            && !STYLED.contains(&key.as_str())
+            && !skip.contains(&key.as_str())
+    });
+    push_data_attrs(&mut out, kept, None);
     out
 }
 
-fn data_attr_map(attrs: &BTreeMap<String, AttrValue>) -> String {
-    let mut out = String::new();
+fn push_data_attrs<'a, K: AsRef<str>>(
+    out: &mut String,
+    attrs: impl IntoIterator<Item = (K, &'a AttrValue)>,
+    typed: Option<&str>,
+) {
     for (key, value) in attrs {
+        let key = key.as_ref();
         if !key.chars().all(is_attr_char) {
             continue;
         }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(&mut out, &value.to_string());
-        out.push('"');
+        push_attr(out, format_args!("data-attr-{key}"), &value.to_string());
+        if let Some(prefix) = typed {
+            push_attr(out, format_args!("{prefix}{key}"), kind_name(value));
+        }
     }
-    out
+}
+
+fn push_attr(out: &mut String, key: impl Display, value: &str) {
+    let _ = write!(out, " {key}=\"");
+    write_attr(out, value);
+    out.push('"');
 }
 
 fn is_attr_char(ch: char) -> bool {
@@ -1597,22 +1192,20 @@ fn write_level(
                 for mark in &marks {
                     mark_open(out, mark, schema);
                 }
-                out.push_str("<span data-inline=\"");
-                write_attr(out, &token.family);
-                out.push_str("\" data-inline-id=\"");
-                write_attr(out, &token.id);
-                out.push('"');
+                out.push_str("<span");
+                push_attr(out, "data-inline", &token.family);
+                push_attr(out, "data-inline-id", &token.id);
                 match (open, close) {
                     (None, Some(_)) => out.push_str(" data-inline-cut=\"start\""),
                     (Some(_), None) => out.push_str(" data-inline-cut=\"end\""),
                     _ => {}
                 }
-                out.push_str(&data_attr_map(&token.attrs));
+                push_data_attrs(out, &token.attrs, None);
                 out.push('>');
                 write_level(out, runs, children, pre, schema, codecs, annotations);
                 out.push_str("</span>");
                 for mark in marks.iter().rev() {
-                    out.push_str(mark_close(mark));
+                    close_tag(out, mark_close(mark));
                 }
             }
         }
@@ -1659,14 +1252,10 @@ fn write_flat_runs(
             })
             .collect();
         wanted.extend(run.formatting.iter().map(Open::Mark));
-        let shared = open
-            .iter()
-            .zip(wanted.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let shared = shared_prefix(&open, &wanted);
         while open.len() > shared {
             match open.pop() {
-                Some(Open::Mark(mark)) => out.push_str(mark_close(mark)),
+                Some(Open::Mark(mark)) => close_tag(out, mark_close(mark)),
                 Some(Open::Annotation(_, tag)) => close_tag(out, tag),
                 None => break,
             }
@@ -1695,7 +1284,7 @@ fn write_flat_runs(
     }
     while let Some(item) = open.pop() {
         match item {
-            Open::Mark(mark) => out.push_str(mark_close(mark)),
+            Open::Mark(mark) => close_tag(out, mark_close(mark)),
             Open::Annotation(_, tag) => close_tag(out, tag),
         }
     }
@@ -1725,25 +1314,14 @@ fn write_annotation_open(out: &mut String, annotation: &FragmentAnnotation, code
         element.write_open(out);
         return;
     }
-    out.push_str("<span data-annotation=\"");
-    write_attr(out, &annotation.kind);
-    out.push_str("\" data-annotation-id=\"");
-    write_attr(out, &annotation.id);
-    out.push('"');
-    for (key, value) in annotation.payload.scalars() {
-        if !key.chars().all(is_attr_char) {
-            continue;
-        }
-        out.push_str(" data-attr-");
-        out.push_str(key);
-        out.push_str("=\"");
-        write_attr(out, &value.to_string());
-        out.push_str("\" data-annotation-type-");
-        out.push_str(key);
-        out.push_str("=\"");
-        out.push_str(kind_name(value));
-        out.push('"');
-    }
+    out.push_str("<span");
+    push_attr(out, "data-annotation", &annotation.kind);
+    push_attr(out, "data-annotation-id", &annotation.id);
+    push_data_attrs(
+        out,
+        annotation.payload.scalars(),
+        Some("data-annotation-type-"),
+    );
     out.push('>');
 }
 
@@ -1762,38 +1340,27 @@ fn mark_open(out: &mut String, mark: &Mark, schema: &Schema) {
         let href = mark
             .str_attr("href")
             .filter(|href| is_allowed_uri(href, schema.link_protocols()));
-        out.push_str("<a href=\"");
-        write_attr(out, href.unwrap_or(""));
-        out.push_str("\">");
+        out.push_str("<a");
+        push_attr(out, "href", href.unwrap_or(""));
+        out.push('>');
         return;
     }
-    out.push_str("<span data-mark-key=\"");
-    write_attr(out, &mark.name);
-    out.push('"');
+    out.push_str("<span");
+    push_attr(out, "data-mark-key", &mark.name);
     if let Some((key, value)) = mark.attrs.iter().next() {
         if key != UNKNOWN_MARK_ATTR {
-            out.push_str(" data-mark-attr=\"");
-            write_attr(out, key);
-            out.push('"');
+            push_attr(out, "data-mark-attr", key);
         }
-        out.push_str(" data-mark-value=\"");
-        write_attr(out, &value.to_string());
-        out.push('"');
+        push_attr(out, "data-mark-value", &value.to_string());
     }
     out.push('>');
 }
 
 fn mark_close(mark: &Mark) -> &'static str {
     match simple_tag(&mark.name) {
-        Some("strong") => "</strong>",
-        Some("em") => "</em>",
-        Some("u") => "</u>",
-        Some("s") => "</s>",
-        Some("sup") => "</sup>",
-        Some("sub") => "</sub>",
-        Some(_) => "</code>",
-        None if mark.name == builtin::LINK => "</a>",
-        None => "</span>",
+        Some(tag) => tag,
+        None if mark.name == builtin::LINK => "a",
+        None => "span",
     }
 }
 
@@ -2184,39 +1751,10 @@ fn numeric_char(code: u32) -> char {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Simple {
-    Bold,
-    Italic,
-    Underline,
-    Strikethrough,
-    Superscript,
-    Subscript,
-    SmallCaps,
-    Code,
-}
-
 #[derive(Clone, Debug)]
 enum Effect {
     Set(Mark),
-    Clear(Simple),
-}
-
-fn simple_of(mark: &Mark) -> Option<Simple> {
-    if !mark.attrs.is_empty() {
-        return None;
-    }
-    match mark.name.as_str() {
-        builtin::BOLD => Some(Simple::Bold),
-        builtin::ITALIC => Some(Simple::Italic),
-        builtin::UNDERLINE => Some(Simple::Underline),
-        builtin::STRIKETHROUGH => Some(Simple::Strikethrough),
-        builtin::SUPERSCRIPT => Some(Simple::Superscript),
-        builtin::SUBSCRIPT => Some(Simple::Subscript),
-        builtin::SMALL_CAPS => Some(Simple::SmallCaps),
-        builtin::CODE => Some(Simple::Code),
-        _ => None,
-    }
+    Clear(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2332,6 +1870,13 @@ enum Finish {
     End,
 }
 
+#[derive(Clone, Debug)]
+struct WordList {
+    id: String,
+    outside: usize,
+    level: usize,
+}
+
 #[derive(Debug)]
 struct OpenBlock {
     block: Block,
@@ -2341,7 +1886,7 @@ struct OpenBlock {
     pending_breaks: usize,
     break_marks: BTreeSet<Mark>,
     strip_newline: bool,
-    mso_list: Option<String>,
+    mso_list: Option<WordList>,
     starts_cell: bool,
     physical: Option<Alignment>,
 }
@@ -2482,24 +2027,6 @@ struct ListFrame {
 #[cfg(feature = "internals")]
 /// Parse an HTML fragment from the system clipboard into fragment blocks.
 /// Returns an empty vector when nothing usable was found.
-///
-/// Everything the parser accepts, and everything it deliberately drops, is
-/// described in the module documentation. In short: block structure
-/// (tables, rules and images included), the inline marks, links, nested
-/// lists and hard breaks survive; stylesheets, scripts, comments, colors,
-/// sizes, alignment and every other presentational attribute do not.
-///
-/// The round trip with [`to_html`] is exact except that a hard break at
-/// the very end of a block is dropped (that is a blank-line filler in
-/// every browser), trailing whitespace in a code block is trimmed, and a
-/// run of whitespace inside text collapses to a single space.
-///
-/// This never panics and never recurses, whatever it is given.
-///
-/// The answer is a [`Fragment`]: its blocks, the range annotations its
-/// runs name and the container instances its chains name. It goes into a
-/// document with [`crate::document::Edit::insert_fragment`], or starts one
-/// with [`crate::document::Initial::content`].
 pub fn from_html(html: &str, schema: &Schema) -> Fragment {
     from_html_with(html, schema, &AtomCodecs::none())
 }
@@ -2520,12 +2047,6 @@ pub fn from_html_with(html: &str, schema: &Schema, codecs: &AtomCodecs) -> Fragm
 }
 
 crate::model::pub_for_internals_item! {
-    /// [`from_html_with`]'s three parts: the blocks, the range annotations
-    /// and the container instances.
-    ///
-    /// The blocks' runs name the annotations ([`FragmentRun::annotations`])
-    /// and their chains the instances, and these are what each one is. This
-    /// is what `Paste` calls.
     pub fn from_html_fragment(
         html: &str,
         schema: &Schema,
@@ -2811,8 +2332,8 @@ impl Parser<'_> {
                         }
                         marks.insert(mark.clone());
                     }
-                    Effect::Clear(simple) => {
-                        marks.retain(|mark| simple_of(mark) != Some(*simple));
+                    Effect::Clear(name) => {
+                        marks.retain(|mark| !(mark.attrs.is_empty() && mark.name == *name));
                     }
                 }
             }
@@ -2876,7 +2397,7 @@ impl Parser<'_> {
                 let name = names.remove(at);
                 Block::new(name).with_parents(names)
             }
-            None => Block::new(builtin::BULLET_ITEM),
+            None => Block::new(builtin::BULLET_ITEM).with_parents(names),
         }
     }
 
@@ -3128,7 +2649,7 @@ impl Parser<'_> {
         block.settle_direction(self.schema);
         let mut runs = block.runs;
         trim_trailing(&mut runs, &TRAILING_SPACE);
-        if crate::engine::blocks::is_code_like(self.schema, &block.block) {
+        if is_code_like(self.schema, &block.block) {
             trim_trailing(&mut runs, &TRAILING_SPACE_AND_NEWLINES);
         }
         if runs.is_empty() && !(reason == Finish::End && block.explicit) {
@@ -3401,15 +2922,18 @@ impl Parser<'_> {
             "p" => {
                 match word_list_level(attrs, style) {
                     Some(depth) => {
-                        let (mut names, _) = self.chain();
-                        names.extend(
-                            std::iter::repeat_n(builtin::BULLET_ITEM, depth as usize)
-                                .map(str::to_owned),
-                        );
+                        self.finish_block(Finish::Child);
+                        let (names, _) = self.chain();
+                        let list = WordList {
+                            id: word_list_id(style),
+                            outside: names.len(),
+                            level: depth as usize,
+                        };
+                        let names = self.word_parents(names, &list, builtin::BULLET_ITEM);
                         let item = Block::new(builtin::BULLET_ITEM).with_parents(names);
                         self.start_block(item, true);
                         if let Some(block) = self.open.as_mut() {
-                            block.mso_list = Some(word_list_id(style));
+                            block.mso_list = Some(list);
                         }
                     }
                     None => {
@@ -3623,21 +3147,8 @@ impl Parser<'_> {
                 block.block.cell_row().unwrap_or_default(),
                 block.block.cell_col().unwrap_or_default(),
             );
-            if let Some(&(rowspan, colspan)) = spans.get(&key)
-                && (block.block.attr(crate::model::ROWSPAN_ATTR).is_some()
-                    || block.block.attr(crate::model::COLSPAN_ATTR).is_some())
-            {
-                let attrs = &mut block.block.attrs;
-                for (key, span) in [
-                    (crate::model::ROWSPAN_ATTR, rowspan),
-                    (crate::model::COLSPAN_ATTR, colspan),
-                ] {
-                    if span > 1 {
-                        attrs.insert(key.to_owned(), AttrValue::Int(span as i64));
-                    } else {
-                        attrs.remove(key);
-                    }
-                }
+            if let Some(&(rowspan, colspan)) = spans.get(&key) {
+                block.block.restate_spans(rowspan, colspan);
             }
             cells.push(block);
         }
@@ -3681,12 +3192,7 @@ impl Parser<'_> {
             .with_attr(crate::model::TABLE_ATTR, table.id.clone())
             .with_attr(crate::model::ROW_ATTR, table.rows[row].clone())
             .with_attr(crate::model::COL_ATTR, table.cols[&col].clone());
-        if rowspan > 1 {
-            cell = cell.with_attr(crate::model::ROWSPAN_ATTR, rowspan as i64);
-        }
-        if colspan > 1 {
-            cell = cell.with_attr(crate::model::COLSPAN_ATTR, colspan as i64);
-        }
+        cell.set_spans(rowspan, colspan);
         if header {
             cell = cell.with_attr(crate::model::HEADER_ATTR, true);
         }
@@ -3697,7 +3203,7 @@ impl Parser<'_> {
     }
 
     fn push_block_atom(&mut self, block: Block) -> bool {
-        if !is_block_atom(self.schema, &block) {
+        if !is_atom(self.schema, &block) {
             return false;
         }
         self.keep_empty_item();
@@ -3884,7 +3390,10 @@ impl Parser<'_> {
         let ordered = is_ordered_marker(&glyph);
         if ordered {
             item.type_name = builtin::ORDERED_ITEM.to_owned();
+            item.parents.truncate(list.outside);
+            item.parents = self.word_parents(item.parents, &list, builtin::ORDERED_ITEM);
         }
+        let list = list.id;
         let depth = self.schema.list_depth(&item);
         self.word_lists
             .retain(|(id, level), _| *id != list || *level <= depth);
@@ -3896,6 +3405,17 @@ impl Parser<'_> {
         if let Some(block) = self.open.as_mut() {
             block.block = item;
         }
+    }
+
+    fn word_parents(&self, mut outside: Vec<String>, list: &WordList, own: &str) -> Vec<String> {
+        let above = self.blocks.last().map(|above| &above.block);
+        for at in list.outside..list.outside + list.level {
+            let name = above
+                .and_then(|above| above.parents.iter().chain([&above.type_name]).nth(at))
+                .filter(|name| is_list_item_name(self.schema, name));
+            outside.push(name.map_or(own, String::as_str).to_owned());
+        }
+        outside
     }
 
     fn number_word_item(&mut self, item: &mut Block, glyph: &str, key: (String, usize)) {
@@ -4082,7 +3602,7 @@ fn trim_trailing(runs: &mut Vec<FragmentRun>, chars: &[char]) {
 }
 
 fn is_space(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\u{c}')
+    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\u{c}' | '\u{a0}')
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -4136,13 +3656,20 @@ fn tag_effects(
     }
 }
 
-fn style_value<'a>(style: &'a str, name: &str) -> Option<&'a str> {
-    style.split(';').rev().find_map(|declaration| {
-        let (key, value) = declaration.split_once(':')?;
-        key.trim()
-            .eq_ignore_ascii_case(name)
-            .then(|| value.trim().trim_end_matches("!important").trim())
+fn css_decls(style: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
+    style.split(';').filter_map(|declaration| {
+        let (name, value) = declaration.split_once(':')?;
+        Some((
+            name.trim(),
+            value.trim().trim_end_matches("!important").trim(),
+        ))
     })
+}
+
+fn style_value<'a>(style: &'a str, name: &str) -> Option<&'a str> {
+    css_decls(style)
+        .rev()
+        .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value))
 }
 
 const MOST_TABS: usize = 64;
@@ -4293,11 +3820,9 @@ impl Aligned {
 }
 
 fn element_direction(attrs: &[(String, String)], style: &str) -> Option<TextDirection> {
-    let from_style = style.split(';').rev().find_map(|declaration| {
-        let (name, value) = declaration.split_once(':')?;
-        (name.trim().eq_ignore_ascii_case("direction"))
-            .then(|| value.trim().trim_end_matches("!important").trim())
-            .and_then(TextDirection::from_stored)
+    let from_style = css_decls(style).rev().find_map(|(name, value)| {
+        name.eq_ignore_ascii_case("direction")
+            .then(|| TextDirection::from_stored(value))?
             .filter(|d| *d != TextDirection::Auto)
     });
     from_style.or_else(|| attr(attrs, "dir").and_then(TextDirection::from_stored))
@@ -4310,16 +3835,9 @@ fn element_alignment(tag: &str, attrs: &[(String, String)], style: &str) -> Opti
     let mut align = None;
     let mut last_spread = false;
     let mut distribute = false;
-    for declaration in style.split(';') {
-        let Some((name, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let value = value
-            .trim()
-            .trim_end_matches("!important")
-            .trim()
-            .to_ascii_lowercase();
-        match name.trim().to_ascii_lowercase().as_str() {
+    for (name, value) in css_decls(style) {
+        let value = value.to_ascii_lowercase();
+        match name.to_ascii_lowercase().as_str() {
             "text-align" => align = css_alignment(&value).or(align),
             "text-align-last" => last_spread = value == "justify",
             "text-justify" => distribute = value.starts_with("distribute-all-lines"),
@@ -4372,30 +3890,23 @@ fn alignment_style(block: &Block) -> &'static str {
 }
 
 fn style_effects(style: &str, out: &mut Vec<Effect>) {
-    if style.is_empty() {
-        return;
-    }
-    for declaration in style.split(';') {
-        let Some((name, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let name = name.trim().to_ascii_lowercase();
-        let value = value.trim().to_ascii_lowercase();
-        match name.as_str() {
+    for (name, value) in css_decls(style) {
+        let value = value.to_ascii_lowercase();
+        match name.to_ascii_lowercase().as_str() {
             "font-weight" => match weight_is_bold(&value) {
                 Some(true) => out.push(Effect::Set(Mark::flag(builtin::BOLD))),
-                Some(false) => out.push(Effect::Clear(Simple::Bold)),
+                Some(false) => out.push(Effect::Clear(builtin::BOLD)),
                 None => {}
             },
             "font-style" => match value.as_str() {
                 "italic" | "oblique" => out.push(Effect::Set(Mark::flag(builtin::ITALIC))),
-                "normal" => out.push(Effect::Clear(Simple::Italic)),
+                "normal" => out.push(Effect::Clear(builtin::ITALIC)),
                 _ => {}
             },
             "text-decoration" | "text-decoration-line" => {
                 if value.contains("none") {
-                    out.push(Effect::Clear(Simple::Underline));
-                    out.push(Effect::Clear(Simple::Strikethrough));
+                    out.push(Effect::Clear(builtin::UNDERLINE));
+                    out.push(Effect::Clear(builtin::STRIKETHROUGH));
                 }
                 if value.contains("underline") {
                     out.push(Effect::Set(Mark::flag(builtin::UNDERLINE)));
@@ -4406,15 +3917,15 @@ fn style_effects(style: &str, out: &mut Vec<Effect>) {
             }
             "font-variant" | "font-variant-caps" => match value.as_str() {
                 "small-caps" => out.push(Effect::Set(Mark::flag(builtin::SMALL_CAPS))),
-                "normal" => out.push(Effect::Clear(Simple::SmallCaps)),
+                "normal" => out.push(Effect::Clear(builtin::SMALL_CAPS)),
                 _ => {}
             },
             "vertical-align" => match value.as_str() {
                 "super" => out.push(Effect::Set(Mark::flag(builtin::SUPERSCRIPT))),
                 "sub" => out.push(Effect::Set(Mark::flag(builtin::SUBSCRIPT))),
                 "baseline" => {
-                    out.push(Effect::Clear(Simple::Superscript));
-                    out.push(Effect::Clear(Simple::Subscript));
+                    out.push(Effect::Clear(builtin::SUPERSCRIPT));
+                    out.push(Effect::Clear(builtin::SUBSCRIPT));
                 }
                 _ => {}
             },
@@ -4472,15 +3983,15 @@ fn word_list_id(style: &str) -> String {
 }
 
 fn list_marker(attrs: &[(String, String)], style: &str) -> Option<ListMarker> {
-    let from_style = style.split(';').find_map(|declaration| {
-        let (name, value) = declaration.split_once(':')?;
-        let name = name.trim().to_ascii_lowercase();
-        if name != "list-style-type" && name != "list-style" {
-            return None;
-        }
-        value
-            .split_ascii_whitespace()
-            .find_map(|word| css_list_marker(&word.to_ascii_lowercase()))
+    let from_style = css_decls(style).find_map(|(name, value)| {
+        let listed = ["list-style-type", "list-style"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n));
+        listed.then(|| {
+            value
+                .split_ascii_whitespace()
+                .find_map(|word| css_list_marker(&word.to_ascii_lowercase()))
+        })?
     });
     from_style.or_else(|| {
         attr(attrs, "type").and_then(|kind| match kind.trim() {

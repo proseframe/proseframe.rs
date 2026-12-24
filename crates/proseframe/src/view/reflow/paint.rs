@@ -1,19 +1,19 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::view::extension::{Frame, Painter};
 use crate::view::inline::ExposedInline;
 use crate::view::layout::{BlockLayout, DecorationKind, Rect, RunDecoration};
 use crate::view::node::ExposedNode;
-use crate::view::paint::{self, Decorations, ExposedBlock, Faded, Hooks, PaintParts, Quad, Step};
-use crate::view::shaper::PaintGlyphs;
+use crate::view::paint::{self, Decorations, ExposedBlock, PaintParts, Quad, Step};
+use crate::view::seam::{Scene, Surface, SurfacePainter, run};
 use crate::view::theme::{Color, Theme};
 use crate::view::typography::Typography;
 
 use super::moment::{GlyphDraw, Moment};
 use super::motion::{BlockRole, Reflow};
 
-/// A run of glyphs drawn from one shaped line ([`Hooks::paint_glyphs`]).
+/// A run of glyphs drawn from one shaped line
+/// ([`crate::adapter::front_end::Glyphs::Moving`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlyphRun {
     /// The line: an index into [`Reflow::lines`].
@@ -25,8 +25,8 @@ pub struct GlyphRun {
 /// Steps painted together at one opacity ([`ReflowFrame::passes`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pass {
-    /// The opacity everything in it is painted at, through a painter that
-    /// fades ([`Faded`]) when below 1.
+    /// The opacity everything in it is painted at: what it draws is faded
+    /// when below 1.
     pub opacity: f32,
     /// What it paints: [`crate::adapter::front_end::paint::Step`]s whose `exposed`
     /// indices name [`ReflowFrame::blocks`].
@@ -35,9 +35,7 @@ pub struct Pass {
 
 /// One frame of a motion, ready to paint ([`frame`]): the blocks at their
 /// places, the steps that draw them, and the glyphs of the text that
-/// moves. A front end paints it with [`paint()`], through a painter whose
-/// exposed blocks are [`ReflowFrame::blocks`], instead of the frame's own
-/// steps.
+/// moves.
 #[derive(Debug)]
 pub struct ReflowFrame {
     /// The motion at this frame, which an extension reads while it
@@ -64,16 +62,12 @@ pub struct ReflowFrame {
     /// The page's exposed nodes ([`crate::extension::frame::Prepared::nodes`])
     /// where the motion has them now (`frame_with_nodes`): each one's top
     /// moves with its first block that takes room and its bottom with its
-    /// last, and it is as opaque as the most opaque of its blocks. What a
-    /// [`Step::Node`] in [`ReflowFrame::passes`] indexes, and where a front
-    /// end hosts a node's live element while text moves. Empty from
-    /// [`frame`].
+    /// last, and it is as opaque as the most opaque of its blocks.
     pub nodes: Vec<ExposedNode>,
     /// The gaps the presentation opens ([`crate::extension::frame::Prepared::gaps`])
     /// where the motion has them now: each one's top moves with the block
     /// above it and its bottom with the block below, so an indicator drawn
-    /// in one rides with the flow. Empty from [`frame`] and
-    /// `frame_with_nodes`.
+    /// in one rides with the flow.
     pub gaps: Vec<(usize, Rect)>,
 }
 
@@ -223,7 +217,7 @@ pub(crate) fn frame_presented(
     };
     let solid_inline: Vec<Rc<ExposedInline>> = (0..solid.len()).flat_map(inline_of).collect();
     let mut solid_steps = paint::steps_with_inline(
-        &exposed[..solid.len()],
+        (0, &exposed[..solid.len()]),
         &kept,
         &solid_inline,
         theme,
@@ -319,7 +313,7 @@ pub(crate) fn frame_presented(
         }
         let e = solid.len() + k;
         let own = paint::steps_with_inline(
-            &exposed[e..=e],
+            (e, &exposed[e..=e]),
             &Decorations::default(),
             &inline_of(e),
             theme,
@@ -327,7 +321,7 @@ pub(crate) fn frame_presented(
         );
         let mut steps: Vec<Step> = own
             .into_iter()
-            .filter_map(|s| renumbered(s, e))
+            .filter(|s| !matches!(s, Step::BeginLayer | Step::EndLayer | Step::Layer(_)))
             .filter(|s| !(in_pieces[e] && matches!(s, Step::Atom { .. })))
             .collect();
         let motion = &reflow.blocks[i];
@@ -439,251 +433,25 @@ fn rule_steps(rules: &[RunDecoration], origin: (f32, f32), theme: &Theme) -> Vec
         .collect()
 }
 
-fn renumbered(step: Step, at: usize) -> Option<Step> {
-    Some(match step {
-        Step::BeginLayer | Step::EndLayer | Step::Layer(_) | Step::Caret(_) | Step::Node { .. } => {
-            return None;
-        }
-        Step::Inline { node, over } => Step::Inline { node, over },
-        Step::Quad(q) => Step::Quad(q),
-        step @ Step::Polyline { .. } => step,
-        Step::BlockRenderer { bounds, .. } => Step::BlockRenderer {
-            exposed: at,
-            bounds,
-        },
-        Step::Marker { origin, .. } => Step::Marker {
-            exposed: at,
-            origin,
-        },
-        Step::Shadow { origin, shadow, .. } => Step::Shadow {
-            exposed: at,
-            origin,
-            shadow,
-        },
-        Step::Text { origin, .. } => Step::Text {
-            exposed: at,
-            origin,
-        },
-        Step::Atom {
-            offset,
-            bounds,
-            selected,
-            ..
-        } => Step::Atom {
-            exposed: at,
-            offset,
-            bounds,
-            selected,
-        },
-        Step::Fade { opacity, steps } => Step::Fade {
-            opacity,
-            steps: steps
-                .into_iter()
-                .filter_map(|step| renumbered(step, at))
-                .collect(),
-        },
-        Step::Clip { rect, steps } => Step::Clip {
-            rect,
-            steps: steps
-                .into_iter()
-                .filter_map(|step| renumbered(step, at))
-                .collect(),
-        },
-        Step::Ellipsis(ellipsis) => Step::Ellipsis(ellipsis),
-    })
-}
-
-/// Paint one frame of a motion: every pass in order, through `painter`
-/// (faded for a pass below full opacity), with the text of every block in
-/// pieces or fading drawn glyph by glyph through
-/// [`Hooks::paint_glyphs`].
-///
-/// `painter` must hand out [`ReflowFrame::blocks`] as its exposed blocks
-/// ([`Painter::exposed_blocks`]): the steps' indices name those.
-pub fn paint(frame: &ReflowFrame, painter: &mut dyn Painter, hooks: &mut dyn Hooks) {
-    let mut motion = MotionHooks {
-        inner: hooks,
-        frame,
-    };
-    let mut painter = MotionPainter {
-        inner: painter,
-        moment: &frame.moment,
-    };
+/// Paint one frame of a motion onto `surface`: every pass in order, faded
+/// for a pass below full opacity, with the text of every block in pieces
+/// or fading drawn glyph by glyph ([`crate::adapter::front_end::Glyphs::Moving`]),
+/// and every renderer and extension painting it told the moment
+/// ([`crate::extension::Canvas::reflow`]).
+pub fn paint(
+    frame: &ReflowFrame,
+    scene: Scene<'_>,
+    mut parts: PaintParts<'_>,
+    surface: &mut dyn Surface,
+) -> bool {
+    let mut painter = SurfacePainter::moving(surface, frame, scene);
     for pass in &frame.passes {
-        if pass.opacity >= 0.999 {
-            paint::run(&pass.steps, &mut painter, &mut motion);
+        let alpha = if pass.opacity >= 0.999 {
+            1.0
         } else {
-            let mut faded = Faded {
-                inner: &mut painter,
-                alpha: pass.opacity,
-            };
-            paint::run(&pass.steps, &mut faded, &mut motion);
-        }
-    }
-}
-
-struct MotionPainter<'p> {
-    inner: &'p mut dyn Painter,
-    moment: &'p Moment,
-}
-
-impl Painter for MotionPainter<'_> {
-    fn frame(&self) -> &Frame {
-        self.inner.frame()
-    }
-
-    fn origin(&self) -> (f32, f32) {
-        self.inner.origin()
-    }
-
-    fn exposed_blocks(&self) -> &[(usize, (f32, f32), Rc<BlockLayout>)] {
-        self.inner.exposed_blocks()
-    }
-
-    fn request_animation_frame(&mut self) {
-        self.inner.request_animation_frame();
-    }
-
-    fn fill_rect(&mut self, rect: Rect, radius: f32, color: Color) {
-        self.inner.fill_rect(rect, radius, color);
-    }
-
-    fn fill_bordered_rect(
-        &mut self,
-        rect: Rect,
-        radius: f32,
-        fill: Color,
-        border_width: f32,
-        border: Color,
-    ) {
-        self.inner
-            .fill_bordered_rect(rect, radius, fill, border_width, border);
-    }
-
-    fn measure_label(&self, text: &str, family: &str, size: f32) -> f32 {
-        self.inner.measure_label(text, family, size)
-    }
-
-    fn draw_label(&mut self, rect: Rect, text: &str, family: &str, size: f32, color: Color) {
-        self.inner.draw_label(rect, text, family, size, color);
-    }
-
-    fn stroke_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
-        self.inner.stroke_polyline(points, width, color);
-    }
-
-    fn backend(&mut self) -> &mut dyn std::any::Any {
-        self.inner.backend()
-    }
-
-    fn surface(&mut self) -> Option<&mut dyn crate::view::seam::Surface> {
-        self.inner.surface()
-    }
-
-    fn opacity(&self) -> f32 {
-        self.inner.opacity()
-    }
-
-    fn reflow(&self) -> Option<&Moment> {
-        Some(self.moment)
-    }
-}
-
-struct MotionHooks<'a> {
-    inner: &'a mut dyn Hooks,
-    frame: &'a ReflowFrame,
-}
-
-impl Hooks for MotionHooks<'_> {
-    /// The front end's layer, its body still painted as the motion is: a
-    /// layer may hand the body a painter of its own (GPUI's does), which
-    /// knows nothing of the motion, so the body gets it wrapped to answer
-    /// the moment ([`Painter::reflow`]), and these hooks around the front
-    /// end's. An extension painting in a layer reads
-    /// [`crate::extension::Canvas::reflow`] as one painting outside does.
-    fn layer(
-        &mut self,
-        painter: &mut dyn Painter,
-        body: &mut dyn FnMut(&mut dyn Painter, &mut dyn Hooks),
-    ) {
-        let frame = self.frame;
-        self.inner.layer(painter, &mut |painter, hooks| {
-            let mut painter = MotionPainter {
-                inner: painter,
-                moment: &frame.moment,
-            };
-            let mut hooks = MotionHooks {
-                inner: hooks,
-                frame,
-            };
-            body(&mut painter, &mut hooks);
-        });
-    }
-
-    fn parts(&mut self) -> PaintParts<'_> {
-        self.inner.parts()
-    }
-
-    fn marker(&mut self, exposed: usize, origin: (f32, f32), painter: &mut dyn Painter) {
-        self.inner.marker(exposed, origin, painter);
-    }
-
-    fn text(&mut self, exposed: usize, origin: (f32, f32), painter: &mut dyn Painter) {
-        let Some(Some(runs)) = self.frame.text.get(exposed) else {
-            self.inner.text(exposed, origin, painter);
-            return;
+            pass.opacity
         };
-        for run in &self.frame.runs[runs.clone()] {
-            let Some(line) = self.frame.reflow.lines.get(run.line) else {
-                continue;
-            };
-            self.inner
-                .paint_glyphs(line, &self.frame.glyphs[run.glyphs.clone()], painter);
-        }
+        painter.faded(alpha, |painter| run(&pass.steps, painter, &mut parts));
     }
-
-    fn text_shadow(
-        &mut self,
-        exposed: usize,
-        origin: (f32, f32),
-        shadow: &crate::view::paint::TextShadow,
-        painter: &mut dyn Painter,
-    ) {
-        if !matches!(self.frame.text.get(exposed), Some(Some(_))) {
-            self.inner.text_shadow(exposed, origin, shadow, painter);
-        }
-    }
-
-    fn block_renderer(&mut self, exposed: usize, bounds: Rect, painter: &mut dyn Painter) {
-        self.inner.block_renderer(exposed, bounds, painter);
-    }
-
-    fn atom(
-        &mut self,
-        exposed: usize,
-        offset: usize,
-        bounds: Rect,
-        selected: bool,
-        painter: &mut dyn Painter,
-    ) {
-        self.inner.atom(exposed, offset, bounds, selected, painter);
-    }
-
-    fn chip(
-        &mut self,
-        atom: &crate::view::extension::AtomInfo<'_>,
-        bounds: Rect,
-        painter: &mut dyn Painter,
-    ) {
-        self.inner.chip(atom, bounds, painter);
-    }
-
-    fn paint_glyphs(
-        &mut self,
-        line: &PaintGlyphs,
-        glyphs: &[GlyphDraw],
-        painter: &mut dyn Painter,
-    ) {
-        self.inner.paint_glyphs(line, glyphs, painter);
-    }
+    painter.asked_for_a_frame()
 }

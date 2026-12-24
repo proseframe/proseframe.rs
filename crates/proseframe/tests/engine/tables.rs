@@ -3,14 +3,13 @@
 //! whose own tests are ported in `reference_prosemirror_tables_*.rs`. A
 //! test here that names an original asserts more than its port does: the
 //! rejection's reason, what the command reports, the selection after it.
-use crate::engine::common::editors::editor;
+use crate::engine::common::editors::{editor, html_payload};
 use crate::engine::common::tables::{cell_pos, grid, with_table};
+use crate::harness::{each_ends_as, editor_at, named, press, shown};
 use proseframe::engine::{
     Applied, Command, Editor, Outcome, Platform, Rejection, Selection, SurfaceConfig,
 };
-use proseframe::model::AttrValue;
-use proseframe::model::TableId;
-use proseframe::model::testing;
+use proseframe::model::{AttrValue, MAX_TABLE_CELLS, TableId, testing};
 
 fn caret(ed: &mut Editor, id: &TableId, row: usize, col: usize) {
     let pos = cell_pos(ed, id, row, col);
@@ -43,584 +42,286 @@ fn type_text(ed: &mut Editor, text: &str) {
 fn applied(out: &Outcome) -> &Applied {
     match out {
         Outcome::Applied(a) => a,
-        Outcome::Rejected(r) => panic!("rejected: {r}"),
-        Outcome::Forward(c) => panic!("passed on: {c:?}"),
+        other => panic!("not applied: {other:?}"),
     }
 }
 
-#[test]
-fn insert_table_over_the_bound_is_refused_and_can_says_so() {
-    use proseframe::model::MAX_TABLE_CELLS;
-    let mut ed = editor();
-    let at_bound = Command::InsertTable {
-        rows: 2,
-        cols: MAX_TABLE_CELLS / 2,
-        header_row: true,
-    };
-    assert!(ed.can(&at_bound));
-    for (rows, cols) in [
-        (usize::MAX, 1),
-        (2, usize::MAX),
-        (MAX_TABLE_CELLS + 1, 1),
-        (2, MAX_TABLE_CELLS / 2 + 1),
-    ] {
-        let cmd = Command::InsertTable {
-            rows,
-            cols,
-            header_row: true,
-        };
-        assert!(!ed.can(&cmd), "{rows} x {cols}");
-        let out = ed.execute(cmd).unwrap();
-        assert!(
-            matches!(out.rejection(), Some(Rejection::TableEdit(_))),
-            "{rows} x {cols}: {out:?}"
-        );
-    }
-    assert!(ed.document().tables().is_empty());
+fn table_id(ed: &Editor) -> TableId {
+    ed.document().tables()[0].clone()
 }
 
+const TWO_BY_TWO: &str = r#"doc(table(tr(td(p("<a>")), cEmpty), tr(cEmpty, cEmpty)))"#;
+
 #[test]
-fn insert_table_leaves_the_caret_in_the_first_cell() {
+fn insert_table_cuts_the_paragraph_at_the_caret_replaces_a_selection_and_stays_in_its_item() {
+    each_ends_as(&[
+        (
+            r#"doc(p("hello<a> world"))"#,
+            "cmd:table",
+            r#"doc(p("hello"), table(tr(td(p("<a>")), cEmpty)), p(" world"))"#,
+        ),
+        (
+            r#"doc(p("hel<a>lo wo<b>rld"))"#,
+            "cmd:table",
+            r#"doc(p("hel"), table(tr(td(p("<a>")), cEmpty)), p("rld"))"#,
+        ),
+        (
+            r#"doc(ul(li(p("one<a>"), p("one b"))))"#,
+            "cmd:table",
+            r#"doc(ul(li(p("one"), table(tr(td(p("<a>")), cEmpty)), p("one b"))))"#,
+        ),
+        (
+            r#"doc(ul(li(p("one<a>"))))"#,
+            "cmd:table cmd:add-col-after cmd:add-row-after",
+            r#"doc(ul(li(p("one"), table(tr(td(p("<a>")), cEmpty, cEmpty), tr(cEmpty, cEmpty, cEmpty)))))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("<a>")), td(p("abcd"))), tr(cEmpty, cEmpty)))"#,
+            "cmd:table",
+            r#"doc(table(tr(td(p("<a>")), td(p("abcd"))), tr(cEmpty, cEmpty)))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("<anchor>")), cEmpty), tr(cEmpty, td(p("<head>")))))"#,
+            "cmd:table",
+            r#"doc(table(tr(td(p("<anchor>")), cEmpty), tr(cEmpty, td(p("<head>")))))"#,
+        ),
+    ]);
+
+    let mut ed = editor_at(r#"doc(ul(li(p("p"), ul(li(p("child"))))))"#);
+    press(&mut ed, "cmd:table");
+    assert_eq!(ed.document().validate(), vec![]);
+    assert!(ed.document().text().contains("child"));
+
     let (ed, id) = with_table(2, 3);
     assert_eq!(grid(&ed, &id), [". . .", ". . ."]);
     assert_eq!(ed.table_at_caret(), Some(id.clone()));
     assert_eq!(ed.selection().head(), cell_pos(&ed, &id, 0, 0));
 }
 
-fn shape(ed: &Editor) -> Vec<(String, Vec<String>, String, bool)> {
-    let doc = ed.document();
-    doc.blocks()
-        .map(|b| {
-            (
-                b.block.type_name.clone(),
-                b.block.parents.clone(),
-                doc.block_text(b.index).unwrap_or_default(),
-                b.block.is_cell(),
-            )
-        })
-        .collect()
-}
-
-fn insert_table(ed: &mut Editor) -> Outcome {
-    ed.execute(Command::InsertTable {
-        rows: 1,
-        cols: 2,
-        header_row: false,
-    })
-    .unwrap()
-}
-
 #[test]
-fn insert_table_cuts_the_paragraph_at_the_caret_and_replaces_a_selection() {
+fn insert_table_is_refused_over_the_bound_inside_a_table_and_on_a_surface_without_tables() {
     let mut ed = editor();
-    type_text(&mut ed, "hello world");
-    ed.execute(Command::MoveTo {
-        pos: 6,
-        extend: false,
-    })
-    .unwrap();
-    insert_table(&mut ed);
-    let blocks: Vec<(String, bool)> = shape(&ed).into_iter().map(|b| (b.2, b.3)).collect();
-    assert_eq!(
-        blocks,
-        [
-            ("hello".to_owned(), false),
-            (String::new(), true),
-            (String::new(), true),
-            (" world".to_owned(), false),
-        ]
-    );
-    assert!(ed.document().validate().is_empty());
-
-    let mut ed = editor();
-    type_text(&mut ed, "hello world");
-    ed.execute(Command::MoveTo {
-        pos: 4,
-        extend: false,
-    })
-    .unwrap();
-    ed.execute(Command::MoveTo {
-        pos: 9,
-        extend: true,
-    })
-    .unwrap();
-    insert_table(&mut ed);
-    let texts: Vec<String> = shape(&ed).into_iter().map(|b| b.2).collect();
-    assert_eq!(texts, ["hel", "", "", "rld"]);
-    assert!(ed.document().validate().is_empty());
-}
-
-#[test]
-fn insert_table_in_a_list_item_stays_in_the_item() {
-    use proseframe::model::{Block, builtin};
-    let mut doc = testing::fresh();
-    doc.insert(1, "one").unwrap();
-    doc.set_block_type(0, Block::new(builtin::BULLET_ITEM))
-        .unwrap();
-    doc.split_block(
-        doc.len(),
-        Block::new(builtin::PARAGRAPH).within(builtin::BULLET_ITEM),
-    )
-    .unwrap();
-    let end = doc.len();
-    doc.insert(end, "one b").unwrap();
-    let mut ed = Editor::with_document(doc, SurfaceConfig::rich_text_for(Platform::Mac));
-    ed.execute(Command::MoveTo {
-        pos: 4,
-        extend: false,
-    })
-    .unwrap();
-    insert_table(&mut ed);
-    assert!(ed.document().validate().is_empty(), "{:?}", shape(&ed));
-    let cells: Vec<Vec<String>> = shape(&ed)
-        .into_iter()
-        .filter(|b| b.3)
-        .map(|b| b.1)
-        .collect();
-    assert!(
-        cells
-            .iter()
-            .all(|chain| chain.first().map(String::as_str) == Some(builtin::BULLET_ITEM)),
-        "{cells:?}"
-    );
-
-    let mut ed = editor();
-    type_text(&mut ed, "p");
-    ed.execute(Command::ToggleList(builtin::BULLET_ITEM.into()))
-        .unwrap();
-    ed.execute(Command::SplitBlock).unwrap();
-    type_text(&mut ed, "child");
-    ed.execute(Command::IndentListItem).unwrap();
-    ed.execute(Command::MoveTo {
-        pos: 2,
-        extend: false,
-    })
-    .unwrap();
-    ed.execute(Command::DeleteBackward(
-        proseframe::engine::Granularity::Grapheme,
-    ))
-    .unwrap();
-    assert!(ed.document().validate().is_empty());
-    ed.execute(Command::MoveTo {
-        pos: 1,
-        extend: false,
-    })
-    .unwrap();
-    insert_table(&mut ed);
-    assert!(ed.document().validate().is_empty(), "{:?}", shape(&ed));
-    assert!(ed.document().text().contains("child"));
-}
-
-#[test]
-fn a_table_in_a_list_item_grows_its_cells_in_the_item() {
-    use proseframe::model::builtin;
-    let mut ed = editor();
-    type_text(&mut ed, "one");
-    ed.execute(Command::ToggleList(builtin::BULLET_ITEM.into()))
-        .unwrap();
-    let id = insert_table(&mut ed)
-        .table()
-        .expect("a table")
-        .table
-        .clone();
-    let in_the_item = |ed: &Editor, step: &str| {
-        assert!(
-            ed.document().validate().is_empty(),
-            "{step}: {:?}",
-            shape(ed)
-        );
-        for (_, chain, _, cell) in shape(ed) {
-            if cell {
-                assert_eq!(chain, [builtin::BULLET_ITEM, builtin::TABLE], "{step}");
-            }
-        }
+    let insert = |rows, cols| Command::InsertTable {
+        rows,
+        cols,
+        header_row: true,
     };
-    caret(&mut ed, &id, 0, 1);
-    ed.execute(Command::AddColumnAfter).unwrap();
-    in_the_item(&ed, "a column");
-    ed.execute(Command::AddRowAfter).unwrap();
-    in_the_item(&ed, "a row");
-    select(&mut ed, &id, 0, 0, 1, 1);
-    ed.execute(Command::MergeCells).unwrap();
-    ed.execute(Command::SplitCell).unwrap();
-    in_the_item(&ed, "a split");
-    caret(&mut ed, &id, 0, 0);
-    ed.execute(Command::SetCellAttr {
-        key: "colspan".into(),
-        value: AttrValue::Int(2),
-    })
-    .unwrap();
-    ed.execute(Command::SetCellAttr {
-        key: "colspan".into(),
-        value: AttrValue::Int(1),
-    })
-    .unwrap();
-    in_the_item(&ed, "a smaller span");
-    caret(&mut ed, &id, 0, 2);
-    ed.execute(Command::Paste(proseframe::engine::ClipboardPayload {
-        text: String::new(),
-        fragment: None,
-        html: Some("<table><tr><td>p</td><td>q</td></tr></table>".into()),
-    }))
-    .unwrap();
-    assert_eq!(ed.document().table(&id).expect("a table").width(), 4);
-    in_the_item(&ed, "a cell paste");
-}
-
-#[test]
-fn copied_cells_leave_the_list_item_their_table_is_in_behind() {
-    use proseframe::model::builtin;
-    let mut ed = editor();
-    type_text(&mut ed, "before");
-    ed.execute(Command::ToggleList(builtin::BULLET_ITEM.into()))
-        .unwrap();
-    let id = insert_table(&mut ed)
-        .table()
-        .expect("a table")
-        .table
-        .clone();
-    select(&mut ed, &id, 0, 0, 0, 0);
-    let copied = applied(&ed.execute(Command::Copy).unwrap())
-        .clipboard
-        .clone()
-        .expect("a clipboard");
-    let fragment = copied.fragment.as_ref().expect("a fragment");
-    for block in &fragment.blocks {
-        assert_eq!(block.block.parents, [builtin::TABLE]);
+    assert!(ed.can(&insert(2, MAX_TABLE_CELLS / 2)));
+    for (rows, cols) in [
+        (usize::MAX, 1),
+        (2, usize::MAX),
+        (MAX_TABLE_CELLS + 1, 1),
+        (2, MAX_TABLE_CELLS / 2 + 1),
+    ] {
+        assert!(!ed.can(&insert(rows, cols)), "{rows} x {cols}");
+        let out = ed.execute(insert(rows, cols)).unwrap();
+        assert!(matches!(out.rejection(), Some(Rejection::TableEdit(_))));
     }
-    assert!(!copied.html.as_deref().unwrap_or_default().contains("<li"));
-    ed.execute(Command::MoveTo {
-        pos: 1,
-        extend: false,
-    })
-    .unwrap();
-    ed.execute(Command::Paste(copied)).unwrap();
-    assert!(ed.document().validate().is_empty(), "{:?}", shape(&ed));
-    assert_eq!(ed.document().tables().len(), 2);
-}
+    assert!(ed.document().tables().is_empty());
 
-#[test]
-fn a_copy_from_an_item_into_its_table_pastes_without_the_item() {
-    use proseframe::model::builtin;
-    let mut ed = editor();
-    type_text(&mut ed, "xy");
-    ed.execute(Command::SplitBlock).unwrap();
-    type_text(&mut ed, "one");
-    ed.execute(Command::ToggleList(builtin::BULLET_ITEM.into()))
-        .unwrap();
-    let id = insert_table(&mut ed)
-        .table()
-        .expect("a table")
-        .table
-        .clone();
-    type_text(&mut ed, "ab");
-    let into_cell = cell_pos(&ed, &id, 0, 0) + 1;
-    ed.execute(Command::MoveTo {
-        pos: 5,
-        extend: false,
-    })
-    .unwrap();
-    ed.execute(Command::MoveTo {
-        pos: into_cell,
-        extend: true,
-    })
-    .unwrap();
-    let copied = applied(&ed.execute(Command::Copy).unwrap())
-        .clipboard
-        .clone()
-        .expect("a clipboard");
-    ed.execute(Command::MoveTo {
-        pos: 2,
-        extend: false,
-    })
-    .unwrap();
-    ed.execute(Command::Paste(copied)).unwrap();
-    assert!(ed.document().validate().is_empty(), "{:?}", shape(&ed));
-    let blocks: Vec<(Vec<String>, String)> = shape(&ed)
-        .into_iter()
-        .take(3)
-        .map(|(_, chain, text, _)| (chain, text))
-        .collect();
-    assert_eq!(
-        blocks,
-        [
-            (vec![], "xne".to_owned()),
-            (vec![builtin::TABLE.to_owned()], "a".to_owned()),
-            (vec![], "y".to_owned()),
-        ]
-    );
-}
+    let mut ed = editor_at(r#"doc(table(tr(cEmpty, td(p("ab<a>cd"))), tr(cEmpty, cEmpty)))"#);
+    assert!(!ed.can(&insert(1, 1)));
+    let out = ed.execute(insert(1, 1)).unwrap();
+    assert!(matches!(out.rejection(), Some(Rejection::TableEdit(_))));
 
-#[test]
-fn insert_table_inside_a_table_is_refused() {
-    let (mut ed, id) = with_table(2, 2);
-    caret(&mut ed, &id, 0, 1);
-    type_text(&mut ed, "abcd");
-    let before = shape(&ed);
-    for at in [None, Some(2)] {
-        if let Some(back) = at {
-            let pos = cell_pos(&ed, &id, 0, 1) + back;
-            ed.execute(Command::MoveTo { pos, extend: false }).unwrap();
-        } else {
-            caret(&mut ed, &id, 1, 0);
-        }
-        let cmd = Command::InsertTable {
-            rows: 1,
-            cols: 1,
-            header_row: false,
-        };
-        assert!(!ed.can(&cmd));
-        let out = ed.execute(cmd).unwrap();
-        assert!(
-            matches!(out.rejection(), Some(Rejection::TableEdit(_))),
-            "{out:?}"
-        );
-    }
-    select(&mut ed, &id, 0, 0, 1, 1);
-    let out = insert_table(&mut ed);
-    assert!(
-        matches!(out.rejection(), Some(Rejection::TableEdit(_))),
-        "{out:?}"
-    );
-    assert_eq!(shape(&ed), before);
-    assert!(ed.document().validate().is_empty());
-}
-
-#[test]
-fn a_surface_without_tables_refuses_every_table_command() {
     let mut ed = Editor::with_document(
         testing::fresh(),
         SurfaceConfig::rich_text_for(Platform::Mac).tables(false),
     );
-    let out = ed
-        .execute(Command::InsertTable {
-            rows: 2,
-            cols: 2,
-            header_row: false,
-        })
-        .unwrap();
-    assert_eq!(out.rejection(), Some(&Rejection::TablesDisabled));
+    assert_eq!(
+        ed.execute(insert(2, 2)).unwrap().rejection(),
+        Some(&Rejection::TablesDisabled)
+    );
 }
 
 #[test]
-fn a_table_command_outside_a_table_is_refused() {
-    let mut ed = editor();
-    type_text(&mut ed, "foo");
-    for cmd in [
-        Command::AddColumnAfter,
-        Command::AddRowAfter,
-        Command::DeleteRow,
-        Command::DeleteColumn,
-        Command::DeleteTable,
-        Command::SplitCell,
-        Command::GoToNextCell,
-        Command::ToggleHeaderRow,
+fn a_table_command_is_refused_outside_a_table_or_where_it_has_nothing_to_do() {
+    let mut ed = editor_at(r#"doc(p("foo<a>"))"#);
+    for name in [
+        "add-col-after",
+        "add-row-after",
+        "delete-row",
+        "delete-col",
+        "delete-table",
+        "split-cell",
+        "next-cell",
+        "header-row",
     ] {
         assert_eq!(
-            ed.execute(cmd.clone()).unwrap().rejection(),
+            ed.execute(named(name)).unwrap().rejection(),
             Some(&Rejection::NotInTable),
-            "{cmd:?}"
+            "{name}"
         );
     }
-    assert_eq!(
-        ed.execute(Command::MergeCells).unwrap().rejection(),
-        Some(&Rejection::NoCellSelection)
-    );
-}
-
-#[test]
-fn a_caret_stays_in_its_cell_through_a_row_or_column_insert() {
-    for cmd in [
-        Command::AddColumnBefore,
-        Command::AddColumnAfter,
-        Command::AddRowBefore,
-        Command::AddRowAfter,
+    for (start, name, why) in [
+        (r#"doc(p("foo<a>"))"#, "merge", Rejection::NoCellSelection),
+        (TWO_BY_TWO, "merge", Rejection::NoCellSelection),
+        (
+            r#"doc(table(tr(td(p("<anchor>")), cEmpty), tr(cEmpty, cEmpty)))"#,
+            "merge",
+            Rejection::NoCellSelection,
+        ),
+        (TWO_BY_TWO, "lift", Rejection::NothingToLift),
     ] {
-        let (mut ed, id) = with_table(2, 2);
-        caret(&mut ed, &id, 1, 0);
-        type_text(&mut ed, "ab");
-        let cell = ed
-            .document()
-            .table(&id)
-            .unwrap()
-            .cell_at(1, 0)
-            .unwrap()
-            .cell
-            .clone();
-        ed.execute(cmd.clone()).unwrap();
-        let doc = ed.document();
-        let index = doc.table(&id).unwrap().cell(&cell).unwrap().blocks[0];
-        let end = doc.block(index).unwrap().range.end;
-        assert_eq!(ed.selection(), Selection::caret(end), "{cmd:?}");
-        type_text(&mut ed, "c");
-        let doc = ed.document();
-        assert_eq!(doc.block_text(index).as_deref(), Some("abc"), "{cmd:?}");
+        let mut ed = editor_at(start);
+        assert_eq!(ed.execute(named(name)).unwrap().rejection(), Some(&why));
     }
-}
-
-#[test]
-fn delete_column_refuses_to_take_every_column() {
-    let (mut ed, id) = with_table(2, 2);
-    select(&mut ed, &id, 0, 0, 1, 1);
-    let out = ed.execute(Command::DeleteColumn).unwrap();
+    let mut ed =
+        editor_at(r#"doc(table(tr(td(p("<anchor>")), cEmpty), tr(cEmpty, td(p("<head>")))))"#);
+    let out = ed.execute(named("delete-col")).unwrap();
     assert!(matches!(out.rejection(), Some(Rejection::TableEdit(_))));
-    assert_eq!(ed.document().table(&id).unwrap().width(), 2);
+    assert_eq!(ed.document().table(&table_id(&ed)).unwrap().width(), 2);
 }
 
 #[test]
-fn merge_needs_more_than_one_cell() {
-    let (mut ed, id) = with_table(2, 2);
-    select(&mut ed, &id, 0, 0, 0, 0);
-    assert_eq!(
-        ed.execute(Command::MergeCells).unwrap().rejection(),
-        Some(&Rejection::NoCellSelection)
+fn keys_and_commands_in_a_cell_stay_in_that_cell() {
+    let ab = r#"doc(table(tr(cEmpty, cEmpty), tr(td(p("ab<a>")), cEmpty)))"#;
+    each_ends_as(&[
+        (
+            ab,
+            "cmd:add-col-before type:c",
+            r#"doc(table(tr(cEmpty, cEmpty, cEmpty), tr(cEmpty, td(p("abc<a>")), cEmpty)))"#,
+        ),
+        (
+            ab,
+            "cmd:add-col-after type:c",
+            r#"doc(table(tr(cEmpty, cEmpty, cEmpty), tr(td(p("abc<a>")), cEmpty, cEmpty)))"#,
+        ),
+        (
+            ab,
+            "cmd:add-row-before type:c",
+            r#"doc(table(tr(cEmpty, cEmpty), tr(cEmpty, cEmpty), tr(td(p("abc<a>")), cEmpty)))"#,
+        ),
+        (
+            ab,
+            "cmd:add-row-after type:c",
+            r#"doc(table(tr(cEmpty, cEmpty), tr(td(p("abc<a>")), cEmpty), tr(cEmpty, cEmpty)))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("left")), td(p("<a>right")))))"#,
+            "backspace",
+            r#"doc(table(tr(td(p("left")), td(p("<a>right")))))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("left<a>")), td(p("right")))))"#,
+            "delete",
+            r#"doc(table(tr(td(p("left<a>")), td(p("right")))))"#,
+        ),
+        (
+            r#"doc(p("above"), table(tr(td(p("<a>")))))"#,
+            "backspace",
+            r#"doc(p("above"), table(tr(td(p("<a>")))))"#,
+        ),
+        (
+            r#"doc(table(tr(td({colspan: 2}, p("one<a>")))))"#,
+            "enter type:two",
+            r#"doc(table(tr(td({colspan: 2}, p("one"), p("two<a>")))))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("<a>")), cEmpty)))"#,
+            "# # space type:Head",
+            r#"doc(table(tr(td(h2("Head<a>")), cEmpty)))"#,
+        ),
+        (
+            r#"doc(table(tr(cEmpty, td(p("<a>")))))"#,
+            "cmd:bullets",
+            r#"doc(table(tr(cEmpty, td(ul(li(p("<a>")))))))"#,
+        ),
+        (
+            r#"doc(table(tr(td({rowspan: 2}, p("a"), p("<a>c")), td(p("b"))), tr(td(p("d")))))"#,
+            "backspace",
+            r#"doc(table(tr(td({rowspan: 2}, p("a<a>c")), td(p("b"))), tr(td(p("d")))))"#,
+        ),
+        (
+            r#"doc(table(tr(td({rowspan: 2}, p("a<a>"), p("c")), td(p("b"))), tr(td(p("d")))))"#,
+            "right",
+            r#"doc(table(tr(td({rowspan: 2}, p("a"), p("<a>c")), td(p("b"))), tr(td(p("d")))))"#,
+        ),
+        (
+            TWO_BY_TWO,
+            "tab",
+            r#"doc(table(tr(cEmpty, td(p("<a>"))), tr(cEmpty, cEmpty)))"#,
+        ),
+        (
+            TWO_BY_TWO,
+            "tab tab",
+            r#"doc(table(tr(cEmpty, cEmpty), tr(td(p("<a>")), cEmpty)))"#,
+        ),
+        (
+            TWO_BY_TWO,
+            "tab tab shift-tab",
+            r#"doc(table(tr(cEmpty, td(p("<a>"))), tr(cEmpty, cEmpty)))"#,
+        ),
+        (
+            r#"doc(ul(li(p("one")), li(p("two<a>"))))"#,
+            "tab",
+            r#"doc(ul(li(p("one"), ul(li(p("two<a>"))))))"#,
+        ),
+    ]);
+    let mut ed = editor_at(r#"doc(table(tr(cEmpty, cEmpty), tr(cEmpty, td(p("<a>")))))"#);
+    assert!(
+        press(&mut ed, "tab").len() == 1,
+        "tab from the last cell is refused"
     );
-    caret(&mut ed, &id, 0, 0);
-    assert_eq!(
-        ed.execute(Command::MergeCells).unwrap().rejection(),
-        Some(&Rejection::NoCellSelection)
-    );
+    let mut ed = editor_at(r#"doc(table(tr(td({colspan: 2}, p("one<a>")))))"#);
+    press(&mut ed, "enter");
+    let map = ed.document().table(&table_id(&ed)).unwrap();
+    let second = ed
+        .document()
+        .block(map.cell_at(0, 0).unwrap().blocks[1])
+        .unwrap();
+    assert_eq!(second.block.attr(proseframe::model::COLSPAN_ATTR), None);
 }
 
 #[test]
-fn merge_keeps_the_text_of_every_cell_that_had_some() {
+fn merge_keeps_the_text_of_every_cell_and_the_role_of_the_top_left_one() {
+    each_ends_as(&[
+        (
+            r#"doc(table(tr(td(p("<anchor>one")), cEmpty, cEmpty), tr(cEmpty, td(p("two<head>")), cEmpty)))"#,
+            "cmd:merge",
+            r#"doc(table(tr(td({colspan: 2, rowspan: 2}, p("one<anchor>"), p("two")), cEmpty), tr(cEmpty)))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("<anchor>")), td(p("x<head>")))))"#,
+            "cmd:merge",
+            r#"doc(table(tr(td({colspan: 2}, p("x<anchor>")))))"#,
+        ),
+        (
+            r#"doc(table(tr(th(p("<anchor>"))), tr(td(p("body<head>")))))"#,
+            "cmd:merge",
+            r#"doc(table(tr(th({rowspan: 2}, p("body<anchor>"))), tr()))"#,
+        ),
+        (
+            r#"doc(table(tr(td(p("<anchor>"))), tr(th(p("head<head>")))))"#,
+            "cmd:merge",
+            r#"doc(table(tr(td({rowspan: 2}, p("head<anchor>"))), tr()))"#,
+        ),
+    ]);
     let (mut ed, id) = with_table(2, 3);
-    caret(&mut ed, &id, 0, 0);
     type_text(&mut ed, "one");
-    caret(&mut ed, &id, 1, 1);
-    type_text(&mut ed, "two");
     select(&mut ed, &id, 0, 0, 1, 1);
     let out = ed.execute(Command::MergeCells).unwrap();
-    assert_eq!(grid(&ed, &id), ["one/two - .", "^ ^ ."]);
     let change = out.table().expect("a table");
-    assert_eq!(change.table, id);
-    assert_eq!(change.cells.len(), 4, "every merged cell is reported");
+    assert_eq!((&change.table, change.cells.len()), (&id, 4));
     assert!(matches!(ed.selection(), Selection::Cells(_)));
 }
 
-fn merged_left_column() -> (Editor, TableId) {
-    let (mut ed, id) = with_table(2, 2);
-    for (row, col, text) in [(0, 0, "a"), (0, 1, "b"), (1, 0, "c"), (1, 1, "d")] {
-        caret(&mut ed, &id, row, col);
-        type_text(&mut ed, text);
-    }
-    select(&mut ed, &id, 0, 0, 1, 0);
-    applied(&ed.execute(Command::MergeCells).unwrap());
-    assert_eq!(grid(&ed, &id), ["a/c b", "^ d"]);
-    (ed, id)
-}
-
 #[test]
-fn backspace_at_the_start_of_a_merged_cells_second_paragraph_joins_them() {
-    let (mut ed, id) = merged_left_column();
-    let second = {
-        let doc = ed.document();
-        let index = doc.table(&id).unwrap().cell_at(0, 0).unwrap().blocks[1];
-        doc.block(index).unwrap().range.start + 1
-    };
-    ed.execute(Command::MoveTo {
-        pos: second,
-        extend: false,
-    })
-    .unwrap();
-    applied(
-        &ed.execute(Command::DeleteBackward(
-            proseframe::engine::Granularity::Grapheme,
-        ))
-        .unwrap(),
-    );
-    assert_eq!(grid(&ed, &id), ["ac b", "^ d"]);
-    assert!(ed.document().validate().is_empty());
-}
-
-#[test]
-fn right_at_the_end_of_a_merged_cells_first_paragraph_goes_to_its_second() {
-    let (mut ed, id) = merged_left_column();
-    let (end_of_a, start_of_c) = {
-        let doc = ed.document();
-        let blocks = doc
-            .table(&id)
-            .unwrap()
-            .cell_at(0, 0)
-            .unwrap()
-            .blocks
-            .clone();
+fn header_roles_and_cell_attributes_change_only_where_they_fit() {
+    each_ends_as(&[
         (
-            doc.block(blocks[0]).unwrap().range.end,
-            doc.block(blocks[1]).unwrap().range.start + 1,
-        )
-    };
-    ed.execute(Command::MoveTo {
-        pos: end_of_a,
-        extend: false,
-    })
-    .unwrap();
-    ed.execute(Command::MoveBy {
-        unit: proseframe::engine::MoveUnit::Grapheme,
-        direction: proseframe::engine::Direction::Forward,
-        extend: false,
-    })
-    .unwrap();
-    assert_eq!(ed.selection().head(), start_of_c);
-}
-
-#[test]
-fn merge_drops_an_empty_top_left_cell_that_opens_the_document() {
+            TWO_BY_TWO,
+            "cmd:header-row",
+            r#"doc(table(tr(th(p("<a>")), hEmpty), tr(cEmpty, cEmpty)))"#,
+        ),
+        (TWO_BY_TWO, "cmd:header-row cmd:header-row", TWO_BY_TWO),
+        (
+            TWO_BY_TWO,
+            "cmd:header-cell cmd:header-row",
+            r#"doc(table(tr(th(p("<a>")), hEmpty), tr(cEmpty, cEmpty)))"#,
+        ),
+    ]);
     let (mut ed, id) = with_table(1, 2);
-    let first = ed
-        .document()
-        .table(&id)
-        .unwrap()
-        .cell_at(0, 0)
-        .unwrap()
-        .blocks[0];
-    assert_eq!(first, 0, "the table opens the document");
-    caret(&mut ed, &id, 0, 1);
-    type_text(&mut ed, "x");
-    select(&mut ed, &id, 0, 0, 0, 1);
-    applied(&ed.execute(Command::MergeCells).unwrap());
-    assert_eq!(grid(&ed, &id), ["x -"]);
-    assert!(
-        ed.document().validate().is_empty(),
-        "{:?}",
-        ed.document().validate()
-    );
-}
-
-#[test]
-fn merge_keeps_the_role_of_the_top_left_cell() {
-    for (header_top, want) in [(true, "#body"), (false, "head")] {
-        let (mut ed, id) = with_table(2, 1);
-        caret(&mut ed, &id, if header_top { 0 } else { 1 }, 0);
-        ed.execute(Command::ToggleHeaderCell).unwrap();
-        caret(&mut ed, &id, 1, 0);
-        type_text(&mut ed, if header_top { "body" } else { "head" });
-        select(&mut ed, &id, 0, 0, 1, 0);
-        applied(&ed.execute(Command::MergeCells).unwrap());
-        assert_eq!(grid(&ed, &id), [want, "^"], "header on top: {header_top}");
-        assert!(ed.document().validate().is_empty());
-    }
-}
-
-#[test]
-fn toggle_header_row_decides_by_the_whole_first_row() {
-    let (mut ed, id) = with_table(2, 2);
-    caret(&mut ed, &id, 0, 0);
-    ed.execute(Command::ToggleHeaderRow).unwrap();
-    assert_eq!(grid(&ed, &id), ["#. #.", ". ."]);
-    ed.execute(Command::ToggleHeaderRow).unwrap();
-    assert_eq!(grid(&ed, &id), [". .", ". ."]);
-    caret(&mut ed, &id, 0, 0);
-    ed.execute(Command::ToggleHeaderCell).unwrap();
-    assert_eq!(grid(&ed, &id), ["#. .", ". ."]);
-    ed.execute(Command::ToggleHeaderRow).unwrap();
-    assert_eq!(grid(&ed, &id), ["#. #.", ". ."]);
-}
-
-#[test]
-fn set_cell_attr_refuses_an_identity_and_a_span_that_does_not_fit() {
-    let (mut ed, id) = with_table(1, 2);
-    caret(&mut ed, &id, 0, 0);
     type_text(&mut ed, "kept");
     for (key, value) in [
         ("col", AttrValue::Str("nowhere".into())),
@@ -636,19 +337,12 @@ fn set_cell_attr_refuses_an_identity_and_a_span_that_does_not_fit() {
         let out = ed.execute(cmd).unwrap();
         assert!(
             matches!(out.rejection(), Some(Rejection::TableEdit(_))),
-            "{key}: {out:?}"
+            "{key}"
         );
     }
-    assert!(
-        ed.document().validate().is_empty(),
-        "{:?}",
-        ed.document().validate()
-    );
+    assert_eq!(ed.document().validate(), vec![]);
     assert_eq!(grid(&ed, &id), ["kept ."]);
-}
 
-#[test]
-fn set_cell_attr_leaves_a_spanning_cell_that_reaches_in_from_outside() {
     let (mut ed, id) = with_table(3, 3);
     fill(&mut ed, &id);
     select(&mut ed, &id, 1, 0, 1, 1);
@@ -660,271 +354,180 @@ fn set_cell_attr_leaves_a_spanning_cell_that_reaches_in_from_outside() {
             value: AttrValue::Bool(true),
         })
         .unwrap();
-    let touched = out.table().expect("a table change").cells.len();
-    assert_eq!(touched, 3, "the three cells whose corner is inside");
+    assert_eq!(out.table().unwrap().cells.len(), 3);
     assert_eq!(grid(&ed, &id), ["x #x #x", "x/x - #x", "x x x"]);
 }
 
 #[test]
-fn tab_walks_the_cells_and_shift_tab_walks_back() {
-    let (mut ed, id) = with_table(2, 2);
-    caret(&mut ed, &id, 0, 0);
-    let tab = proseframe::engine::Keystroke::parse("tab").unwrap();
-    let shift_tab = proseframe::engine::Keystroke::parse("shift-tab").unwrap();
-    ed.handle_key(&tab).unwrap();
-    assert_eq!(ed.selection().head(), cell_pos(&ed, &id, 0, 1));
-    ed.handle_key(&tab).unwrap();
-    assert_eq!(ed.selection().head(), cell_pos(&ed, &id, 1, 0));
-    ed.handle_key(&shift_tab).unwrap();
-    assert_eq!(ed.selection().head(), cell_pos(&ed, &id, 0, 1));
-    caret(&mut ed, &id, 1, 1);
-    assert!(ed.handle_key(&tab).unwrap().rejection().is_some());
-}
-
-#[test]
-fn tab_outside_a_table_still_indents_a_list_item() {
-    let mut ed = editor();
-    ed.execute(Command::ToggleList("unordered-list-item".into()))
-        .unwrap();
-    type_text(&mut ed, "one");
-    ed.execute(Command::SplitBlock).unwrap();
-    type_text(&mut ed, "two");
-    let tab = proseframe::engine::Keystroke::parse("tab").unwrap();
-    assert!(ed.handle_key(&tab).unwrap().is_applied());
-    let block = ed.document().block(1).unwrap().block;
-    assert_eq!(block.parents.len(), 1);
-}
-
-#[test]
-fn a_delete_never_joins_two_cells() {
-    let (mut ed, id) = with_table(1, 2);
-    caret(&mut ed, &id, 0, 0);
-    type_text(&mut ed, "left");
+fn a_table_in_a_list_item_keeps_its_cells_in_the_item_and_its_copies_leave_it() {
+    let mut ed = editor_at(r#"doc(ul(li(p("one<a>"))))"#);
+    press(&mut ed, "cmd:table");
+    let id = table_id(&ed);
+    let in_the_item = |ed: &Editor, step: &str| {
+        assert_eq!(ed.document().validate(), vec![], "{step}");
+        for b in ed.document().blocks().filter(|b| b.block.is_cell()) {
+            assert_eq!(
+                b.block.parents,
+                [
+                    proseframe::model::builtin::BULLET_ITEM,
+                    proseframe::model::builtin::TABLE
+                ],
+                "{step}"
+            );
+        }
+    };
     caret(&mut ed, &id, 0, 1);
-    type_text(&mut ed, "right");
-    let before = ed.document().block_count();
-
-    let pos = cell_pos(&ed, &id, 0, 1);
-    ed.execute(Command::MoveTo { pos, extend: false }).unwrap();
-    ed.execute(Command::DeleteBackward(
-        proseframe::engine::Granularity::Grapheme,
-    ))
+    press(&mut ed, "cmd:add-col-after cmd:add-row-after");
+    in_the_item(&ed, "a column and a row");
+    select(&mut ed, &id, 0, 0, 1, 1);
+    press(&mut ed, "cmd:merge cmd:split-cell");
+    in_the_item(&ed, "a split");
+    caret(&mut ed, &id, 0, 0);
+    for span in [2, 1] {
+        ed.execute(Command::SetCellAttr {
+            key: "colspan".into(),
+            value: AttrValue::Int(span),
+        })
+        .unwrap();
+    }
+    in_the_item(&ed, "a smaller span");
+    caret(&mut ed, &id, 0, 2);
+    ed.execute(Command::Paste(html_payload(
+        "<table><tr><td>p</td><td>q</td></tr></table>",
+    )))
     .unwrap();
-    assert_eq!(grid(&ed, &id), ["left right"]);
-    assert_eq!(ed.document().block_count(), before);
+    assert_eq!(ed.document().table(&id).unwrap().width(), 4);
+    in_the_item(&ed, "a cell paste");
 
-    let end = ed
-        .document()
-        .block(
-            ed.document()
-                .table(&id)
-                .unwrap()
-                .cell_at(0, 0)
-                .unwrap()
-                .blocks[0],
-        )
-        .unwrap()
-        .range
-        .end;
+    let mut ed = editor_at(r#"doc(ul(li(p("before"), table(tr(td(p("<anchor>")), cEmpty)))))"#);
+    let copied = applied(&ed.execute(Command::Copy).unwrap())
+        .clipboard
+        .clone()
+        .unwrap();
+    for block in &copied.fragment.as_ref().unwrap().blocks {
+        assert_eq!(block.block.parents, [proseframe::model::builtin::TABLE]);
+    }
+    assert!(!copied.html.as_deref().unwrap_or_default().contains("<li"));
     ed.execute(Command::MoveTo {
-        pos: end,
+        pos: 1,
         extend: false,
     })
     .unwrap();
-    ed.execute(Command::DeleteForward(
-        proseframe::engine::Granularity::Grapheme,
-    ))
-    .unwrap();
-    assert_eq!(grid(&ed, &id), ["left right"]);
-    assert_eq!(ed.document().block_count(), before);
-}
+    ed.execute(Command::Paste(copied)).unwrap();
+    assert_eq!(ed.document().validate(), vec![]);
+    assert_eq!(ed.document().tables().len(), 2);
 
-#[test]
-fn a_delete_never_joins_a_cell_with_a_block_outside_the_table() {
-    let mut ed = editor();
-    type_text(&mut ed, "above");
-    let out = ed
-        .execute(Command::InsertTable {
-            rows: 1,
-            cols: 1,
-            header_row: false,
-        })
+    let mut ed = editor_at(r#"doc(p("xy"), ul(li(p("one"), table(tr(td(p("ab")), cEmpty)))))"#);
+    let id = table_id(&ed);
+    let into_cell = cell_pos(&ed, &id, 0, 0) + 1;
+    ed.execute(Command::MoveTo {
+        pos: 5,
+        extend: false,
+    })
+    .unwrap();
+    ed.execute(Command::MoveTo {
+        pos: into_cell,
+        extend: true,
+    })
+    .unwrap();
+    let copied = applied(&ed.execute(Command::Copy).unwrap())
+        .clipboard
+        .clone()
         .unwrap();
-    let id = out.table().unwrap().table.clone();
-    let before = ed.document().block_count();
-    let pos = cell_pos(&ed, &id, 0, 0);
-    ed.execute(Command::MoveTo { pos, extend: false }).unwrap();
-    ed.execute(Command::DeleteBackward(
-        proseframe::engine::Granularity::Grapheme,
-    ))
+    ed.execute(Command::MoveTo {
+        pos: 2,
+        extend: false,
+    })
     .unwrap();
-    assert_eq!(ed.document().block_count(), before);
-    assert_eq!(ed.document().block_text(0).unwrap(), "above");
-}
-
-#[test]
-fn enter_inside_a_cell_makes_a_second_block_of_that_cell() {
-    let (mut ed, id) = with_table(1, 2);
-    select(&mut ed, &id, 0, 0, 0, 1);
-    ed.execute(Command::MergeCells).unwrap();
-    caret(&mut ed, &id, 0, 0);
-    type_text(&mut ed, "one");
-    ed.execute(Command::SplitBlock).unwrap();
-    type_text(&mut ed, "two");
-    assert_eq!(grid(&ed, &id), ["one/two -"]);
-    let map = ed.document().table(&id).unwrap();
-    let cell = map.cell_at(0, 0).unwrap();
-    assert_eq!(cell.blocks.len(), 2);
-    assert_eq!(cell.colspan(), 2);
-    let second = ed.document().block(cell.blocks[1]).unwrap().block;
-    assert_eq!(second.attr(proseframe::model::COLSPAN_ATTR), None);
-}
-
-#[test]
-fn block_rules_and_list_toggles_work_inside_a_cell() {
-    let (mut ed, id) = with_table(1, 2);
-    caret(&mut ed, &id, 0, 0);
-    for c in "## Head".chars() {
-        let key = if c == ' ' {
-            "space".to_owned()
-        } else {
-            c.to_string()
-        };
-        ed.handle_key(&proseframe::engine::Keystroke::parse(&key).unwrap())
-            .unwrap();
-    }
-    let index = ed
-        .document()
-        .table(&id)
-        .unwrap()
-        .cell_at(0, 0)
-        .unwrap()
-        .blocks[0];
-    let block = ed.document().block(index).unwrap().block;
-    assert_eq!(block.type_name, proseframe::model::builtin::HEADING);
-    assert_eq!(
-        block.parents,
-        vec![proseframe::model::builtin::TABLE.to_owned()]
+    ed.execute(Command::Paste(copied)).unwrap();
+    assert_eq!(ed.document().validate(), vec![]);
+    assert!(
+        shown(&ed).starts_with(r#"doc(p("xne"), table(tr(td(p("a")))), p("<a>y")"#),
+        "{}",
+        shown(&ed)
     );
-    assert!(block.is_cell(), "it is still the cell it was");
-
-    caret(&mut ed, &id, 0, 1);
-    ed.execute(Command::ToggleList("unordered-list-item".into()))
-        .unwrap();
-    let index = ed
-        .document()
-        .table(&id)
-        .unwrap()
-        .cell_at(0, 1)
-        .unwrap()
-        .blocks[0];
-    let block = ed.document().block(index).unwrap().block;
-    assert_eq!(block.type_name, "unordered-list-item");
-    assert!(block.is_cell());
 }
 
 #[test]
-fn a_cell_cannot_be_lifted_out_of_its_table() {
-    let (mut ed, id) = with_table(1, 1);
-    caret(&mut ed, &id, 0, 0);
-    let out = ed.execute(Command::Lift).unwrap();
-    assert_eq!(out.rejection(), Some(&Rejection::NothingToLift));
-    assert_eq!(ed.document().table(&id).unwrap().grid_cells().len(), 1);
-}
-
-#[test]
-fn a_cell_selection_is_its_own_kind_and_a_caret_move_drops_it() {
-    let (mut ed, id) = with_table(2, 2);
-    assert!(matches!(ed.selection(), Selection::Text { .. }));
-    select(&mut ed, &id, 0, 0, 1, 1);
-    let Selection::Cells(cells) = ed.selection() else {
-        panic!("expected a cell selection");
-    };
-    assert_eq!(cells.table, id);
-    assert!(!cells.is_single());
-    caret(&mut ed, &id, 0, 0);
-    assert!(matches!(ed.selection(), Selection::Text { .. }));
-    assert!(ed.cell_selection().is_none());
-}
-
-#[test]
-fn a_cell_selection_puts_its_head_and_anchor_around_the_head_cell() {
+fn a_cell_selection_is_its_own_kind_put_around_its_head_cell_and_snapped_to_the_span_hull() {
     let (mut ed, id) = with_table(3, 3);
     fill(&mut ed, &id);
+    assert!(matches!(ed.selection(), Selection::Text { .. }));
     for (anchor, head) in [((0, 0), (1, 2)), ((1, 2), (0, 0)), ((0, 2), (2, 0))] {
         select(&mut ed, &id, anchor.0, anchor.1, head.0, head.1);
-        let expected = {
-            let doc = ed.document();
-            let map = doc.table(&id).expect("a table");
-            let index = *map
-                .cell_at(head.0, head.1)
-                .expect("in the grid")
-                .blocks
-                .first()
-                .expect("a block");
-            doc.block(index).expect("a block").text_range()
+        let Selection::Cells(cells) = ed.selection() else {
+            panic!("expected a cell selection");
         };
+        assert_eq!(cells.table, id);
+        assert!(!cells.is_single());
+        let doc = ed.document();
+        let index = doc
+            .table(&id)
+            .unwrap()
+            .cell_at(head.0, head.1)
+            .unwrap()
+            .blocks[0];
+        let expected = doc.block(index).unwrap().text_range();
         assert_eq!(
             (ed.selection().from(), ed.selection().to()),
             (expected.start, expected.end),
             "the head cell is {head:?}"
         );
     }
-}
+    caret(&mut ed, &id, 0, 0);
+    assert!(matches!(ed.selection(), Selection::Text { .. }));
+    assert!(ed.cell_selection().is_none());
 
-#[test]
-fn a_whole_row_selection_grows_with_a_new_column() {
-    let (mut ed, id) = with_table(3, 3);
-    fill(&mut ed, &id);
-    select(&mut ed, &id, 1, 0, 1, 2);
-    ed.execute(Command::AddColumnAfter).unwrap();
-    let doc = ed.document();
-    let map = doc.table(&id).expect("a table");
-    let rect = ed
-        .cell_selection()
-        .expect("still a cell selection")
-        .rect(&map)
-        .expect("a rectangle");
-    assert_eq!(map.width(), 4);
-    assert_eq!((rect.top, rect.bottom, rect.left, rect.right), (1, 2, 0, 4));
-}
-
-#[test]
-fn a_rectangle_in_the_middle_does_not_grow_with_a_new_row() {
-    let (mut ed, id) = with_table(3, 3);
-    fill(&mut ed, &id);
-    select(&mut ed, &id, 0, 1, 1, 1);
-    ed.execute(Command::AddRowAfter).unwrap();
-    let doc = ed.document();
-    let map = doc.table(&id).expect("a table");
-    let rect = ed
-        .cell_selection()
-        .expect("still a cell selection")
-        .rect(&map)
-        .expect("a rectangle");
-    assert_eq!(map.height(), 4);
-    assert_eq!((rect.top, rect.bottom), (0, 2));
-}
-
-#[test]
-fn a_cell_selection_snaps_to_the_span_hull() {
-    let (mut ed, id) = with_table(3, 3);
-    select(&mut ed, &id, 1, 1, 2, 2);
+    for (selected, command, want) in [
+        ((1, 0, 1, 2), Command::AddColumnAfter, (1, 2, 0, 4)),
+        ((0, 1, 1, 1), Command::AddRowAfter, (0, 2, 1, 2)),
+    ] {
+        let (mut ed, id) = with_table(3, 3);
+        fill(&mut ed, &id);
+        select(&mut ed, &id, selected.0, selected.1, selected.2, selected.3);
+        ed.execute(command).unwrap();
+        let map = ed.document().table(&id).unwrap();
+        let r = ed.cell_selection().unwrap().rect(&map).unwrap();
+        assert_eq!((r.top, r.bottom, r.left, r.right), want);
+    }
+    let (mut ed, id2) = with_table(3, 3);
+    select(&mut ed, &id2, 1, 1, 2, 2);
     ed.execute(Command::MergeCells).unwrap();
-    select(&mut ed, &id, 0, 0, 1, 1);
-    let map = ed.document().table(&id).unwrap();
-    let cells = ed.cell_selection().unwrap();
-    let rect = cells.rect(&map).unwrap();
-    assert_eq!((rect.left, rect.top, rect.right, rect.bottom), (0, 0, 3, 3));
+    select(&mut ed, &id2, 0, 0, 1, 1);
+    let map = ed.document().table(&id2).unwrap();
+    let r = ed.cell_selection().unwrap().rect(&map).unwrap();
+    assert_eq!((r.left, r.top, r.right, r.bottom), (0, 0, 3, 3));
 }
 
 #[test]
-fn a_table_command_reports_its_table_and_its_cells() {
+fn a_command_that_does_not_know_about_a_rectangle_collapses_it_first_and_one_that_does_keeps_it() {
+    let start = r#"doc(table(tr(td(p("a<anchor>")), cEmpty), tr(cEmpty, td(p("d<head>")))))"#;
+    let mut ed = editor_at(start);
+    let out = ed.execute(Command::SplitBlock).unwrap();
+    assert!(applied(&out).cells_collapsed);
+    assert_eq!(
+        shown(&ed),
+        r#"doc(table(tr(td(p(), p("<a>a")), cEmpty), tr(cEmpty, td(p("d")))))"#
+    );
+    let mut ed = editor_at(start);
+    for command in [
+        Command::Copy,
+        Command::ToggleFormat(proseframe::model::Mark::flag("bold")),
+    ] {
+        let out = ed.execute(command).unwrap();
+        assert!(!applied(&out).cells_collapsed);
+        assert!(matches!(ed.selection(), Selection::Cells(_)));
+    }
+    assert_eq!(
+        ed.document().text(),
+        editor_at(start).document().text(),
+        "and nothing moved"
+    );
+
     let (mut ed, id) = with_table(2, 2);
     let out = ed.execute(Command::AddRowAfter).unwrap();
     let change = applied(&out).table.as_deref().expect("a table change");
-    assert_eq!(change.table, id);
-    assert_eq!(change.cells.len(), 2, "the new row's cells");
+    assert_eq!((&change.table, change.cells.len()), (&id, 2));
     let out = ed.execute(Command::InsertText("x".into())).unwrap();
     assert!(applied(&out).table.is_none());
 }
@@ -1086,54 +689,6 @@ fn undo_of_a_row_or_column_command_after_an_undone_delete_table_restores_the_tab
         run(&mut ed, Command::Redo);
         assert!(ed.document().table(&id).is_none(), "{command:?}: redo");
     }
-}
-
-#[test]
-fn a_command_that_does_not_know_about_a_rectangle_collapses_it_first() {
-    let (mut ed, id) = with_table(2, 2);
-    caret(&mut ed, &id, 0, 0);
-    type_text(&mut ed, "a");
-    caret(&mut ed, &id, 1, 1);
-    type_text(&mut ed, "d");
-    select(&mut ed, &id, 0, 0, 1, 1);
-
-    let out = ed.execute(Command::SplitBlock).unwrap();
-    assert!(applied(&out).cells_collapsed, "the caller is told");
-    assert!(
-        matches!(ed.selection(), Selection::Text { .. }),
-        "the rectangle is gone"
-    );
-    let doc = ed.document();
-    let map = doc.table(&id).expect("a table");
-    assert_eq!(
-        map.cell_at(0, 0).unwrap().blocks.len(),
-        2,
-        "the anchor cell split"
-    );
-    assert_eq!(
-        map.cell_at(1, 1).unwrap().blocks.len(),
-        1,
-        "the head cell is untouched"
-    );
-}
-
-#[test]
-fn a_command_that_knows_about_a_rectangle_keeps_it() {
-    let (mut ed, id) = with_table(2, 2);
-    caret(&mut ed, &id, 0, 0);
-    type_text(&mut ed, "a");
-    select(&mut ed, &id, 0, 0, 1, 1);
-
-    let out = ed.execute(Command::Copy).unwrap();
-    assert!(!applied(&out).cells_collapsed);
-    assert!(matches!(ed.selection(), Selection::Cells(_)));
-
-    let out = ed
-        .execute(Command::ToggleFormat(proseframe::model::Mark::flag("bold")))
-        .unwrap();
-    assert!(!applied(&out).cells_collapsed);
-    assert!(matches!(ed.selection(), Selection::Cells(_)));
-    assert_eq!(grid(&ed, &id), ["a .", ". ."], "and nothing moved");
 }
 
 #[test]

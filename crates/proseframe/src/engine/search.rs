@@ -2,44 +2,6 @@
 //! document's text, the next and previous match from a selection, and the
 //! edits that replace one match or all of them as one undo step.
 //!
-//! Headless, like the rest of the engine: nothing here draws. The view's
-//! half, the highlights of every match and of the current one, is
-//! [`crate::view::search`]. Nothing runs unless an application asks: there
-//! is no search state on a document, only functions over its text and a
-//! [`SearchQuery`], and the one command that applies replacements, which
-//! [`crate::document::search::feature`] puts on a kit's documents.
-//!
-//! # Matching
-//!
-//! A match lies inside one block's text, as in ProseMirror, where it lies
-//! inside one textblock: a query never matches across a block boundary.
-//! An inline atom (a citation, an image) is its one sentinel character
-//! (U+FFFC) in the text, and an inline container's open and close tokens
-//! are sentinels too, so a query matches the text inside a container but
-//! never across one of its edges. What an atom or a renderer *draws* is
-//! not in the document and is never matched.
-//!
-//! A [`SearchQuery`] is plain text, matched character by character, with
-//! case folded unless [`SearchQuery::case_sensitive`]; or, with
-//! [`SearchQuery::regexp`], a [`Pattern`] the application compiles with
-//! the regular-expression engine of its choice (this crate takes no
-//! dependency on one). [`SearchQuery::whole_word`] drops a match that has
-//! a word character on both sides of either end.
-//!
-//! # Replacing
-//!
-//! `replacements` turns a match into the edits that replace it, reading
-//! `$&` and `$1`..`$9` in the replacement as ProseMirror does: the first
-//! use of a group keeps that part of the document in place (with its
-//! formatting and its atoms), a later use copies its text. The edits are
-//! applied by one registered command (`REPLACE_COMMAND`, built by
-//! `replace_command`), which types each one over its range as the user
-//! would — so the new text takes the formatting of the text it replaces
-//! (`marksAcross`) — but without input rules or plugin hooks, since the
-//! text is not typed. However many edits it carries, they are one undo
-//! entry. [`replace_next_command`] and [`replace_all_command`] build it
-//! for ProseMirror's `replaceNext` and `replaceAll`.
-//!
 //! # Attribution
 //!
 //! A port of [prosemirror-search](https://github.com/ProseMirror/prosemirror-search)
@@ -114,8 +76,6 @@ impl fmt::Debug for SearchQuery {
 }
 
 impl PartialEq for SearchQuery {
-    /// ProseMirror's `eq`: the search, the replacement and the options. The
-    /// pattern and the filter are not compared.
     fn eq(&self, other: &SearchQuery) -> bool {
         self.search == other.search
             && self.replace == other.replace
@@ -254,10 +214,8 @@ impl SearchQuery {
         }
     }
 
-    fn keeps(&self, doc: &Document, chars: &[char], m: &SearchMatch, text_start: usize) -> bool {
-        (!self.whole_word
-            || (word_boundary(chars, m.range.start - text_start)
-                && word_boundary(chars, m.range.end - text_start)))
+    fn keeps(&self, doc: &Document, chars: &[char], at: StdRange<usize>, m: &SearchMatch) -> bool {
+        (!self.whole_word || (word_boundary(chars, at.start) && word_boundary(chars, at.end)))
             && self.filter.as_ref().is_none_or(|f| f(doc, m))
     }
 }
@@ -313,11 +271,34 @@ impl BlockText {
         })
     }
 
-    fn end(&self) -> usize {
-        self.start + self.chars.len()
+    fn window(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        let end = self.start + self.chars.len();
+        let lo = from.max(self.start) - self.start;
+        let hi = to.min(end).saturating_sub(self.start);
+        (lo < hi).then_some((lo, hi))
     }
 
-    fn first(&self, query: &SearchQuery, from: usize, to: usize) -> Option<(usize, usize, Groups)> {
+    fn collect(
+        &self,
+        doc: &Document,
+        query: &SearchQuery,
+        (mut lo, hi): (usize, usize),
+        to_match: impl Fn(Found) -> SearchMatch,
+        out: &mut Vec<SearchMatch>,
+    ) {
+        while let Some(found) = self.first(query, lo, hi) {
+            let at = found.0..found.1;
+            let m = to_match(found);
+            if query.keeps(doc, &self.chars, at.clone(), &m) {
+                lo = at.end;
+                out.push(m);
+            } else {
+                lo = at.start + 1;
+            }
+        }
+    }
+
+    fn first(&self, query: &SearchQuery, from: usize, to: usize) -> Option<Found> {
         if from >= to {
             return None;
         }
@@ -362,7 +343,7 @@ impl BlockText {
     }
 
     #[cfg(feature = "internals")]
-    fn last(&self, query: &SearchQuery, from: usize, to: usize) -> Option<(usize, usize, Groups)> {
+    fn last(&self, query: &SearchQuery, from: usize, to: usize) -> Option<Found> {
         if from >= to {
             return None;
         }
@@ -393,7 +374,7 @@ impl BlockText {
             .all(|(&c, &n)| if case_sensitive { c == n } else { fold(c) == n })
     }
 
-    fn to_match(&self, (start, end, groups): (usize, usize, Groups)) -> SearchMatch {
+    fn to_match(&self, (start, end, groups): Found) -> SearchMatch {
         let at = |i: usize| self.start + i;
         let mut all = vec![Some(Range::new(at(start), at(end)))];
         all.extend(
@@ -410,6 +391,7 @@ impl BlockText {
 }
 
 type Groups = Vec<Option<StdRange<usize>>>;
+type Found = (usize, usize, Groups);
 
 fn utf8(chars: &[char]) -> (String, Vec<usize>) {
     let mut s = String::with_capacity(chars.len());
@@ -435,9 +417,24 @@ fn blocks_between(doc: &Document, from: usize, to: usize) -> StdRange<usize> {
     first..last + 1
 }
 
+fn hit_in(
+    doc: &Document,
+    query: &SearchQuery,
+    mut blocks: impl Iterator<Item = usize>,
+    (from, to): (usize, usize),
+    find: fn(&BlockText, &SearchQuery, usize, usize) -> Option<Found>,
+) -> Option<(bool, SearchMatch)> {
+    blocks.find_map(|index| {
+        let text = BlockText::read(doc, index)?;
+        let (lo, hi) = text.window(from, to)?;
+        let found = find(&text, query, lo, hi)?;
+        let at = found.0..found.1;
+        let m = text.to_match(found);
+        Some((query.keeps(doc, &text.chars, at, &m), m))
+    })
+}
+
 crate::model::pub_for_internals_item! {
-    /// The first match in `from..to` (`SearchQuery.findNext`): starting at or
-    /// after `from`, ending by `to`.
     pub fn find_next(
         doc: &Document,
         query: &SearchQuery,
@@ -449,26 +446,15 @@ crate::model::pub_for_internals_item! {
         }
         let to = to.min(doc.len());
         let mut from = from;
-        loop {
-            if from >= to {
-                return None;
-            }
-            let found = blocks_between(doc, from, to).find_map(|index| {
-                let text = BlockText::read(doc, index)?;
-                let lo = from.max(text.start) - text.start;
-                let hi = to.min(text.end()).saturating_sub(text.start);
-                if from > text.end() || lo >= hi {
-                    return None;
-                }
-                text.first(query, lo, hi)
-                    .map(|m| (text.to_match(m), text.chars, text.start))
-            });
-            let (m, chars, start) = found?;
-            if query.keeps(doc, &chars, &m, start) {
+        while from < to {
+            let blocks = blocks_between(doc, from, to);
+            let (kept, m) = hit_in(doc, query, blocks, (from, to), BlockText::first)?;
+            if kept {
                 return Some(m);
             }
             from = m.range.start + 1;
         }
+        None
     }
 }
 
@@ -483,26 +469,15 @@ pub(crate) fn find_prev(
         return None;
     }
     let mut from = from.min(doc.len());
-    loop {
-        if from <= to {
-            return None;
-        }
-        let found = blocks_between(doc, to, from).rev().find_map(|index| {
-            let text = BlockText::read(doc, index)?;
-            let lo = to.max(text.start).saturating_sub(text.start);
-            let hi = from.min(text.end()).saturating_sub(text.start);
-            if to > text.end() || lo >= hi {
-                return None;
-            }
-            text.last(query, lo, hi)
-                .map(|m| (text.to_match(m), text.chars, text.start))
-        });
-        let (m, chars, start) = found?;
-        if query.keeps(doc, &chars, &m, start) {
+    while from > to {
+        let blocks = blocks_between(doc, to, from).rev();
+        let (kept, m) = hit_in(doc, query, blocks, (to, from), BlockText::last)?;
+        if kept {
             return Some(m);
         }
         from = m.range.end - 1;
     }
+    None
 }
 
 /// Every match, in document order, inside `scope` or the whole document:
@@ -514,19 +489,10 @@ pub fn find_all(doc: &Document, query: &SearchQuery, scope: Option<Range>) -> Ve
     }
     let (from, to) = bounds(doc, scope);
     for index in blocks_between(doc, from, to) {
-        let Some(text) = BlockText::read(doc, index) else {
-            continue;
-        };
-        let hi = to.min(text.end()).saturating_sub(text.start);
-        let mut lo = from.max(text.start).saturating_sub(text.start);
-        while let Some(found) = text.first(query, lo, hi) {
-            let m = text.to_match(found);
-            if query.keeps(doc, &text.chars, &m, text.start) {
-                lo = m.range.end - text.start;
-                out.push(m);
-            } else {
-                lo = m.range.start - text.start + 1;
-            }
+        if let Some(text) = BlockText::read(doc, index)
+            && let Some(window) = text.window(from, to)
+        {
+            text.collect(doc, query, window, |found| text.to_match(found), &mut out);
         }
     }
     out
@@ -535,16 +501,7 @@ pub fn find_all(doc: &Document, query: &SearchQuery, scope: Option<Range>) -> Ve
 /// Every match, in document order, inside `scope` or the whole document,
 /// in what the document reads as ([`crate::engine::drawn::Drawn::reading`]):
 /// drawn runs and letters shown in place of stored ones read in place, and
-/// the stored letters of hidden text left out. So a drawn full stop is
-/// found, a case-sensitive "So" finds a stored "so" shown as "So", and a
-/// hidden word is not found. `drawn` is what is drawn in `doc` as it
-/// stands ([`crate::document::Read::drawn`]).
-///
-/// A match is reported as the document positions it reads over: a drawn
-/// character stands at its run's position, so a match of drawn characters
-/// alone is an empty range there. It never crosses a block boundary.
-/// [`SearchQuery::whole_word`] reads the words of the reading, and a
-/// filter is given each match as reported.
+/// the stored letters of hidden text left out.
 pub fn find_all_as_read(
     doc: &Document,
     drawn: &crate::engine::drawn::Drawn,
@@ -580,20 +537,9 @@ pub fn find_all_as_read_where(
             continue;
         }
         let read = ReadText::of(drawn.reading(doc, clipped), index, drawn, reads);
-        let hi = read.text.chars.len();
-        let mut lo = 0;
-        while let Some(found) = read.text.first(query, lo, hi) {
-            let (start, end) = (found.0, found.1);
-            let m = read.to_match(found);
-            let words = !query.whole_word
-                || (word_boundary(&read.text.chars, start) && word_boundary(&read.text.chars, end));
-            if words && query.filter.as_ref().is_none_or(|f| f(doc, &m)) {
-                lo = end;
-                out.push(m);
-            } else {
-                lo = start + 1;
-            }
-        }
+        let window = (0, read.text.chars.len());
+        read.text
+            .collect(doc, query, window, |found| read.to_match(found), &mut out);
     }
     out
 }
@@ -658,7 +604,7 @@ impl ReadText {
         Range::new(self.before[chars.start], self.after[chars.end - 1])
     }
 
-    fn to_match(&self, (start, end, groups): (usize, usize, Groups)) -> SearchMatch {
+    fn to_match(&self, (start, end, groups): Found) -> SearchMatch {
         let range = self.range(start..end);
         let mut all = vec![Some(range)];
         all.extend(groups.into_iter().map(|g| g.map(|g| self.range(g))));
@@ -678,8 +624,6 @@ fn bounds(doc: &Document, scope: Option<Range>) -> (usize, usize) {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The match after a selection of `cur_from..cur_to`, wrapping to the
-    /// start of the scope when `wrap` (`nextMatch`).
     pub fn next_match(
         doc: &Document,
         query: &SearchQuery,
@@ -721,12 +665,9 @@ pub fn select(m: &SearchMatch) -> Selection {
 }
 
 crate::model::pub_for_internals_item! {
-    /// One edit of a replacement: `range` becomes `text`.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Replacement {
-        /// What is replaced (empty for a pure insertion).
         pub range: Range,
-        /// What it becomes (empty for a pure deletion).
         pub text: String,
     }
 }
@@ -785,9 +726,6 @@ fn parse_replacement(text: &str) -> Vec<Part> {
 }
 
 crate::model::pub_for_internals_item! {
-    /// The edits that replace match `m` with the query's replacement
-    /// (`getReplacements`), in document order. Parts of the match a group
-    /// keeps are left out of the edits, so their formatting and atoms stay.
     pub fn replacements(doc: &Document, query: &SearchQuery, m: &SearchMatch) -> Vec<Replacement> {
         let mut out = Vec::new();
         let mut frag = String::new();
@@ -942,7 +880,7 @@ pub(crate) fn apply_replacements(ed: &mut Editor, args: &CommandArgs) -> Result<
 /// `replaceCurrent`): when the selection is a match, replace it and select
 /// the next one (or, with nothing after it or not moving forward, the
 /// replacement); when it is not, select the next match without replacing
-/// (`replaceCurrent` answers `None`). `None` when nothing matches.
+/// (`replaceCurrent` answers `None`).
 pub fn replace_next_command(
     doc: &Document,
     query: &SearchQuery,

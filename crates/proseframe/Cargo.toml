@@ -118,6 +118,19 @@ name = "shown_runs"
 harness = false
 
 [[bench]]
+name = "row_change"
+harness = false
+
+[[bench]]
+name = "hidden_words"
+harness = false
+
+[[bench]]
+name = "replace_word"
+harness = false
+required-features = ["automerge"]
+
+[[bench]]
 name = "automerge_apply"
 harness = false
 required-features = ["automerge"]

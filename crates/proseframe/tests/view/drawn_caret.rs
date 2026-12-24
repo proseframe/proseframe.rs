@@ -4,33 +4,18 @@ use proseframe::engine::drawn::{DrawnKind, DrawnRun, DrawnText, TextEnd};
 use proseframe::engine::{Collapse, Command, Direction, MoveUnit, Selection};
 use proseframe::extension::PointerInput;
 use proseframe::extension::layout::Affinity;
-use proseframe::model::{BlockType, Contents, Document, testing};
+use proseframe::model::{BlockType, Contents, testing};
 use proseframe::view::MonoShaper;
 use proseframe::view::test_host::TestHost;
 
-use crate::view::drawn_common::{EmptySlots, LEN, P, document, document_with, head};
+use crate::view::drawn_common::{
+    EmptySlots, LEN, P, caret_at, document, document_with, ends, head, host_over, painted_caret_x,
+};
 
 const MONO: MonoShaper = MonoShaper { advance: 10.0 };
 
-fn host_over(doc: Document, column: f32, slots: &EmptySlots) -> TestHost {
-    let mut host = TestHost::new(doc);
-    host.size = (column + 2.0 * TestHost::typography().padding, 600.0);
-    host.editor.set_drawn_text("slots", slots.rc());
-    host.prepare();
-    host
-}
-
 fn host(column: f32) -> TestHost {
     host_over(document(), column, &EmptySlots::text())
-}
-
-fn ends(host: &TestHost) -> (TextEnd, TextEnd) {
-    host.editor.selection_ends()
-}
-
-fn caret_at(host: &mut TestHost, end: TextEnd) {
-    host.editor.set_selection(Selection::caret_at(end)).unwrap();
-    host.prepare();
 }
 
 fn point(host: &mut TestHost, end: TextEnd) -> (f32, f32) {
@@ -50,11 +35,6 @@ fn click(host: &mut TestHost, at: (f32, f32), count: usize, shift: bool) {
     host.pointer(up);
 }
 
-fn painted_caret_x(host: &mut TestHost) -> f32 {
-    let caret = host.prepare().decorations.caret.expect("a caret");
-    caret.x + caret.width / 2.0
-}
-
 fn by(host: &mut TestHost, unit: MoveUnit, direction: Direction, extend: bool) {
     host.editor
         .execute(Command::MoveBy {
@@ -70,11 +50,11 @@ fn by(host: &mut TestHost, unit: MoveUnit, direction: Direction, extend: bool) {
 fn the_painted_caret_moves_a_character_a_press_inside_a_text_run() {
     let mut host = host(400.0);
     caret_at(&mut host, TextEnd::at(P));
-    let x0 = painted_caret_x(&mut host);
+    let x0 = painted_caret_x(&mut host).unwrap();
     for k in 1..=LEN {
         host.key("right");
         assert_eq!(head(&host), TextEnd::new(P, k));
-        assert_eq!(painted_caret_x(&mut host) - x0, 10.0 * k as f32);
+        assert_eq!(painted_caret_x(&mut host).unwrap() - x0, 10.0 * k as f32);
     }
 }
 
@@ -109,7 +89,7 @@ fn a_text_run_is_walked_by_grapheme() {
     for k in 1..=9 {
         host.key("right");
         assert_eq!(head(&host), TextEnd::new(P, k));
-        xs.push(painted_caret_x(&mut host));
+        xs.push(painted_caret_x(&mut host).unwrap());
     }
     xs.sort_by(f32::total_cmp);
     xs.dedup();

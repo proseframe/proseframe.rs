@@ -9,33 +9,6 @@
 //! and others). Each handler names the function it came from. The grid
 //! algebra they run on is [`crate::model::tablemap`]; `SCHEMA.md` §10e
 //! records what changed and why.
-//!
-//! # A second kind of selection
-//!
-//! Everything else in the engine selects a *range of positions*. A table
-//! selects a **rectangle of cells**, which is not a range: the cells of
-//! two columns are not contiguous in the text, and no anchor and head can
-//! say "these two columns" in one integer each.
-//!
-//! So [`crate::engine::Selection`] has a kind for it, [`Selection::Cells`],
-//! holding a [`CellSelection`]: a document's selection
-//! ([`crate::document::Read::selection`]) of that kind is how a caller
-//! knows it is looking at one. Its
-//! anchor and head are the head cell's content, which is what
-//! prosemirror-tables' `CellSelection` puts its own anchor and head
-//! around, so nothing that only reads them has to know tables exist.
-//! Anything that *acts* on the selection does, and asks.
-//!
-//! A cell selection is dropped by any command that sets another
-//! selection, and by any edit that takes its table or its cells away.
-//!
-//! # Cell edges
-//!
-//! Backspace at the start of a cell never joins across the cell
-//! boundary, and Delete at the end never pulls the next cell in: a table
-//! and a cell are `isolating`, which stops `findCutBefore` /
-//! `findCutAfter` and `liftTarget` at them (`crate::engine::tree`,
-//! `crate::engine::joining`), exactly as it does in the reference.
 
 use crate::model::tablemap::{Axis, Cell, CellRect, CellRef, TableMap};
 use crate::model::{AttrValue, ModelError, Result, TableId};
@@ -63,9 +36,6 @@ impl Editor {
     }
 
     /// The table the caret is in, if any.
-    ///
-    /// prosemirror-tables' `isInTable`, said in this model's terms: the
-    /// block the caret is in is a cell's.
     pub fn table_at_caret(&self) -> Option<TableId> {
         self.cell_at_caret().map(|(id, _)| id)
     }
@@ -236,9 +206,7 @@ impl Editor {
         cols: usize,
         header_row: bool,
     ) -> Result<CommandStep> {
-        if let Err(reason) = self.decide_insert_table(rows, cols) {
-            return Ok(CommandStep::Rejected(reason));
-        }
+        decided!(self.decide_insert_table(rows, cols));
         self.grouped(|ed| {
             if ed.selected_block_node() && !ed.replace_selected_block_node()? {
                 return Ok(CommandStep::done());
@@ -345,10 +313,7 @@ impl Editor {
     }
 
     fn add_line(&mut self, axis: Axis, after: bool) -> Result<CommandStep> {
-        let sel = match self.decide_table_rect() {
-            Ok(sel) => sel,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let sel = decided!(self.decide_table_rect());
         let rows = axis == Axis::Horizontal;
         let at = match (rows, after) {
             (true, true) => sel.rect.bottom,
@@ -443,54 +408,37 @@ impl Editor {
         }
     }
 
-    pub(crate) fn delete_row(&mut self) -> Result<CommandStep> {
-        let sel = match self.decide_delete_row() {
-            Ok(sel) => sel,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
-        let id = sel.id.clone();
-        let rows: Vec<String> = sel.map.rows()[sel.rect.top..sel.rect.bottom].to_vec();
-        let touched: Vec<CellRef> = sel.map.cells_in_rect(sel.rect);
-        self.grouped(|ed| {
-            for row in rows.iter().rev() {
-                ed.doc.remove_row(&id, row)?;
-            }
-            ed.settle_caret(&id);
-            Ok(CommandStep::Done(table_effect(id.clone(), touched)))
-        })
-    }
-
-    pub(crate) fn decide_delete_row(&self) -> std::result::Result<TableRect, Rejection> {
+    pub(crate) fn decide_delete_line(
+        &self,
+        axis: Axis,
+    ) -> std::result::Result<TableRect, Rejection> {
         let sel = self.decide_table_rect()?;
-        if sel.rect.top == 0 && sel.rect.bottom == sel.map.height() {
-            return Err(Rejection::TableEdit(
-                "that is every row of the table".into(),
-            ));
+        let (from, to, len, what) = match axis {
+            Axis::Horizontal => (sel.rect.top, sel.rect.bottom, sel.map.height(), "row"),
+            Axis::Vertical => (sel.rect.left, sel.rect.right, sel.map.width(), "column"),
+        };
+        if from == 0 && to == len {
+            return Err(Rejection::TableEdit(format!(
+                "that is every {what} of the table"
+            )));
         }
         Ok(sel)
     }
 
-    pub(crate) fn decide_delete_column(&self) -> std::result::Result<TableRect, Rejection> {
-        let sel = self.decide_table_rect()?;
-        if sel.rect.left == 0 && sel.rect.right == sel.map.width() {
-            return Err(Rejection::TableEdit(
-                "that is every column of the table".into(),
-            ));
-        }
-        Ok(sel)
-    }
-
-    pub(crate) fn delete_column(&mut self) -> Result<CommandStep> {
-        let sel = match self.decide_delete_column() {
-            Ok(sel) => sel,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+    pub(crate) fn delete_line(&mut self, axis: Axis) -> Result<CommandStep> {
+        let sel = decided!(self.decide_delete_line(axis));
         let id = sel.id.clone();
-        let cols: Vec<String> = sel.map.cols()[sel.rect.left..sel.rect.right].to_vec();
+        let lines: Vec<String> = match axis {
+            Axis::Horizontal => sel.map.rows()[sel.rect.top..sel.rect.bottom].to_vec(),
+            Axis::Vertical => sel.map.cols()[sel.rect.left..sel.rect.right].to_vec(),
+        };
         let touched: Vec<CellRef> = sel.map.cells_in_rect(sel.rect);
         self.grouped(|ed| {
-            for col in cols.iter().rev() {
-                ed.doc.remove_column(&id, col)?;
+            for line in lines.iter().rev() {
+                match axis {
+                    Axis::Horizontal => ed.doc.remove_row(&id, line)?,
+                    Axis::Vertical => ed.doc.remove_column(&id, line)?,
+                }
             }
             ed.settle_caret(&id);
             Ok(CommandStep::Done(table_effect(id.clone(), touched)))
@@ -498,10 +446,7 @@ impl Editor {
     }
 
     pub(crate) fn delete_table(&mut self) -> Result<CommandStep> {
-        let id = match self.decide_delete_table() {
-            Ok(id) => id,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let id = decided!(self.decide_delete_table());
         let at = self
             .doc
             .table(&id)
@@ -567,10 +512,7 @@ impl Editor {
     }
 
     pub(crate) fn merge_cells(&mut self) -> Result<CommandStep> {
-        let (cells, touched) = match self.decide_merge_cells() {
-            Ok(plan) => plan,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let (cells, touched) = decided!(self.decide_merge_cells());
         let id = cells.table.clone();
         self.grouped(|ed| {
             let survivor = ed.doc.merge_cells(&id, &cells.anchor, &cells.head)?;
@@ -604,10 +546,7 @@ impl Editor {
     }
 
     pub(crate) fn split_cell(&mut self) -> Result<CommandStep> {
-        let sel = match self.decide_split_cell() {
-            Ok(sel) => sel,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let sel = decided!(self.decide_split_cell());
         let id = sel.id.clone();
         let cell = sel.anchor.clone();
         let held = self.hold_selection();
@@ -623,10 +562,7 @@ impl Editor {
     }
 
     pub(crate) fn toggle_header(&mut self, what: HeaderScope) -> Result<CommandStep> {
-        let (sel, cells, wanted) = match self.decide_toggle_header(what) {
-            Ok(plan) => plan,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let (sel, cells, wanted) = decided!(self.decide_toggle_header(what));
         let id = sel.id.clone();
         let touched = cells.clone();
         self.grouped(|ed| {
@@ -682,10 +618,7 @@ impl Editor {
     }
 
     pub(crate) fn go_to_next_cell(&mut self, forward: bool) -> Result<CommandStep> {
-        let (id, next, caret) = match self.decide_go_to_next_cell(forward) {
-            Ok(plan) => plan,
-            Err(reason) => return Ok(CommandStep::Rejected(reason)),
-        };
+        let (id, next, caret) = decided!(self.decide_go_to_next_cell(forward));
         self.move_selection(Selection::caret(caret));
         Ok(CommandStep::Done(CommandEffects {
             scroll: true,

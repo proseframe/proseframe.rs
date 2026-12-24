@@ -3,6 +3,7 @@
 
 pub mod apply;
 pub mod builder;
+pub mod cases;
 pub mod notation;
 
 pub use apply::{
@@ -13,6 +14,9 @@ pub use apply::{
 pub use builder::{
     Built, Node, Place, StartSelection, Store, Tag, c, c_anchor, c_cursor, c_cursor_before,
     c_empty, c_head, c_text, c11, h, h_cursor, h_empty, h11,
+};
+pub use cases::{
+    Case, act_of, copied, document_under, each_ends_as, each_ends_as_on, editor_at, named, press,
 };
 pub use notation::{render, shown};
 

@@ -57,6 +57,19 @@ pub struct Snapshot {
     pub rewritten: Vec<u64>,
 }
 
+impl Snapshot {
+    pub(super) fn shows(&self, index: usize) -> bool {
+        !self.whole[index] && self.layouts[index].is_some()
+    }
+
+    pub(super) fn in_band(&self, k: f32, band: (f32, f32)) -> impl Iterator<Item = usize> + '_ {
+        (0..self.places.len()).filter(move |&index| {
+            let top = self.places[index].y + k;
+            self.shows(index) && top < band.1 && top + self.heights[index] > band.0
+        })
+    }
+}
+
 /// One gap of the presentation as a [`Snapshot`] recorded it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GapShot {
@@ -90,17 +103,9 @@ impl TableShot {
             id: table.id.clone(),
             hidden: table.hidden,
             painting: table.painting(),
-            first_block: first_block(table),
+            first_block: table.first_block(),
         }
     }
-}
-
-fn first_block(table: &TableBox) -> Option<usize> {
-    table
-        .cells
-        .iter()
-        .filter_map(|cell| cell.blocks.first().copied())
-        .min()
 }
 
 /// How a piece moves.
@@ -136,9 +141,7 @@ pub enum PieceKind {
     Insert,
     /// Text an edit took out, or the old glyphs of text whose glyphs it
     /// changed: fades out where it was, riding with the piece before it on
-    /// its row, as hidden words do. It is not in the document after the
-    /// change: its glyphs' bytes are the page before's, and
-    /// [`super::Moment::range`] has no box for it.
+    /// its row, as hidden words do.
     Delete,
 }
 
@@ -307,9 +310,7 @@ pub struct BlockMotion {
     pub follows: Option<usize>,
     /// Its index on the page before the change, when it was on it: its
     /// own index but after an edit, which numbers blocks again
-    /// ([`DocumentLayout::animate_next_edit`]). A block an edit removed
-    /// has an `index` past the last block of the page after, so every
-    /// block of a motion has an index of its own.
+    /// ([`DocumentLayout::animate_next_edit`]).
     pub index_before: Option<usize>,
 }
 
@@ -378,11 +379,6 @@ pub struct After<'a> {
 
 /// One change of what is hidden, matched: every block, piece and table
 /// that moves, and where from and to.
-///
-/// Built by a front end's [`super::Driver`]; build one yourself with
-/// [`Reflow::new`] to draw the motion your own way, and evaluate it at
-/// any progress with [`Moment::new`]: its glyphs ([`Moment::glyphs`]),
-/// blocks ([`Moment::blocks`]), atoms, decorations, tables and height.
 #[derive(Clone, Debug)]
 pub struct Reflow {
     /// The blocks the motion draws, in document order (leftovers last).
@@ -503,14 +499,23 @@ pub(super) fn glyphs_of(layout: &BlockLayout, origin: (f32, f32)) -> Vec<RowGlyp
                 placeholder: None,
             });
         }
-        for atom in &layout.atoms {
-            let Some((atom_row, x0, x1)) = layout.atom_box(atom.offset) else {
+        let atoms = layout
+            .atoms
+            .iter()
+            .map(|atom| (atom.offset, Some(atom.offset), None));
+        let rooms = layout
+            .placeholders
+            .iter()
+            .filter(|laid| laid.placeholders != 0)
+            .map(|laid| (laid.offset, None, Some(laid.placeholder.key)));
+        for (offset, atom, placeholder) in atoms.chain(rooms) {
+            let Some((cell_row, x0, x1)) = layout.atom_box(offset) else {
                 continue;
             };
-            if atom_row != row {
+            if cell_row != row {
                 continue;
             }
-            let Some(byte) = chars.get(atom.offset).copied() else {
+            let Some(byte) = chars.get(offset).copied() else {
                 continue;
             };
             let x = origin.0 + layout.text_x + x0;
@@ -528,42 +533,8 @@ pub(super) fn glyphs_of(layout: &BlockLayout, origin: (f32, f32)) -> Vec<RowGlyp
                 advance: (x1 - x0).max(0.0),
                 above: baseline - row_top,
                 line_height,
-                atom: Some(atom.offset),
-                placeholder: None,
-            };
-            let at = start + out[start..].partition_point(|g| g.x <= x);
-            out.insert(at, cell);
-        }
-        for laid in &layout.placeholders {
-            if laid.placeholders == 0 {
-                continue;
-            }
-            let Some((room_row, x0, x1)) = layout.atom_box(laid.offset) else {
-                continue;
-            };
-            if room_row != row {
-                continue;
-            }
-            let Some(byte) = chars.get(laid.offset).copied() else {
-                continue;
-            };
-            let x = origin.0 + layout.text_x + x0;
-            let cell = RowGlyph {
-                row,
-                line,
-                at: GlyphIndex::default(),
-                glyph: GlyphId(0),
-                font: FontId(0),
-                font_size: layout.style.font_size,
-                x,
-                y: baseline,
-                byte_index: byte,
-                is_emoji: false,
-                advance: (x1 - x0).max(0.0),
-                above: baseline - row_top,
-                line_height,
-                atom: None,
-                placeholder: Some(laid.placeholder.key),
+                atom,
+                placeholder,
             };
             let at = start + out[start..].partition_point(|g| g.x <= x);
             out.insert(at, cell);
@@ -658,6 +629,67 @@ pub(super) struct Side<'a> {
     pub(super) origin: (f32, f32),
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Placed<'a> {
+    pub(super) block: usize,
+    pub(super) side: Side<'a>,
+    pub(super) row: usize,
+    pub(super) glyph: &'a RowGlyph,
+    pub(super) key: (usize, u32),
+}
+
+fn placed<'a>(
+    block: usize,
+    side: Side<'a>,
+    glyphs: &'a [RowGlyph],
+    keys: &'a [(usize, u32)],
+) -> impl Iterator<Item = Placed<'a>> {
+    glyphs.iter().zip(keys).map(move |(glyph, &key)| Placed {
+        block,
+        side,
+        row: glyph.row,
+        glyph,
+        key,
+    })
+}
+
+pub(super) trait PieceRows {
+    const EDIT: bool;
+    fn kind(&self, a: usize, b: usize) -> PieceKind;
+    fn old_row(&self, a: usize) -> (usize, f32);
+    fn new_row(&self, b: usize) -> (usize, f32);
+    fn host(&self, o: usize, pieces: &[Piece], piece_of_old: &[Option<usize>]) -> Option<usize>;
+}
+
+struct OneBlock {
+    index: usize,
+    shift: f32,
+}
+
+impl PieceRows for OneBlock {
+    const EDIT: bool = false;
+
+    fn kind(&self, a: usize, b: usize) -> PieceKind {
+        match b.cmp(&a) {
+            std::cmp::Ordering::Equal => PieceKind::Slide,
+            std::cmp::Ordering::Greater => PieceKind::Down,
+            std::cmp::Ordering::Less => PieceKind::Up,
+        }
+    }
+
+    fn old_row(&self, a: usize) -> (usize, f32) {
+        (a, self.shift)
+    }
+
+    fn new_row(&self, b: usize) -> (usize, f32) {
+        (b, self.shift)
+    }
+
+    fn host(&self, _: usize, _: &[Piece], _: &[Option<usize>]) -> Option<usize> {
+        Some(self.index)
+    }
+}
+
 pub(super) struct Build<'a> {
     pub(super) theme: &'a Theme,
     pub(super) typography: &'a Typography,
@@ -670,11 +702,6 @@ impl Reflow {
     /// scrolled to `before_scroll`) with `layout` as it is after, in the
     /// band `after` names. `None` when nothing moves, or when the
     /// document's blocks are not the ones the snapshot recorded.
-    ///
-    /// With [`After::interrupted`], the motion takes over that one: it
-    /// starts every glyph, block, table and the height where they were
-    /// drawn, fades out what that motion still drew and this one has no
-    /// place for, and (on a spring) keeps their velocities.
     pub fn new(
         before: &Snapshot,
         before_scroll: f32,
@@ -693,163 +720,90 @@ impl Reflow {
         }
         let k = after.scroll - before_scroll;
         let hidden = layout.hidden().clone();
-        let (band_start, band_end) = after.band;
         let typography = layout.typography().clone();
         let drawn = after.interrupted.map(|moment| Drawn::of(moment, k));
 
         let mut play: BTreeMap<usize, Option<(Place, Rc<BlockLayout>)>> = BTreeMap::new();
-        for (index, place, block) in layout.laid_out_places_in(band_start..band_end) {
+        for (index, place, block) in layout.laid_out_places_in(after.band.0..after.band.1) {
             play.insert(index, Some((place, block)));
         }
-        for index in 0..count {
-            if before.whole[index] || before.layouts[index].is_none() {
-                continue;
-            }
-            let top = before.places[index].y + k;
-            if top < band_end && top + before.heights[index] > band_start {
+        for index in before.in_band(k, after.band) {
+            play.entry(index).or_insert(None);
+        }
+        if let Some(drawn) = &drawn {
+            for index in drawn.block_indices().filter(|&index| index < count) {
                 play.entry(index).or_insert(None);
             }
         }
-        if let Some(drawn) = &drawn {
-            for index in drawn.block_indices() {
-                if index < count {
-                    play.entry(index).or_insert(None);
-                }
-            }
-        }
 
-        let mut out = Reflow {
-            blocks: Vec::new(),
-            pieces: Vec::new(),
-            glyphs: Vec::new(),
-            lines: Vec::new(),
-            decorations: Vec::new(),
-            tables: Vec::new(),
-            words_growing: false,
-            blocks_growing: false,
-            folds: false,
-            height: after.fitted,
-            gaps: Vec::new(),
-            edit: None,
-            starts: BTreeMap::new(),
-            glyph_origins: Vec::new(),
-            glyph_piece: Vec::new(),
-            block_pieces: HashMap::new(),
-            glyph_offsets: Vec::new(),
-            block_offsets: Vec::new(),
-            height_offset: Offset::default(),
-        };
-        let mut build = Build {
-            theme: after.theme,
-            typography: &typography,
-            rules: after.rules,
-            lines: HashMap::new(),
-        };
+        let mut out = Reflow::empty(after.fitted, None);
+        let mut build = Build::new(&after, &typography);
         let (mut shown, mut hidden_glyphs) = (0usize, 0usize);
         let (mut folded_in, mut folded_out) = (0usize, 0usize);
         for (index, after_entry) in play {
             out.starts.insert(index, layout.block_start(index));
             let whole_before = before.whole[index];
             let whole_after = hidden.hides_block(index) || layout.is_collapsed(index);
-            let before_place = before.places[index];
-            let before_origin = (before_place.x, before_place.y + k);
+            let before_origin = (before.places[index].x, before.places[index].y + k);
             let glyph_level = drawn.as_ref().is_some_and(|d| d.glyph_level(index));
-            match (whole_before, whole_after) {
-                (false, false) => {
-                    let after_top = layout.block_top(index);
-                    match (after_entry, &before.layouts[index]) {
-                        (Some((place, la)), Some(lb))
-                            if la.renderer.is_none()
-                                && ((!Rc::ptr_eq(lb, &la) && lb.hiding != la.hiding)
-                                    || glyph_level) =>
-                        {
-                            let shift = place.y - before_origin.1;
-                            let (s, h) = out.pieces_of(
-                                &mut build,
-                                index,
-                                Side {
-                                    layout: lb,
-                                    origin: before_origin,
-                                },
-                                Side {
-                                    layout: &la,
-                                    origin: (place.x, place.y),
-                                },
-                                shift,
-                            );
-                            shown += s;
-                            hidden_glyphs += h;
-                            out.blocks.push(BlockMotion {
-                                index,
-                                paint: without_inline(&la),
-                                layout: la,
-                                before: Some(lb.clone()),
-                                role: BlockRole::Pieces,
-                                from: (place.x, before_origin.1),
-                                to: (place.x, place.y),
-                                opacity: 1.0,
-                                rules: Vec::new(),
-                                follows: None,
-                                index_before: Some(index),
-                            });
-                        }
-                        (Some((place, la)), lb) => out.blocks.push(BlockMotion {
+            let motion = match (whole_before, whole_after) {
+                (false, false) => match (after_entry, &before.layouts[index]) {
+                    (Some((place, la)), Some(lb))
+                        if la.renderer.is_none()
+                            && ((!Rc::ptr_eq(lb, &la) && lb.hiding != la.hiding)
+                                || glyph_level) =>
+                    {
+                        let (s, h) = out.pieces_of(
+                            &mut build,
                             index,
-                            paint: la.clone(),
-                            layout: la,
-                            before: lb.clone(),
-                            role: BlockRole::Moves,
-                            from: (place.x, before_origin.1),
-                            to: (place.x, place.y),
-                            opacity: 1.0,
-                            rules: Vec::new(),
-                            follows: None,
-                            index_before: Some(index),
-                        }),
-                        (None, Some(lb)) => out.blocks.push(BlockMotion {
-                            index,
-                            layout: lb.clone(),
-                            paint: lb.clone(),
-                            before: Some(lb.clone()),
-                            role: BlockRole::Moves,
-                            from: before_origin,
-                            to: (before_origin.0, after_top),
-                            opacity: 1.0,
-                            rules: Vec::new(),
-                            follows: None,
-                            index_before: Some(index),
-                        }),
-                        (None, None) => {}
+                            Side {
+                                layout: lb,
+                                origin: before_origin,
+                            },
+                            Side {
+                                layout: &la,
+                                origin: (place.x, place.y),
+                            },
+                            place.y - before_origin.1,
+                        );
+                        shown += s;
+                        hidden_glyphs += h;
+                        let (from, to) = ((place.x, before_origin.1), (place.x, place.y));
+                        build.motion(index, BlockRole::Pieces, la, Some(lb.clone()), from, to)
                     }
-                }
+                    (Some((place, la)), lb) => {
+                        let (from, to) = ((place.x, before_origin.1), (place.x, place.y));
+                        build.motion(index, BlockRole::Moves, la, lb.clone(), from, to)
+                    }
+                    (None, Some(lb)) => {
+                        let to = (before_origin.0, layout.block_top(index));
+                        build.motion(
+                            index,
+                            BlockRole::Moves,
+                            lb.clone(),
+                            Some(lb.clone()),
+                            before_origin,
+                            to,
+                        )
+                    }
+                    (None, None) => continue,
+                },
                 (true, false) => {
                     let Some((place, la)) = after_entry else {
                         continue;
                     };
                     let shift = anchor_shift(before, &hidden, layout, k, index);
                     folded_in += 1;
-                    out.fold(
-                        &mut build,
+                    let to = (place.x, place.y);
+                    out.fold(&mut build, index, PieceKind::FoldIn, &la, to, shift);
+                    build.motion(
                         index,
-                        PieceKind::FoldIn,
-                        &la,
-                        (place.x, place.y),
-                        shift,
-                    );
-                    let rules = build.block_rules(&la);
-                    out.blocks.push(BlockMotion {
-                        index,
-                        paint: la.clone(),
-                        layout: la,
-                        before: None,
-                        role: BlockRole::FadesIn,
-                        from: (place.x, place.y - shift),
-                        to: (place.x, place.y),
-                        opacity: 0.0,
-                        rules,
-                        follows: None,
-                        index_before: Some(index),
-                    });
+                        BlockRole::FadesIn,
+                        la,
+                        None,
+                        (to.0, to.1 - shift),
+                        to,
+                    )
                 }
                 (false, true) => {
                     let Some(lb) = before.layouts[index].clone() else {
@@ -865,20 +819,15 @@ impl Reflow {
                         before_origin,
                         shift,
                     );
-                    let rules = build.block_rules(&lb);
-                    out.blocks.push(BlockMotion {
+                    let to = (before_origin.0, before_origin.1 + shift);
+                    build.motion(
                         index,
-                        layout: lb.clone(),
-                        before: Some(lb.clone()),
-                        paint: lb,
-                        role: BlockRole::FadesOut,
-                        from: before_origin,
-                        to: (before_origin.0, before_origin.1 + shift),
-                        opacity: 1.0,
-                        rules,
-                        follows: None,
-                        index_before: Some(index),
-                    });
+                        BlockRole::FadesOut,
+                        lb.clone(),
+                        Some(lb),
+                        before_origin,
+                        to,
+                    )
                 }
                 (true, true)
                     if let (Some((place, la)), Some(lb)) =
@@ -886,58 +835,66 @@ impl Reflow {
                         && la.hiding.band.is_some()
                         && lb.hiding.band.is_some() =>
                 {
-                    out.blocks.push(BlockMotion {
-                        index,
-                        paint: la.clone(),
-                        layout: la,
-                        before: Some(lb.clone()),
-                        role: BlockRole::Moves,
-                        from: (place.x, before_origin.1),
-                        to: (place.x, place.y),
-                        opacity: 1.0,
-                        rules: Vec::new(),
-                        follows: None,
-                        index_before: Some(index),
-                    });
+                    let (from, to) = ((place.x, before_origin.1), (place.x, place.y));
+                    build.motion(index, BlockRole::Moves, la, Some(lb.clone()), from, to)
                 }
                 (true, true) => {
-                    if let Some(drawn) = &drawn
-                        && let Some(block) = drawn.block(index)
-                    {
-                        let rules = build.block_rules(&block.layout);
-                        out.blocks.push(BlockMotion {
-                            index,
-                            layout: block.layout.clone(),
-                            paint: block.layout.clone(),
-                            before: None,
-                            role: BlockRole::Leftover,
-                            from: block.origin,
-                            to: block.origin,
-                            opacity: block.alpha,
-                            rules,
-                            follows: None,
-                            index_before: Some(index),
-                        });
+                    let Some(block) = drawn.as_ref().and_then(|drawn| drawn.block(index)) else {
+                        continue;
+                    };
+                    let (layout, at) = (block.layout.clone(), block.origin);
+                    BlockMotion {
+                        opacity: block.alpha,
+                        ..build.motion(index, BlockRole::Leftover, layout, None, at, at)
                     }
                 }
-            }
+            };
+            out.blocks.push(motion);
         }
         out.words_growing = shown > hidden_glyphs;
         out.blocks_growing = folded_in > folded_out;
         out.folds = folded_in + folded_out > 0;
         out.tables_of(before, layout, after.band, k, drawn.as_ref());
         out.gaps = super::edit::gap_motions(&before.gaps, k, &layout.gap_frames_between(), Some);
-        if let Some(drawn) = &drawn {
-            out.take_over(drawn);
+        out.settle(drawn.as_ref())
+    }
+
+    pub(super) fn empty(height: Option<(f32, f32)>, edit: Option<Rc<super::EditMap>>) -> Reflow {
+        Reflow {
+            blocks: Vec::new(),
+            pieces: Vec::new(),
+            glyphs: Vec::new(),
+            lines: Vec::new(),
+            decorations: Vec::new(),
+            tables: Vec::new(),
+            words_growing: false,
+            blocks_growing: false,
+            folds: false,
+            height,
+            gaps: Vec::new(),
+            edit,
+            starts: BTreeMap::new(),
+            glyph_origins: Vec::new(),
+            glyph_piece: Vec::new(),
+            block_pieces: HashMap::new(),
+            glyph_offsets: Vec::new(),
+            block_offsets: Vec::new(),
+            height_offset: Offset::default(),
         }
-        out.glyph_piece = vec![0; out.glyphs.len()];
-        for (p, piece) in out.pieces.iter().enumerate() {
+    }
+
+    pub(super) fn settle(mut self, drawn: Option<&Drawn>) -> Option<Reflow> {
+        if let Some(drawn) = drawn {
+            self.take_over(drawn);
+        }
+        self.glyph_piece = vec![0; self.glyphs.len()];
+        for (p, piece) in self.pieces.iter().enumerate() {
             for g in piece.glyphs.clone() {
-                out.glyph_piece[g] = p;
+                self.glyph_piece[g] = p;
             }
-            out.block_pieces.entry(piece.block).or_default().push(p);
+            self.block_pieces.entry(piece.block).or_default().push(p);
         }
-        out.moves().then_some(out)
+        self.moves().then_some(self)
     }
 
     pub(super) fn moves(&self) -> bool {
@@ -1030,7 +987,6 @@ impl Reflow {
         after_side: Side<'_>,
         shift: f32,
     ) -> (usize, usize) {
-        let first_piece = self.pieces.len();
         let before = glyphs_of(before_side.layout, before_side.origin);
         let after = glyphs_of(after_side.layout, after_side.origin);
         let before_keys = keys(&before);
@@ -1047,128 +1003,197 @@ impl Reflow {
                 .ok()
                 .map(|at| by_key[at].1)
         };
-        let after_inks = Inks::new(after_side.layout, build.theme);
-        let before_inks = Inks::new(before_side.layout, build.theme);
-        let mut matched: Vec<Option<usize>> = vec![None; before.len()];
-        let mut current: Option<usize> = None;
-        let mut previous_before: Option<usize> = None;
-        let mut shown = 0;
-        for (ai, ag) in after.iter().enumerate() {
-            match lookup(after_keys[ai]) {
-                Some(bi) => {
-                    let bg = &before[bi];
-                    let moves = (ag.x - bg.x, ag.y - bg.y);
-                    let rows = (bg.row, ag.row);
-                    let continues = current.is_some_and(|p| {
+        let mut kept = vec![false; before.len()];
+        let new: Vec<(Placed<'_>, Option<usize>)> = placed(index, after_side, &after, &after_keys)
+            .map(|at| {
+                let pair = lookup(at.key);
+                if let Some(bi) = pair {
+                    kept[bi] = true;
+                }
+                (at, pair)
+            })
+            .collect();
+        let old: Vec<(Placed<'_>, bool)> = placed(index, before_side, &before, &before_keys)
+            .zip(kept)
+            .collect();
+        self.glyph_pieces(build, &OneBlock { index, shift }, &new, &old)
+    }
+
+    pub(super) fn glyph_pieces<'a, R: PieceRows>(
+        &mut self,
+        build: &mut Build<'_>,
+        rows: &R,
+        new: &[(Placed<'a>, Option<usize>)],
+        old: &[(Placed<'a>, bool)],
+    ) -> (usize, usize) {
+        let (shown_kind, hidden_kind) = if R::EDIT {
+            (PieceKind::Insert, PieceKind::Delete)
+        } else {
+            (PieceKind::Show, PieceKind::Hide)
+        };
+        let first_piece = self.pieces.len();
+        let mut rests: Vec<(Side<'a>, usize)> = Vec::new();
+        let mut inks: HashMap<usize, Inks<'_>> = HashMap::new();
+        let mut piece_of_old: Vec<Option<usize>> = vec![None; old.len()];
+        let (mut shown, mut hidden) = (0, 0);
+        let mut current: Option<(usize, usize, usize)> = None;
+        let mut previous_old: Option<usize> = None;
+        let mut last_slide: Option<(usize, f32)> = None;
+        for (ng, pair) in new {
+            let b = ng.row;
+            if last_slide.is_some_and(|(row, _)| row != b) {
+                last_slide = None;
+            }
+            let p = match *pair {
+                Some(o) => {
+                    let og = &old[o].0;
+                    let a = og.row;
+                    let moves = (ng.glyph.x - og.glyph.x, ng.glyph.y - og.glyph.y);
+                    let continues = current.is_some_and(|(p, ca, cb)| {
                         let piece = &self.pieces[p];
                         matches!(
                             piece.kind,
                             PieceKind::Slide | PieceKind::Down | PieceKind::Up
-                        ) && piece.rows == rows
-                            && previous_before.is_some_and(|prev| prev + 1 == bi)
+                        ) && (ca, cb) == (a, b)
+                            && previous_old.is_some_and(|prev| prev + 1 == o)
                             && (piece.moves.0 - moves.0).abs() < SAME_MOVE
                             && (piece.moves.1 - moves.1).abs() < SAME_MOVE
                     });
                     if !continues {
-                        let kind = match ag.row.cmp(&bg.row) {
-                            std::cmp::Ordering::Equal => PieceKind::Slide,
-                            std::cmp::Ordering::Greater => PieceKind::Down,
-                            std::cmp::Ordering::Less => PieceKind::Up,
-                        };
-                        let line = self.line(build, after_side.layout, ag.line);
-                        self.start_piece(index, kind, rows, moves, shift, line);
-                        current = Some(self.pieces.len() - 1);
+                        let ((row_a, shift_a), (row_b, shift_b)) =
+                            (rows.old_row(a), rows.new_row(b));
+                        let line = self.line(build, ng.side.layout, ng.glyph.line);
+                        self.start_piece(
+                            ng.block,
+                            rows.kind(a, b),
+                            (row_a, row_b),
+                            moves,
+                            shift_a,
+                            line,
+                        );
+                        let p = self.pieces.len() - 1;
+                        self.pieces[p].enter_shift = shift_b;
+                        rests.push((ng.side, ng.glyph.row));
+                        current = Some((p, a, b));
                     }
-                    let p = current.expect("a piece was just made or continued");
-                    self.glyphs.push(source(ag, after_keys[ai], &after_inks));
-                    self.pieces[p].glyphs.end = self.glyphs.len();
-                    if self.pieces[p].line.is_none() {
-                        self.pieces[p].line = self.line(build, after_side.layout, ag.line);
+                    let (p, _, _) = current.expect("a piece was just made or continued");
+                    if self.pieces[p].kind == PieceKind::Slide {
+                        last_slide = Some((b, self.pieces[p].moves.0));
                     }
-                    matched[bi] = Some(p);
-                    previous_before = Some(bi);
+                    if R::EDIT {
+                        self.glyph_origins
+                            .push(Some((og.block, og.key.0, og.key.1)));
+                    }
+                    piece_of_old[o] = Some(p);
+                    previous_old = Some(o);
+                    p
                 }
                 None => {
                     shown += 1;
-                    let continues = current.is_some_and(|p| {
-                        let piece = &self.pieces[p];
-                        piece.kind == PieceKind::Show && piece.rows.1 == ag.row
-                    });
+                    let continues = current
+                        .is_some_and(|(p, _, cb)| self.pieces[p].kind == shown_kind && cb == b);
                     if !continues {
-                        let ride = current
-                            .map(|p| &self.pieces[p])
-                            .filter(|piece| {
-                                piece.kind == PieceKind::Slide && piece.rows.1 == ag.row
-                            })
-                            .map_or(0.0, |piece| piece.moves.0);
-                        let line = self.line(build, after_side.layout, ag.line);
+                        let ride = if R::EDIT {
+                            last_slide.map(|(_, along)| along)
+                        } else {
+                            current
+                                .filter(|&(p, _, cb)| {
+                                    cb == b && self.pieces[p].kind == PieceKind::Slide
+                                })
+                                .map(|(p, _, _)| self.pieces[p].moves.0)
+                        };
+                        let (row_b, shift_b) = rows.new_row(b);
+                        let line = self.line(build, ng.side.layout, ng.glyph.line);
                         self.start_piece(
-                            index,
-                            PieceKind::Show,
-                            (ag.row, ag.row),
-                            (ride, shift),
-                            shift,
+                            ng.block,
+                            shown_kind,
+                            (row_b, row_b),
+                            (ride.unwrap_or(0.0), shift_b),
+                            shift_b,
                             line,
                         );
-                        current = Some(self.pieces.len() - 1);
+                        rests.push((ng.side, ng.glyph.row));
+                        current = Some((self.pieces.len() - 1, usize::MAX, b));
                     }
-                    let p = current.expect("a piece was just made or continued");
-                    self.glyphs.push(source(ag, after_keys[ai], &after_inks));
-                    self.pieces[p].glyphs.end = self.glyphs.len();
-                    if self.pieces[p].line.is_none() {
-                        self.pieces[p].line = self.line(build, after_side.layout, ag.line);
+                    if R::EDIT {
+                        self.glyph_origins.push(None);
                     }
-                    previous_before = None;
+                    previous_old = None;
+                    current.expect("a piece was just made or continued").0
                 }
-            }
+            };
+            self.push_glyph(build, p, ng, &mut inks);
         }
-        let mut hidden = 0;
-        let mut current: Option<usize> = None;
-        for (bi, bg) in before.iter().enumerate() {
-            if matched[bi].is_some() {
+
+        let mut current: Option<(usize, usize)> = None;
+        for (o, (og, kept)) in old.iter().enumerate() {
+            if *kept {
                 current = None;
                 continue;
             }
+            let Some(host) = rows.host(o, &self.pieces, &piece_of_old) else {
+                continue;
+            };
             hidden += 1;
-            let continues = current.is_some_and(|p| self.pieces[p].rows.0 == bg.row);
+            let a = og.row;
+            let continues = current.is_some_and(|(p, ca)| {
+                self.pieces[p].kind == hidden_kind && ca == a && self.pieces[p].block == host
+            });
             if !continues {
-                let ride = bi
+                let ride = o
                     .checked_sub(1)
-                    .filter(|prev| before[*prev].row == bg.row)
-                    .and_then(|prev| matched[prev])
+                    .filter(|&prev| old[prev].0.row == a)
+                    .and_then(|prev| piece_of_old[prev])
                     .map(|p| &self.pieces[p])
                     .filter(|piece| piece.kind == PieceKind::Slide)
                     .map_or(0.0, |piece| piece.moves.0);
-                let line = self.line(build, before_side.layout, bg.line);
+                let (row_a, shift_a) = rows.old_row(a);
+                let line = self.line(build, og.side.layout, og.glyph.line);
                 self.start_piece(
-                    index,
-                    PieceKind::Hide,
-                    (bg.row, bg.row),
-                    (ride, shift),
-                    shift,
+                    host,
+                    hidden_kind,
+                    (row_a, row_a),
+                    (ride, shift_a),
+                    shift_a,
                     line,
                 );
-                current = Some(self.pieces.len() - 1);
+                rests.push((og.side, og.glyph.row));
+                current = Some((self.pieces.len() - 1, a));
             }
-            let p = current.expect("a piece was just made or continued");
-            self.glyphs.push(source(bg, before_keys[bi], &before_inks));
-            self.pieces[p].glyphs.end = self.glyphs.len();
-            if self.pieces[p].line.is_none() {
-                self.pieces[p].line = self.line(build, before_side.layout, bg.line);
+            if R::EDIT {
+                self.glyph_origins
+                    .push(Some((og.block, og.key.0, og.key.1)));
             }
+            let (p, _) = current.expect("a piece was just made or continued");
+            self.push_glyph(build, p, og, &mut inks);
         }
-        let after_rules = build.inline(after_side.layout);
-        let before_rules = build.inline(before_side.layout);
-        for p in first_piece..self.pieces.len() {
-            let piece = &self.pieces[p];
-            let (side, row, decorations) = if piece.kind == PieceKind::Hide {
-                (before_side, piece.rows.0, &before_rules)
-            } else {
-                (after_side, piece.rows.1, &after_rules)
-            };
-            self.cut_decorations(build, p, side, row, decorations);
+
+        let mut inline: HashMap<usize, Vec<crate::view::layout::RunDecoration>> = HashMap::new();
+        for (offset, (side, row)) in rests.into_iter().enumerate() {
+            let decorations = inline
+                .entry(Rc::as_ptr(side.layout) as usize)
+                .or_insert_with(|| build.inline(side.layout));
+            self.cut_decorations(build, first_piece + offset, side, row, decorations);
         }
         (shown, hidden)
+    }
+
+    fn push_glyph<'i, 'a: 'i, 'b: 'i>(
+        &mut self,
+        build: &mut Build<'b>,
+        p: usize,
+        at: &Placed<'a>,
+        inks: &mut HashMap<usize, Inks<'i>>,
+    ) {
+        let layout = at.side.layout;
+        let inks = inks
+            .entry(Rc::as_ptr(layout) as usize)
+            .or_insert_with(|| Inks::new(layout, build.theme));
+        self.glyphs.push(source(at.glyph, at.key, inks));
+        self.pieces[p].glyphs.end = self.glyphs.len();
+        if self.pieces[p].line.is_none() {
+            self.pieces[p].line = self.line(build, layout, at.glyph.line);
+        }
     }
 
     pub(super) fn cut_decorations(
@@ -1264,7 +1289,7 @@ impl Reflow {
                 from: None,
                 to,
                 opacity: 1.0,
-                first_block: first_block(table),
+                first_block: table.first_block(),
             });
         }
         for shot in &before.tables {
@@ -1452,10 +1477,7 @@ impl Reflow {
     }
 
     /// What glyph `g` ([`Reflow::glyphs`]) was on the page before the
-    /// change: its block and its character's byte there. After a change
-    /// of what is hidden, its own block and byte (`None` for a leftover of
-    /// a motion taken over); after an edit, where the edit found it
-    /// (`None` for text the edit put in).
+    /// change: its block and its character's byte there.
     pub fn glyph_before(&self, g: usize) -> Option<(usize, usize)> {
         if self.edit.is_some() {
             return self
@@ -1473,6 +1495,10 @@ impl Reflow {
     /// [`Reflow::pieces`].
     pub fn piece_of_glyph(&self, g: usize) -> Option<usize> {
         self.glyph_piece.get(g).copied()
+    }
+
+    pub(crate) fn block_slot(&self, index: usize) -> Option<usize> {
+        self.blocks.iter().position(|m| m.index == index)
     }
 
     pub(crate) fn pieces_of_block(&self, index: usize) -> &[usize] {
@@ -1538,7 +1564,52 @@ fn followed_glyph(
         .map(|(_, &g)| g)
 }
 
-impl Build<'_> {
+impl<'a> Build<'a> {
+    pub(super) fn new(after: &After<'a>, typography: &'a Typography) -> Build<'a> {
+        Build {
+            theme: after.theme,
+            typography,
+            rules: after.rules,
+            lines: HashMap::new(),
+        }
+    }
+
+    pub(super) fn motion(
+        &self,
+        index: usize,
+        role: BlockRole,
+        layout: Rc<BlockLayout>,
+        before: Option<Rc<BlockLayout>>,
+        from: (f32, f32),
+        to: (f32, f32),
+    ) -> BlockMotion {
+        let fades = matches!(
+            role,
+            BlockRole::FadesIn | BlockRole::FadesOut | BlockRole::Leftover
+        );
+        BlockMotion {
+            index,
+            paint: if role == BlockRole::Pieces {
+                without_inline(&layout)
+            } else {
+                layout.clone()
+            },
+            rules: if fades {
+                self.block_rules(&layout)
+            } else {
+                Vec::new()
+            },
+            layout,
+            before,
+            role,
+            from,
+            to,
+            opacity: if role == BlockRole::FadesIn { 0.0 } else { 1.0 },
+            follows: None,
+            index_before: Some(index),
+        }
+    }
+
     pub(super) fn inline(&self, layout: &BlockLayout) -> Vec<crate::view::layout::RunDecoration> {
         let mut out = layout.decorations.clone();
         if self.rules {

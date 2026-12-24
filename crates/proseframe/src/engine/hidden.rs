@@ -1,66 +1,5 @@
 //! Hidden text: ranges of a document an application leaves out of the
 //! view without changing the document.
-//!
-//! Two uses drive it. A heading or a toggle **folds** the blocks under it
-//! away, and a reading **omits** layers of words (repeated words, filler
-//! words, false starts that speech recognition marked), one layer at a
-//! time. Nothing is deleted: the document keeps every word, and other
-//! replicas never see what one view hides.
-//!
-//! # Who decides
-//!
-//! What is hidden is the application's state, given to the editor and
-//! never stored in the document: a [`HiddenText`] answers which ranges of
-//! the document as it stands are hidden, and the editor asks it again
-//! after every change to the document, so a range anchored to the text
-//! (an annotation, a heading's section) follows local edits, merges from
-//! other replicas and undo without the application pushing anything.
-//! [`HideAnnotations`] is the provider for the common case, the ranges of
-//! some annotation kinds, and [`HideMarks`] hides the text whose
-//! formatting marks a predicate accepts. When what a provider would answer changes for a
-//! reason of the application's own (a layer switched off, a section
-//! folded), the application says so with
-//! [`crate::document::Edit::redraw`], and the view takes
-//! the new answer in as one change.
-//!
-//! The editor never decides what to hide, and never reads what is hidden
-//! back to decide anything else.
-//!
-//! # What hidden text does
-//!
-//! - **Layout.** Hidden text takes no width, and lines break as if it
-//!   were absent. A block whose text is all hidden, or that a range covers
-//!   whole (its marker and all its text), takes no height and no spacing,
-//!   unless an inline placeholder stands at its first character: then it
-//!   keeps one line, with the placeholder on it.
-//!   A range over part of two blocks hides text in each and keeps both.
-//!   Inside a table only a whole table hides as a block; a cell's text
-//!   hides inline.
-//! - **The caret** never stands inside hidden text. An arrow key steps
-//!   over a hidden range in one move, word movement and a double click's
-//!   word are computed over the visible text, and Shift-movement extends
-//!   over a hidden range whole.
-//! - **Deleting.** A selection that contains hidden text deletes it with
-//!   the rest. An implicit delete never does: Backspace and Delete beside
-//!   a hidden range skip it and remove the visible character beyond, and a
-//!   word or line delete removes the visible text in its reach and leaves
-//!   the hidden text where it is, in as many pieces as that takes.
-//!   Backspace at the start of a block right after a block hidden whole
-//!   (and Delete at the end of one right before such a block) removes
-//!   nothing: joining the two would carry text into, or out of, what
-//!   cannot be seen.
-//! - **Typing** at the edge of a hidden range goes outside it and takes
-//!   its marks from the visible side the caret is on.
-//! - **Copying** follows the range's [`HiddenKind`]: a
-//!   [`HiddenKind::Folded`] range is copied with a selection around it, a
-//!   [`HiddenKind::Omitted`] one is left out, in every format a copy
-//!   writes. A cut is a copy and then a delete of the selection, so
-//!   cutting over an omitted range removes its text and does not put it
-//!   on the clipboard.
-//! - **A placeholder** ([`Placeholder`]), when a range asks for one, holds
-//!   room in its place (on the line, or a band between blocks) for the
-//!   application to draw and click, and the caret steps over it as one
-//!   character.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -91,21 +30,34 @@ pub enum PlaceholderSize {
     Block(f32),
 }
 
+/// Where a line may break beside an inline [`Placeholder`]'s room. The
+/// room itself is never cut in two.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlaceholderBreaks {
+    /// Nowhere: the room keeps to the words on both sides of it, as a
+    /// no-break space would.
+    #[default]
+    Neither,
+    /// Before the room, which then starts the next line at its full width.
+    Before,
+    /// After the room, so what follows it can start the next line.
+    After,
+    /// On either side.
+    Both,
+}
+
+impl PlaceholderBreaks {
+    pub(crate) fn before(self) -> bool {
+        matches!(self, PlaceholderBreaks::Before | PlaceholderBreaks::Both)
+    }
+
+    pub(crate) fn after(self) -> bool {
+        matches!(self, PlaceholderBreaks::After | PlaceholderBreaks::Both)
+    }
+}
+
 /// Room a hidden range asks the view to hold in its place: a fold marker,
 /// a toggle, a count of what is hidden.
-///
-/// The view draws nothing there itself. It reserves the room, reports the
-/// rectangle (`crate::extension::frame::Prepared::placeholders`) so an
-/// extension paints it and takes clicks on it, steps the caret over it as
-/// one character, and gives assistive technology the `label`.
-///
-/// An inline placeholder stands at the range's first character, when
-/// that character is in a line of text (a block that is not hidden
-/// whole; a block whose text is all hidden keeps its line for an inline
-/// placeholder at its first character); a block placeholder stands in
-/// place of the first block the range hides whole. Where that place does
-/// not exist the placeholder is not shown. Where hidden ranges overlap or touch they hide as one run,
-/// and only a placeholder of a range starting the run is shown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placeholder {
     /// The room it holds.
@@ -119,11 +71,10 @@ pub struct Placeholder {
     /// A band only: the application draws the band's selected look
     /// itself (an extension painting into its room, as a node view that
     /// [draws its selection](crate::extension::node::NodeView::draws_selection)
-    /// does), so the view draws no selection fill over it. Default
-    /// `false`: a selection that holds the band's run fills the band, as
-    /// it fills a selected block atom's box. An inline placeholder is
-    /// selected with the text of its line either way.
+    /// does), so the view draws no selection fill over it.
     pub draws_own_selection: bool,
+    /// Room on a line only: where the line may break beside it.
+    pub breaks: PlaceholderBreaks,
 }
 
 impl Placeholder {
@@ -134,6 +85,7 @@ impl Placeholder {
             label: label.into(),
             key: 0,
             draws_own_selection: false,
+            breaks: PlaceholderBreaks::Neither,
         }
     }
 
@@ -145,6 +97,7 @@ impl Placeholder {
             label: label.into(),
             key: 0,
             draws_own_selection: false,
+            breaks: PlaceholderBreaks::Neither,
         }
     }
 
@@ -160,6 +113,14 @@ impl Placeholder {
     #[must_use]
     pub fn drawing_own_selection(mut self) -> Placeholder {
         self.draws_own_selection = true;
+        self
+    }
+
+    /// This room with the line free to break beside it, where `breaks`
+    /// says: for room in place of a space.
+    #[must_use]
+    pub fn with_breaks(mut self, breaks: PlaceholderBreaks) -> Placeholder {
+        self.breaks = breaks;
         self
     }
 
@@ -220,22 +181,6 @@ impl HiddenRange {
 /// computed from outside the document and not stored in it, as a
 /// [`crate::extension::TextColors`] is.
 ///
-/// The document asks it about itself as it stands, once after every
-/// change (an edit, a merge, an undo), and again after
-/// [`crate::document::Edit::redraw`]; the answer is kept
-/// until then. So a range that follows the text by itself (an
-/// annotation's, a section's, anything the provider derives from the
-/// document) needs nothing more; a provider that keeps positions of its
-/// own has to move them itself. Text typed at the edge of a hidden range
-/// goes outside it in the document; whether the provider's next answer
-/// grows over it is the provider's (an annotation does not:
-/// annotations never expand).
-///
-/// The answer may be in any order, overlap, and run past the end.
-/// An implementation that reads state the application changes shares it
-/// through an `Rc<RefCell<_>>` it only reads, and the application calls
-/// `rehide` after changing it.
-///
 /// ```
 /// use proseframe::engine::hidden::{HiddenRange, HiddenText};
 /// use proseframe::model::{Contents, Range};
@@ -273,9 +218,7 @@ impl std::fmt::Debug for dyn HiddenText + '_ {
 
 /// Hide the text of every annotation of some kinds: anchored data the
 /// document already has, used as the source without copying offsets
-/// around. The annotations follow the text through edits, merges and
-/// undo, and never grow over text typed at their edges, so neither does
-/// what they hide.
+/// around.
 ///
 /// ```
 /// use proseframe::engine::hidden::{HiddenKind, HideAnnotations};
@@ -330,17 +273,6 @@ impl HiddenText for HideAnnotations {
 /// marked filler, a stretch a reader switched off, anything the marks on
 /// the text already say.
 ///
-/// The predicate is asked about each run's formatting marks, the whole
-/// set at once, so it can weigh one mark against another (hide what a
-/// `cleanup` mark names unless a `keep` mark is there too). It must give
-/// the same answer for the same marks: what it hides follows the text by
-/// itself through edits, merges and undo. To hide by a different rule
-/// (a layer switched on), install a new `HideMarks` under the same name.
-///
-/// After a change, only the blocks the change touched are read again
-/// ([`crate::engine::block_cache`]), so typing a letter costs the runs of
-/// one block, however long the document is.
-///
 /// ```
 /// use proseframe::engine::hidden::{HiddenKind, HideMarks};
 ///
@@ -352,13 +284,8 @@ impl HiddenText for HideAnnotations {
 /// ```
 pub struct HideMarks {
     kind: HiddenKind,
-    hides: Hides,
+    hides: MarksPredicate,
     reads: RefCell<crate::engine::block_cache::BlockCache<BlockSpans>>,
-}
-
-enum Hides {
-    Named(BTreeSet<String>),
-    Weighed(MarksPredicate),
 }
 
 type MarksPredicate = Box<dyn Fn(&BTreeSet<Mark>) -> bool>;
@@ -371,15 +298,13 @@ impl HideMarks {
     pub fn new(kind: HiddenKind, hides: impl Fn(&BTreeSet<Mark>) -> bool + 'static) -> HideMarks {
         HideMarks {
             kind,
-            hides: Hides::Weighed(Box::new(hides)),
+            hides: Box::new(hides),
             reads: RefCell::new(crate::engine::block_cache::BlockCache::new()),
         }
     }
 
     /// Hide the text carrying any mark named in `names`, whatever its
-    /// value, copying it as `kind` says. It reads the marks through
-    /// [`Contents::mark_ranges_of`], as a hider of the application's own
-    /// can.
+    /// value, copying it as `kind` says.
     ///
     /// ```
     /// use proseframe::engine::hidden::{HiddenKind, HideMarks};
@@ -392,14 +317,13 @@ impl HideMarks {
         I: IntoIterator<Item = T>,
         T: Into<String>,
     {
-        HideMarks {
-            kind,
-            hides: Hides::Named(names.into_iter().map(Into::into).collect()),
-            reads: RefCell::new(crate::engine::block_cache::BlockCache::new()),
-        }
+        let names: BTreeSet<String> = names.into_iter().map(Into::into).collect();
+        HideMarks::new(kind, move |marks| {
+            marks.iter().any(|mark| names.contains(&mark.name))
+        })
     }
 
-    fn read_block(&self, hides: &MarksPredicate, doc: &Contents, index: usize) -> BlockSpans {
+    fn read_block(&self, doc: &Contents, index: usize) -> BlockSpans {
         let mut out = BlockSpans::new();
         let Some(runs) = doc.block_runs(index) else {
             return out;
@@ -408,7 +332,7 @@ impl HideMarks {
         let mut at = 0;
         for run in runs.iter() {
             let end = at + run.len();
-            if hides(&run.formatting) {
+            if (self.hides)(&run.formatting) {
                 match out.last_mut() {
                     Some(last) if last.end == at => last.end = end,
                     _ => out.push(at..end),
@@ -430,22 +354,8 @@ impl std::fmt::Debug for HideMarks {
 
 impl HiddenText for HideMarks {
     fn hidden(&self, doc: &Contents) -> Vec<HiddenRange> {
-        let hides = match &self.hides {
-            Hides::Named(names) => {
-                return doc
-                    .mark_ranges_of(names)
-                    .into_iter()
-                    .map(|(_, range)| HiddenRange {
-                        range,
-                        kind: self.kind,
-                        placeholder: None,
-                    })
-                    .collect();
-            }
-            Hides::Weighed(hides) => hides,
-        };
         let mut reads = self.reads.borrow_mut();
-        reads.update(doc, |doc, index| self.read_block(hides, doc, index));
+        reads.update(doc, |doc, index| self.read_block(doc, index));
         let mut out = Vec::new();
         for (index, spans) in reads.iter() {
             if spans.is_empty() {
@@ -620,10 +530,6 @@ impl VisibleText {
 
 /// What is hidden in one state of a document: every provider's answer,
 /// resolved against the document it was asked about.
-///
-/// Positions and block indices are that document's; the editor and the
-/// layout each use it with the document state it was resolved for and
-/// resolve again after a change.
 #[derive(Debug, Default)]
 pub struct Hidden {
     spans: Vec<Range>,
@@ -634,6 +540,15 @@ pub struct Hidden {
     stamp: Option<(ChangeMark, u64)>,
     shown: Option<Vec<ShownSpan>>,
     left: Vec<usize>,
+    ranges: Vec<HiddenRange>,
+    len: usize,
+    since: Option<Since>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Since {
+    before: (ChangeMark, u64),
+    pub(crate) blocks: std::ops::Range<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -652,22 +567,9 @@ impl ShownSpan {
 
 impl Hidden {
     /// Resolve `ranges` against `doc`: merge them, find the blocks they hide
-    /// whole and the placeholders that can be shown. What
-    /// [`Hiding::resolve`] does with its providers' answers; public so a
-    /// layout used without an editor can be given a set
-    /// (`crate::extension::layout::DocumentLayout::set_hidden`).
+    /// whole and the placeholders that can be shown.
     pub fn resolve(doc: &Contents, ranges: Vec<HiddenRange>) -> Hidden {
-        let len = doc.len();
-        let mut ranges: Vec<HiddenRange> = ranges
-            .into_iter()
-            .map(|mut hidden| {
-                let (a, b) = (hidden.range.start.min(len), hidden.range.end.min(len));
-                hidden.range = Range::new(a, b);
-                hidden
-            })
-            .filter(|hidden| !hidden.range.is_empty())
-            .collect();
-        ranges.sort_by_key(|hidden| hidden.range.start);
+        let ranges = in_order(doc, ranges);
         let spans = merged(ranges.iter().map(|hidden| hidden.range));
         let omitted = merged(
             ranges
@@ -732,7 +634,108 @@ impl Hidden {
             stamp: None,
             shown: None,
             left: Vec::new(),
+            ranges,
+            len: doc.len(),
+            since: None,
         }
+    }
+
+    fn resolve_after(before: &Hidden, doc: &Contents, ranges: Vec<HiddenRange>) -> Hidden {
+        let ranges = in_order(doc, ranges);
+        match before.edited_to(doc, &ranges) {
+            Some(hidden) => Hidden { ranges, ..hidden },
+            None => Hidden::resolve(doc, ranges),
+        }
+    }
+
+    fn edited_to(&self, doc: &Contents, ranges: &[HiddenRange]) -> Option<Hidden> {
+        let (mark, generation) = self.stamp?;
+        let changes = doc.changes_since(mark)?;
+        if changes.iter().any(|change| change.structure_changed) {
+            return None;
+        }
+        let first = changes.iter().map(|change| change.blocks.start).min()?;
+        let end = changes.iter().map(|change| change.blocks.end).max()?;
+        if first >= end || end > doc.block_count() {
+            return None;
+        }
+        let in_table = |block| doc.cache.block_parts(block).0.cell_table().is_some();
+        if (first..end).any(in_table) {
+            return None;
+        }
+        let marker = doc.cache.block_start(first);
+        let (_, text_end) = doc.cache.text_bounds(end - 1);
+        let shift = Shift {
+            from: self.len,
+            to: doc.len(),
+        };
+        let was_end = shift.back(text_end)?;
+        let before = |ranges: &[HiddenRange]| ranges.partition_point(|h| h.range.start <= marker);
+        let through =
+            |ranges: &[HiddenRange], end| ranges.partition_point(|h| h.range.start <= end);
+        let (was, now) = (&self.ranges, ranges);
+        let (was_from, now_from) = (before(was), before(now));
+        let (was_to, now_to) = (through(was, was_end), through(now, text_end));
+        let kept = was[..was_from] == now[..now_from]
+            && was[..was_from].iter().all(|h| h.range.end <= marker)
+            && was[was_from..was_to].iter().all(|h| h.range.end <= was_end)
+            && now[now_from..now_to]
+                .iter()
+                .all(|h| h.range.end <= text_end)
+            && was.len() - was_to == now.len() - now_to
+            && was[was_to..].iter().zip(&now[now_to..]).all(|(was, now)| {
+                shift.range(was.range) == now.range
+                    && was.kind == now.kind
+                    && was.placeholder == now.placeholder
+            });
+        if !kept {
+            return None;
+        }
+        let edited = Hidden::resolve(doc, now[now_from..now_to].to_vec());
+        let spans = |was: &[Range], edited: Vec<Range>| {
+            let from = was.partition_point(|span| span.start <= marker);
+            let to = was.partition_point(|span| span.start <= was_end);
+            let after = was[to..].iter().map(|span| shift.range(*span));
+            let mut out = Vec::with_capacity(from + edited.len() + was.len() - to);
+            out.extend_from_slice(&was[..from]);
+            out.extend(edited);
+            out.extend(after);
+            out
+        };
+        let shown = |was: &[ShownPlaceholder], edited: Vec<ShownPlaceholder>| {
+            let from = was.partition_point(|shown| shown.range.start <= marker);
+            let to = was.partition_point(|shown| shown.range.start <= was_end);
+            let after = was[to..].iter().map(|shown| shift.placeholder(shown));
+            (was[..from].iter().cloned())
+                .chain(edited)
+                .chain(after)
+                .collect()
+        };
+        let mut whole = self.whole.clone();
+        let from = whole.partition_point(|&block| block < first);
+        let to = whole.partition_point(|&block| block < end);
+        whole.splice(from..to, edited.whole);
+        Some(Hidden {
+            spans: spans(&self.spans, edited.spans),
+            omitted: spans(&self.omitted, edited.omitted),
+            whole,
+            inline: shown(&self.inline, edited.inline),
+            bands: shown(&self.bands, edited.bands),
+            stamp: None,
+            shown: None,
+            left: Vec::new(),
+            ranges: Vec::new(),
+            len: doc.len(),
+            since: Some(Since {
+                before: (mark, generation),
+                blocks: first..end,
+            }),
+        })
+    }
+
+    pub(crate) fn edited_since(&self, before: &Hidden) -> Option<std::ops::Range<usize>> {
+        let since = self.since.as_ref()?;
+        (before.stamp == Some(since.before)).then(|| since.blocks.clone())
     }
 
     pub(crate) fn left(&self) -> &[usize] {
@@ -891,8 +894,7 @@ impl Hidden {
         if self.hides_block(index) {
             return false;
         }
-        let text_start = doc.cache.block_start(index) + 1;
-        let text_end = text_start + doc.cache.block_parts(index).1;
+        let (text_start, text_end) = doc.cache.text_bounds(index);
         !(pos > text_start && pos < text_end && self.hides(pos - 1) && self.hides(pos))
     }
 
@@ -916,8 +918,7 @@ impl Hidden {
             return Some(pos);
         }
         let index = doc.cache.block_index_at(pos.saturating_sub(1));
-        let text_start = doc.cache.block_start(index) + 1;
-        let text_end = text_start + doc.cache.block_parts(index).1;
+        let (text_start, text_end) = doc.cache.text_bounds(index);
         if !self.hides_block(index) {
             let span = self.span_at(pos)?;
             return Some(if forward {
@@ -937,12 +938,8 @@ impl Hidden {
             if self.hides_block(block) {
                 continue;
             }
-            let start = doc.cache.block_start(block) + 1;
-            return Some(if forward {
-                start
-            } else {
-                start + doc.cache.block_parts(block).1
-            });
+            let (start, end) = doc.cache.text_bounds(block);
+            return Some(if forward { start } else { end });
         }
     }
 
@@ -950,6 +947,46 @@ impl Hidden {
     pub fn nearest(&self, doc: &Contents, pos: usize, forward: bool) -> Option<usize> {
         self.snap(doc, pos, forward)
             .or_else(|| self.snap(doc, pos, !forward))
+    }
+}
+
+fn in_order(doc: &Contents, mut ranges: Vec<HiddenRange>) -> Vec<HiddenRange> {
+    let len = doc.len();
+    ranges.retain_mut(|hidden| {
+        let (a, b) = (hidden.range.start.min(len), hidden.range.end.min(len));
+        hidden.range = Range::new(a, b);
+        !hidden.range.is_empty()
+    });
+    ranges.sort_by_key(|hidden| hidden.range.start);
+    ranges
+}
+
+struct Shift {
+    from: usize,
+    to: usize,
+}
+
+impl Shift {
+    fn back(&self, pos: usize) -> Option<usize> {
+        (pos + self.from).checked_sub(self.to)
+    }
+
+    fn range(&self, range: Range) -> Range {
+        let at = |pos: usize| pos + self.to - self.from;
+        Range::new(at(range.start), at(range.end))
+    }
+
+    fn placeholder(&self, shown: &ShownPlaceholder) -> ShownPlaceholder {
+        ShownPlaceholder {
+            anchor: match shown.anchor {
+                PlaceholderAnchor::Inline(at) => {
+                    PlaceholderAnchor::Inline(at + self.to - self.from)
+                }
+                block => block,
+            },
+            range: self.range(shown.range),
+            placeholder: shown.placeholder.clone(),
+        }
     }
 }
 
@@ -1014,20 +1051,18 @@ fn merged(ranges: impl Iterator<Item = Range>) -> Vec<Range> {
 }
 
 fn inline_line(doc: &Contents, ranges: &[HiddenRange], span: Range) -> Option<usize> {
-    if doc.is_block(span.start) {
+    let from = ranges.partition_point(|hidden| hidden.range.start < span.start);
+    let placeholder = ranges[from..]
+        .iter()
+        .take_while(|hidden| hidden.range.start == span.start)
+        .find_map(|hidden| hidden.placeholder.as_ref())?;
+    if !matches!(placeholder.size, PlaceholderSize::Inline(_)) || doc.is_block(span.start) {
         return None;
     }
     let block = doc.cache.block_index_at(span.start);
-    if doc.cache.block_start(block) + 1 != span.start
-        || doc.cache.block_parts(block).0.cell_table().is_some()
-    {
-        return None;
-    }
-    let placeholder = ranges
-        .iter()
-        .filter(|hidden| hidden.range.start == span.start)
-        .find_map(|hidden| hidden.placeholder.as_ref())?;
-    matches!(placeholder.size, PlaceholderSize::Inline(_)).then_some(block)
+    (doc.cache.block_start(block) + 1 == span.start
+        && doc.cache.block_parts(block).0.cell_table().is_none())
+    .then_some(block)
 }
 
 fn whole_blocks(doc: &Contents, spans: &[Range]) -> Vec<usize> {
@@ -1081,22 +1116,78 @@ fn whole_blocks(doc: &Contents, spans: &[Range]) -> Vec<usize> {
     out
 }
 
+#[derive(Debug)]
+pub(crate) struct Providers<P: ?Sized> {
+    list: RefCell<Vec<(String, Rc<P>)>>,
+    generation: Cell<u64>,
+}
+
+impl<P: ?Sized> Default for Providers<P> {
+    fn default() -> Providers<P> {
+        Providers {
+            list: RefCell::new(Vec::new()),
+            generation: Cell::new(0),
+        }
+    }
+}
+
+impl<P: ?Sized> Providers<P> {
+    pub(crate) fn list(&self) -> std::cell::Ref<'_, Vec<(String, Rc<P>)>> {
+        self.list.borrow()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.borrow().is_empty()
+    }
+
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.list
+            .borrow()
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    pub(crate) fn bump(&self) {
+        self.generation.set(self.generation.get() + 1);
+    }
+
+    pub(crate) fn set(&self, name: String, provider: Rc<P>) -> Option<Rc<P>> {
+        let mut list = self.list.borrow_mut();
+        match list.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, slot)) => Some(std::mem::replace(slot, provider)),
+            None => {
+                list.push((name, provider));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn remove(&self, name: &str) -> Option<Rc<P>> {
+        let mut list = self.list.borrow_mut();
+        let at = list.iter().position(|(n, _)| n == name)?;
+        Some(list.remove(at).1)
+    }
+
+    pub(crate) fn detached(&self) -> Providers<P> {
+        Providers {
+            list: RefCell::new(self.list.borrow().clone()),
+            generation: Cell::new(self.generation.get()),
+        }
+    }
+}
+
 /// The application's hidden text for one editor: the providers, by name,
 /// and what they answered for the document as it last stood. It carries
 /// the application's drawn text too ([`crate::engine::drawn`]), which is
 /// shared the same way.
-///
-/// The document owns one and its layout holds the same one
-/// ([`crate::extension::layout::DocumentLayout::set_hiding`]), so the two
-/// always see the same answer for the same document: it is asked once per
-/// state of the document and kept until the document changes or
-/// [`crate::document::Edit::redraw`] says the answer did. Providers come and go with the
-/// features that add them ([`crate::document::Feature::hide`]), and a
-/// caret is moved out of what became hidden.
 #[derive(Debug)]
 pub struct Hiding {
-    providers: RefCell<Vec<(String, Rc<dyn HiddenText>)>>,
-    generation: Cell<u64>,
+    providers: Providers<dyn HiddenText>,
     cache: RefCell<Option<(Rc<Hidden>, u64)>>,
     empty: Rc<Hidden>,
     drawing: crate::engine::drawn::Drawing,
@@ -1112,8 +1203,7 @@ impl Hiding {
     /// Nothing hidden.
     pub fn new() -> Hiding {
         Hiding {
-            providers: RefCell::new(Vec::new()),
-            generation: Cell::new(0),
+            providers: Providers::default(),
             cache: RefCell::new(None),
             empty: Rc::new(Hidden::default()),
             drawing: crate::engine::drawn::Drawing::default(),
@@ -1124,11 +1214,6 @@ impl Hiding {
     /// resolved, asked again only when the document or the providers
     /// changed since the last call. With no provider this is the same
     /// empty set every time.
-    ///
-    /// The hidden-text providers are asked first, then the drawn-text
-    /// providers (their shown letters' spare letters are hidden too). So a
-    /// hidden-text provider that learns of a change can have a drawn-text
-    /// provider forget what it holds before that one is asked.
     pub fn resolve(&self, doc: &Contents) -> Rc<Hidden> {
         self.resolve_for(doc, None)
     }
@@ -1142,7 +1227,7 @@ impl Hiding {
     }
 
     fn resolve_for(&self, doc: &Contents, first: Option<&[std::ops::Range<usize>]>) -> Rc<Hidden> {
-        if self.providers.borrow().is_empty()
+        if self.providers.is_empty()
             && self
                 .drawing
                 .asked_for(doc, first)
@@ -1150,10 +1235,13 @@ impl Hiding {
         {
             return self.empty.clone();
         }
-        let stamp = (doc.change_mark(), self.generation.get());
+        let stamp = (doc.change_mark(), self.providers.generation());
         let drawn_at = self.drawing.asked_count();
+        let unedited = |mark| doc.changes_since(mark).is_some_and(<[_]>::is_empty);
         if let Some((hidden, at)) = self.cache.borrow().as_ref()
-            && hidden.stamp == Some(stamp)
+            && hidden
+                .stamp
+                .is_some_and(|(mark, generation)| generation == stamp.1 && unedited(mark))
             && *at == drawn_at
             && covers(&hidden.left, first)
         {
@@ -1161,7 +1249,7 @@ impl Hiding {
         }
         let mut left = Vec::new();
         let mut ranges: Vec<HiddenRange> = Vec::new();
-        for (_, provider) in self.providers.borrow().iter() {
+        for (_, provider) in self.providers.list().iter() {
             let (answer, later) = doc.asking_first(first, || provider.hidden(doc));
             ranges.extend(answer);
             left.extend(later);
@@ -1192,7 +1280,16 @@ impl Hiding {
                     .map(HiddenRange::omitted),
             );
         }
-        let mut hidden = Hidden::resolve(doc, ranges);
+        let before = self
+            .cache
+            .borrow()
+            .as_ref()
+            .map(|(before, _)| before.clone())
+            .filter(|before| before.stamp.is_some_and(|(_, at)| at == stamp.1));
+        let mut hidden = match before {
+            Some(before) => Hidden::resolve_after(&before, doc, ranges),
+            None => Hidden::resolve(doc, ranges),
+        };
         hidden.stamp = Some(stamp);
         hidden.shown = shown;
         hidden.left = left;
@@ -1205,21 +1302,17 @@ impl Hiding {
     /// [`crate::document::Edit::redraw`] runs: a change to
     /// what is hidden that is not a change to the document.
     pub fn generation(&self) -> u64 {
-        self.generation.get()
+        self.providers.generation()
     }
 
     /// Whether any provider is installed.
     pub fn is_active(&self) -> bool {
-        !self.providers.borrow().is_empty()
+        !self.providers.is_empty()
     }
 
     /// The names of the providers, in the order they were added.
     pub fn names(&self) -> Vec<String> {
-        self.providers
-            .borrow()
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect()
+        self.providers.names()
     }
 
     pub(crate) fn set(
@@ -1227,38 +1320,26 @@ impl Hiding {
         name: String,
         provider: Rc<dyn HiddenText>,
     ) -> Option<Rc<dyn HiddenText>> {
-        let mut providers = self.providers.borrow_mut();
-        let previous = match providers.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, slot)) => Some(std::mem::replace(slot, provider)),
-            None => {
-                providers.push((name, provider));
-                None
-            }
-        };
-        drop(providers);
+        let previous = self.providers.set(name, provider);
         self.changed();
         previous
     }
 
     pub(crate) fn remove(&self, name: &str) -> Option<Rc<dyn HiddenText>> {
-        let mut providers = self.providers.borrow_mut();
-        let at = providers.iter().position(|(n, _)| n == name)?;
-        let (_, previous) = providers.remove(at);
-        drop(providers);
+        let previous = self.providers.remove(name)?;
         self.changed();
         Some(previous)
     }
 
     pub(crate) fn changed(&self) {
-        self.generation.set(self.generation.get() + 1);
+        self.providers.bump();
         *self.cache.borrow_mut() = None;
     }
 
     pub(crate) fn detached(&self) -> Hiding {
         Hiding {
-            providers: RefCell::new(self.providers.borrow().clone()),
-            generation: Cell::new(self.generation.get()),
-            cache: RefCell::new(None),
+            providers: self.providers.detached(),
+            cache: self.cache.clone(),
             empty: self.empty.clone(),
             drawing: self.drawing.detached(),
         }
@@ -1267,8 +1348,7 @@ impl Hiding {
     /// What is drawn in `doc` as it stands ([`crate::engine::drawn::Drawn`]):
     /// the drawn-text providers' answers, resolved against what is hidden,
     /// asked again only when the document, what is hidden or the providers
-    /// changed since the last call. With no provider this is the same empty
-    /// set every time.
+    /// changed since the last call.
     pub fn drawn(&self, doc: &Contents) -> Rc<crate::engine::drawn::Drawn> {
         self.drawn_for(doc, None)
     }
@@ -1291,7 +1371,7 @@ impl Hiding {
         }
         let hidden = self.resolve_for(doc, first);
         self.drawing
-            .resolve_for(doc, &hidden, self.generation.get(), first)
+            .resolve_for(doc, &hidden, self.providers.generation(), first)
     }
 
     /// A counter that moves every time a drawn-text provider is added or
@@ -1479,7 +1559,7 @@ mod tests {
     }
 
     #[test]
-    fn typing_a_letter_with_hide_marks_re_reads_the_runs_of_its_block_alone() {
+    fn typing_and_asking_with_hide_marks_re_read_the_runs_of_their_block_alone() {
         use crate::engine::{Command, Editor, Selection, SurfaceConfig};
         let mut doc = crate::model::testing::fresh();
         let bold = Mark::flag(crate::model::builtin::BOLD);
@@ -1500,15 +1580,27 @@ mod tests {
         );
         let _ = ed.hidden();
 
-        MARKS_RUNS_READ.with(|n| n.set(0));
         let at = ed.document().block(10).unwrap().range.start + 2;
         ed.set_selection(Selection::caret(at)).unwrap();
-        ed.execute(Command::InsertText("x".into())).unwrap();
-        let _ = ed.hidden();
-        assert_eq!(
-            MARKS_RUNS_READ.with(|n| n.get()),
-            ed.document().block_runs(10).unwrap().len()
-        );
+        let runs = ed.document().block_runs(10).unwrap().len();
+        let read = |ed: &mut Editor, act: &dyn Fn(&mut Editor)| {
+            MARKS_RUNS_READ.with(|n| n.set(0));
+            act(ed);
+            let _ = ed.hidden();
+            MARKS_RUNS_READ.with(|n| n.get())
+        };
+        let type_a_letter = |ed: &mut Editor| {
+            ed.execute(Command::InsertText("x".into())).unwrap();
+        };
+        assert_eq!(read(&mut ed, &type_a_letter), runs);
+        let asked = read(&mut ed, &|ed| {
+            for _ in 0..3 {
+                assert!(ed.can(&Command::SplitBlock));
+                assert!(ed.can(&Command::InsertText("y".into())));
+            }
+        });
+        assert!(asked <= 6 * 2 * runs, "six dry runs read {asked} runs");
+        assert_eq!(read(&mut ed, &type_a_letter), runs, "after the dry runs");
     }
 
     #[test]

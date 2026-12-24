@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use crate::view::shaper::{ShapeRequest, ShapedText, Shaper, StyledRun};
+use crate::view::shaper::{ShapeRequest, ShapedText, Shaper, StyledRun, breaking_space};
 use crate::view::typography::{Hyphenation, Hyphens};
 
 use super::hung::Ends;
@@ -99,6 +99,7 @@ pub(super) struct Hyphenating<'a> {
     dictionary: Option<Dictionary>,
     soft: &'a [usize],
     glued: &'a [std::ops::Range<usize>],
+    openings: &'a [usize],
     base: usize,
     ends: Ends<'a>,
 }
@@ -116,6 +117,7 @@ impl<'a> Hyphenating<'a> {
         dictionary: None,
         soft: &[],
         glued: &[],
+        openings: &[],
         base: 0,
         ends: Ends::OFF,
     };
@@ -131,6 +133,7 @@ impl<'a> Hyphenating<'a> {
             dictionary,
             soft: &[],
             glued: &[],
+            openings: &[],
             base: 0,
             ends: Ends::OFF,
         }
@@ -144,6 +147,7 @@ impl<'a> Hyphenating<'a> {
         self,
         soft: &'b [usize],
         glued: &'b [std::ops::Range<usize>],
+        openings: &'b [usize],
     ) -> Hyphenating<'b>
     where
         'a: 'b,
@@ -153,6 +157,7 @@ impl<'a> Hyphenating<'a> {
             dictionary: self.dictionary,
             soft,
             glued,
+            openings,
             base: self.base,
             ends: self.ends,
         }
@@ -167,6 +172,7 @@ impl<'a> Hyphenating<'a> {
             dictionary: self.dictionary,
             soft: self.soft,
             glued: self.glued,
+            openings: self.openings,
             base: self.base,
             ends,
         }
@@ -184,7 +190,7 @@ impl<'a> Hyphenating<'a> {
     }
 
     pub(super) fn is_off(&self) -> bool {
-        !self.hyphenates() && self.ends.is_off()
+        !self.hyphenates() && self.openings.is_empty() && self.ends.is_off()
     }
 
     fn hyphenates(&self) -> bool {
@@ -193,6 +199,14 @@ impl<'a> Hyphenating<'a> {
             Hyphens::Manual => !self.soft.is_empty(),
             Hyphens::Auto => !self.soft.is_empty() || self.dictionary.is_some(),
         }
+    }
+
+    pub(super) fn openings(&self, line: &str) -> Vec<usize> {
+        self.openings
+            .iter()
+            .filter(|&&at| at > self.base && at < self.base + line.len())
+            .map(|&at| at - self.base)
+            .collect()
     }
 
     fn points(&self, line: &str) -> Vec<usize> {
@@ -316,8 +330,9 @@ pub(super) fn greedy_line(
     hyphenating: Hyphenating<'_>,
 ) -> Lines {
     let points = hyphenating.points(request.text);
+    let openings = hyphenating.openings(request.text);
     let mut shaped = shape_line(shaper, request, indent);
-    if points.is_empty() && hyphenating.ends.is_off() {
+    if points.is_empty() && openings.is_empty() && hyphenating.ends.is_off() {
         return Lines::of(shaped);
     }
     let text = request.text;
@@ -357,14 +372,16 @@ pub(super) fn greedy_line(
             if let Some(pulled) = pull(&shaped, row, (request, start), hyphenating, room(row)) {
                 return Some(pulled);
             }
-            if !allowed(row, in_a_row) {
-                return None;
-            }
+            let points = if allowed(row, in_a_row) {
+                &points[..]
+            } else {
+                &[]
+            };
             choose(
                 &shaped,
                 row,
                 (text, start),
-                &points,
+                (points, &openings),
                 room(row),
                 &hyphen_width,
             )
@@ -374,16 +391,9 @@ pub(super) fn greedy_line(
             break;
         };
         let row_start = start + shaped.fragments[row].byte_range.start;
-        let head = if row == 0 {
-            None
-        } else {
-            let piece = Piece::of(request, start..row_start);
-            let head = shape_line(shaper, &piece.request(request), now);
-            if head.fragments.len() != row {
-                out.append(Lines::of(shaped), (start, chars_to(start)));
-                break;
-            }
-            Some(head)
+        let Some(head) = rows_above(shaper, request, (&shaped, row), start, now) else {
+            out.append(Lines::of(shaped), (start, chars_to(start)));
+            break;
         };
         let piece = Piece::of(request, row_start..at);
         if !hyphen {
@@ -395,8 +405,8 @@ pub(super) fn greedy_line(
                 out.append(Lines::of(shaped), (start, chars_to(start)));
                 break;
             }
-            if let Some(head) = head {
-                out.append(Lines::of(head), (start, chars_to(start)));
+            for (rows, from) in head {
+                out.append(Lines::of(rows), (from, chars_to(from)));
             }
             out.append(Lines::of(alone), (row_start, chars_to(row_start)));
             in_a_row = 0;
@@ -419,8 +429,8 @@ pub(super) fn greedy_line(
             out.append(Lines::of(shaped), (start, chars_to(start)));
             break;
         };
-        if let Some(head) = head {
-            out.append(Lines::of(head), (start, chars_to(start)));
+        for (rows, from) in head {
+            out.append(Lines::of(rows), (from, chars_to(from)));
         }
         let hyphen_row = out.rows();
         out.append(Lines::of(alone), (row_start, chars_to(row_start)));
@@ -437,53 +447,117 @@ pub(super) fn greedy_line(
     out
 }
 
+fn rows_above(
+    shaper: &dyn Shaper,
+    request: &ShapeRequest<'_>,
+    (shaped, row): (&ShapedText, usize),
+    start: usize,
+    indent: Indent,
+) -> Option<Vec<(ShapedText, usize)>> {
+    let from = |row: usize| start + shaped.fragments[row].byte_range.start;
+    let cuts_a_word = |row: usize| splits_letters(request.text, from(row));
+    let word_row = (1..=row).rev().find(|&row| !cuts_a_word(row)).unwrap_or(0);
+    let mut out = Vec::new();
+    for rows in [0..word_row, word_row..row] {
+        if rows.is_empty() {
+            continue;
+        }
+        let indent = if rows.start == 0 {
+            indent
+        } else {
+            indent.after_first()
+        };
+        let piece = Piece::of(request, from(rows.start)..from(rows.end));
+        let set = shape_line(shaper, &piece.request(request), indent);
+        if set.fragments.len() != rows.len() {
+            return None;
+        }
+        out.push((set, from(rows.start)));
+    }
+    Some(out)
+}
+
+fn splits_letters(text: &str, at: usize) -> bool {
+    let before = text[..at].chars().next_back();
+    let after = text[at..].chars().next();
+    before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)
+}
+
 fn choose(
     shaped: &ShapedText,
     row: usize,
     (text, start): (&str, usize),
-    points: &[usize],
+    (points, openings): (&[usize], &[usize]),
     room: f32,
     hyphen_width: &dyn Fn(usize) -> f32,
 ) -> Option<Choice> {
     let frag = &shaped.fragments[row];
-    let next = shaped.fragments.get(row + 1)?;
+    let below = shaped
+        .fragments
+        .get(row + 1..)
+        .filter(|rows| !rows.is_empty())?;
     let row_start = start + frag.byte_range.start;
     let end = start + frag.byte_range.end;
-    let next_end = start + next.byte_range.end;
-    let before = text[..end].chars().next_back()?;
     let after = text[end..].chars().next()?;
-    if after.is_whitespace() || frag.hard_break {
+    if frag.hard_break {
         return None;
     }
-    let cut = before.is_alphanumeric() && after.is_alphanumeric();
-    let word_end = text[end..]
-        .find(char::is_whitespace)
-        .map_or(text.len(), |at| end + at);
+    let word_end = |ends_word: fn(char) -> bool| {
+        text[end..]
+            .find(ends_word)
+            .map_or(text.len(), |at| end + at)
+    };
+    let hyphened = if after.is_whitespace() {
+        0..0
+    } else if splits_letters(text, end) {
+        row_start + 1..end + 1
+    } else {
+        end + 1..word_end(char::is_whitespace)
+    };
+    let opened = if text[..end].ends_with(breaking_space) {
+        end + 1..word_end(breaking_space)
+    } else {
+        row_start + 1..word_end(breaking_space).max(end + 1)
+    };
     let x = |frag: &crate::view::shaper::LineFragment, from: usize, at: usize| {
         let i = text[from..at].chars().count();
         frag.xs.get(i).copied().unwrap_or(0.0) - frag.xs[0]
     };
     let full = frag.xs.last().copied().unwrap_or(0.0) - frag.xs[0];
-    let fits = |at: usize| {
+    let fits = |at: usize, hyphen: bool| {
         let wide = if at <= end {
             x(frag, row_start, at)
         } else {
-            full + x(next, end, at)
+            let past = below
+                .iter()
+                .take_while(|next| start + next.byte_range.start < at);
+            full + past
+                .map(|next| {
+                    let from = start + next.byte_range.start;
+                    x(next, from, at.min(start + next.byte_range.end))
+                })
+                .sum::<f32>()
         };
-        wide + hyphen_width(at) <= room + FITS
+        let hyphen = if hyphen { hyphen_width(at) } else { 0.0 };
+        wide + hyphen <= room + FITS
     };
-    let candidates = points.iter().rev().filter(|&&at| {
-        if cut {
-            at > row_start && at <= end
-        } else {
-            at > end && at < word_end && at <= next_end
-        }
-    });
-    candidates.copied().find(|&at| fits(at)).map(|at| Choice {
-        row,
-        at,
-        hyphen: true,
-    })
+    let last = |points: &[usize], reach: std::ops::Range<usize>, hyphen: bool| {
+        let at = points
+            .iter()
+            .rev()
+            .find(|&&at| reach.contains(&at) && fits(at, hyphen))?;
+        Some(Choice {
+            row,
+            at: *at,
+            hyphen,
+        })
+    };
+    let hyphened = last(points, hyphened, true);
+    let opened = last(openings, opened, false);
+    [hyphened, opened]
+        .into_iter()
+        .flatten()
+        .max_by_key(|choice| choice.at)
 }
 
 fn pull(

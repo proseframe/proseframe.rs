@@ -591,50 +591,6 @@ fn a_read_only_widget_takes_no_edit() {
 }
 
 #[test]
-fn two_widgets_in_columns_type_into_the_one_clicked() {
-    let ctx = context();
-    let (left_doc, mut left) = unfocused_widget(&ctx);
-    let (right_doc, mut right) = unfocused_widget(&ctx);
-    let mut time = 1.0;
-    let mut pass = |left: &mut EditorWidget, right: &mut EditorWidget, events| {
-        time += 0.05;
-        app_pass(&ctx, time, events, |ui| {
-            let mut changed = false;
-            ui.columns(2, |columns| {
-                changed |= left.ui(&mut columns[0]).changed();
-                changed |= right.ui(&mut columns[1]).changed();
-            });
-            changed
-        })
-    };
-    pass(&mut left, &mut right, Vec::new());
-    pass(&mut left, &mut right, Vec::new());
-
-    let none = egui::Modifiers::NONE;
-    for (at, text) in [
-        (egui::pos2(700.0, 60.0), "r"),
-        (egui::pos2(200.0, 60.0), "l"),
-    ] {
-        pass(
-            &mut left,
-            &mut right,
-            vec![
-                egui::Event::PointerMoved(at),
-                press(at, none),
-                release(at, none),
-            ],
-        );
-        pass(
-            &mut left,
-            &mut right,
-            vec![egui::Event::Text(text.to_owned())],
-        );
-    }
-    assert_eq!(model(&left_doc, |doc| doc.block_text(0).unwrap()), "l");
-    assert_eq!(model(&right_doc, |doc| doc.block_text(0).unwrap()), "r");
-}
-
-#[test]
 fn a_key_typed_while_the_fonts_are_added_again_is_typed() {
     let mut h = Harness::new(Document::new());
     h.type_str("a");

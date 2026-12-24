@@ -10,20 +10,6 @@ use crate::view::clock::{Clock, SystemClock};
 
 /// Who is editing, and their clock: what every change a document makes
 /// on this replica is stamped with.
-///
-/// The author is the id the application gives the person, not a name. The
-/// clock is sampled once per operation (a command, an edit, a key): the
-/// same sample groups Undo and stamps the change's time. A running
-/// application keeps the default, the wall clock
-/// ([`SystemClock`]); a test gives a [`crate::view::clock::ManualClock`].
-///
-/// A session also says whether the person may write
-/// ([`Session::with_access`]): a document starts with its session's
-/// access, and can give the store an author of its own
-/// ([`Session::with_store_author`]). A session can keep no Undo history
-/// at all ([`Session::without_undo`]).
-///
-/// Clones share the clock.
 #[derive(Clone)]
 pub struct Session {
     author: String,
@@ -49,10 +35,7 @@ impl Session {
     /// This session, giving each store it creates, opens or forks the
     /// author `author` in the store's own format, where the store keeps
     /// one: Automerge records it on every change, beside the change's
-    /// actor. It is not the person's id ([`Self::author`]), which goes
-    /// in the change's record. A store that keeps no author of its own
-    /// (memory, Yrs) ignores it. Each document this session works on gets
-    /// a fresh Automerge actor for it.
+    /// actor.
     #[must_use]
     pub fn with_store_author(self, author: impl Into<Vec<u8>>) -> Session {
         Session {
@@ -82,10 +65,7 @@ impl Session {
 
     /// This session, keeping no Undo history for the documents it creates
     /// and opens: typing, commands and edits from code make no Undo entry,
-    /// so Undo and Redo find nothing to take back. For a document whose
-    /// edits nobody takes back where it is shown, such as a page shown
-    /// beside its earlier versions. Everything else is recorded as in any
-    /// session: the changes, their author and their time.
+    /// so Undo and Redo find nothing to take back.
     #[must_use]
     pub fn without_undo(self) -> Session {
         Session {
@@ -246,9 +226,6 @@ impl Initial {
     /// The document starts with `content`'s blocks, each with its own
     /// type, instead of one empty paragraph. What it starts with is not an
     /// edit anyone made: it leaves no Undo entry and no change to observe.
-    /// Content the profile's schema or surface does not take makes
-    /// [`crate::Document::create`] fail, where a paste of it would be made
-    /// to fit.
     #[must_use]
     pub fn content(self, content: Fragment) -> Initial {
         Initial {

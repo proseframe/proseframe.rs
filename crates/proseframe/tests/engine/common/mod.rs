@@ -6,4 +6,5 @@ pub mod editors;
 pub mod isolated;
 pub mod keystroke_script;
 pub mod render;
+pub mod steps;
 pub mod tables;

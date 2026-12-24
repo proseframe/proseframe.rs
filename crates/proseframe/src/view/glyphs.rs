@@ -18,22 +18,13 @@ pub struct PositionedGlyph {
     /// included).
     pub y: f32,
     /// UTF-8 byte index of the glyph's character in the block text
-    /// ([`BlockLayout::text`]), whatever string the shaper was given. The
-    /// hyphen drawn at the end of a hyphenated row
-    /// ([`crate::view::typography::Hyphenation`]) stands for no character
-    /// of the text: it is a glyph of the row's last character. A letter drawn
-    /// in another case as several characters
-    /// ([`crate::view::typography::TextCase`], `ß` as `SS`) has each of their
-    /// glyphs as its own.
+    /// ([`BlockLayout::text`]), whatever string the shaper was given.
     pub byte_index: usize,
     /// A color glyph; it has no outline worth cutting.
     pub is_emoji: bool,
 }
 
 crate::model::pub_for_internals_item! {
-    /// Which paint line holds a row and which of its wrapped rows it is:
-    /// `(index into the paint lines, sub-row)`. `paint_rows` are `(first row,
-    /// rows)` per paint line, in order.
     pub fn locate_paint_row(
         paint_rows: impl IntoIterator<Item = (usize, usize)>,
         row: usize,
@@ -49,11 +40,6 @@ crate::model::pub_for_internals_item! {
 /// The glyphs of one row, a paint line at a time: left to right on a row
 /// of left-to-right text, and on a row with right-to-left text each
 /// directional run's glyphs, the runs in the text's order.
-///
-/// An explicit iterator rather than a stack of `flat_map`s: this runs
-/// over every affected row of every frame that changes, so `next` is a
-/// plain loop over the run and glyph indices with one comparison per
-/// glyph and no allocation.
 #[derive(Debug)]
 pub struct RowGlyphs<'a> {
     layout: Option<&'a BlockLayout>,
@@ -206,14 +192,6 @@ impl Iterator for RowGlyphs<'_> {
 /// The glyphs of `row` of a block whose top is at document-space
 /// `block_top`, left to right. Empty for a row that has no glyphs (an
 /// empty row, a row index past the block).
-///
-/// A block holding inline atoms is shaped from a *substituted* string
-/// (each sentinel replaced by no-break spaces), as is a block drawn in
-/// another case (its letters in that case), so the byte index a shaper
-/// hands back indexes that string. It is mapped back through
-/// [`BlockLayout::atom_bytes`] and the placeholder glyphs — which stand
-/// for no character of the block — are dropped, so `byte_index` is
-/// always an index into [`BlockLayout::text`].
 pub fn row_glyphs(layout: &BlockLayout, block_top: f32, row: usize) -> RowGlyphs<'_> {
     row_glyphs_at(layout, 0.0, block_top, row)
 }

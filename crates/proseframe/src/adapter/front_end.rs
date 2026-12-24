@@ -1,49 +1,5 @@
 //! For a front-end author: what a GUI toolkit's adapter builds on.
 //!
-//! Nothing here names a UI framework. A document is laid out, measured,
-//! hit-tested and decorated the same way whoever paints it; a front end
-//! supplies a shaper, a surface to paint on, the clipboard and the
-//! platform's input. Three do: `proseframe::gpui` (a retained toolkit),
-//! `proseframe::egui` (immediate mode) and `proseframe-cosmic` (a
-//! windowless rasterizer that writes pages to PNG). The extension API they
-//! host is [`crate::extension`].
-//!
-//! # Writing an adapter
-//!
-//! A toolkit's adapter drives a [`View`] through **eight doors** and lends
-//! it the toolkit for each call ([`Toolkit`]). Start from [`View`]'s
-//! documentation, which says what to call when.
-//!
-//! It **implements** four things:
-//!
-//! 1. [`Surface`], the verbs every frame is drawn in: two rectangle
-//!    fills, a polyline, shaped glyphs ([`Glyphs`]), a clip and a part
-//!    (each a scope the surface paints inside), and the opacity glyphs are
-//!    drawn at.
-//! 2. [`Clipboard`]: read and write the system clipboard's text, HTML and
-//!    the token a copy puts beside its text ([`ClipContent`]).
-//! 3. [`Platform`]: ask for a frame, set the cursor, take focus.
-//! 4. A [`crate::extension::shaper::Shaper`], with its three required
-//!    methods, whose lines answer the five methods of
-//!    [`shaper::ShapedLineData`] (the core walks their glyphs). Until
-//!    shaped lines are plain values, the toolkit also downcasts its own
-//!    lines back to paint them ([`crate::extension::shaper::PaintGlyphs::downcast`],
-//!    [`shaper::MarkerInk::downcast`]).
-//!
-//! It **calls** the doors: [`View::new`], [`View::event`],
-//! [`View::measure`], [`View::frame`], [`View::ime`], [`View::ime_query`],
-//! [`View::accessibility`] and [`View::accessibility_action`]. Each answers
-//! a [`Response`] (or the frame's [`Framed`]); what the view needs of the
-//! window meanwhile it asks through the [`Platform`] it was lent.
-//!
-//! The toolkit's own protocols stay its own: its widget or element, its
-//! input method object (each of its calls one line onto [`View::ime`] or
-//! [`View::ime_query`]), its key and pointer events turned into [`Event`]s,
-//! and its accessibility tree built from [`View::accessibility`]'s nodes.
-//!
-//! A whole adapter, with a surface that only counts what it is asked to
-//! draw:
-//!
 //! ```
 //! use std::time::Duration;
 //!
@@ -137,28 +93,6 @@
 //! assert_eq!(doc.read(|read| read.plain_text().as_str().to_owned())?, "Agenda");
 //! # Ok::<(), proseframe::document::Error>(())
 //! ```
-//!
-//! # Below the doors
-//!
-//! Input reaches a view through the doors only: the controller that
-//! sequences each event, and the event methods it backs, are the crate's
-//! own. What the doors are built on for drawing stays public, for a
-//! renderer that draws a document without a window or input
-//! (`proseframe-cosmic` writes pages to PNG this way):
-//!
-//! - [`FrontEnd`], the state a view carries between frames (the scroll,
-//!   the theme, the caret's blink, the extensions). [`Mount::open`] makes
-//!   one for a document, beside its layout, and [`Mount::bind`] joins the
-//!   two to the document as a [`Bound`] for one call.
-//! - [`Bound::prepare`] lays out one frame, and [`Bound::prepare_settled`]
-//!   repeats it until the scroll stops moving, for one still image;
-//!   [`Bound::place`] says where document `(0, 0)` goes.
-//! - [`paint::run`] draws the prepared frame through an
-//!   [`crate::extension::Painter`] and [`paint::Hooks`].
-//! - The shaping helpers ([`shaper`]), the accessibility runs ([`a11y`]),
-//!   the input method's UTF-16 arithmetic ([`ime`]) and the clipboard's
-//!   payloads ([`clipboard`]), which a toolkit's own protocols convert
-//!   from.
 
 pub mod a11y;
 pub mod binding;

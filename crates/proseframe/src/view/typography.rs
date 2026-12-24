@@ -1,25 +1,16 @@
 //! Type sizes, line heights, block spacing, and every other length the
 //! view lays out or paints with.
-//!
-//! [`Typography`] is style data the host supplies: nothing the view
-//! measures or draws with is a constant of its own. Its [`Default`] is a
-//! deliberately plain fallback, not a look.
 
 use std::time::Duration;
 
 use crate::model::{Block, ListMarker, ListStyle, Schema, builtin};
 
 use crate::view::fonts::{MONO_FAMILY, READING_FAMILY};
-use crate::view::shaper::Script;
+use crate::view::shaper::{Script, StyledRun};
 
 /// A length that follows the space it sits in: `base * fraction`,
 /// clamped to `min..=max`. What the base is depends on the field that
 /// holds it (a block's text inset, a row's height).
-///
-/// A fixed length is `fraction: 0.0` with `min == max`
-/// ([`Scaled::fixed`]). A `min` above `max` is not an error, since a host
-/// may hand a user these numbers: `max` wins, and a NaN bound is no
-/// bound.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scaled {
     /// The share of the base.
@@ -75,10 +66,7 @@ pub struct DecorationStyle {
     pub underline_below_descenders: bool,
     /// Break an underline where a letter's descender crosses it, with a
     /// small gap on each side (`text-decoration-skip-ink`). Off by
-    /// default. It takes the `skip-ink` feature, which reads glyph
-    /// outlines; without it, and under a shaper that cannot hand over its
-    /// faces ([`crate::extension::shaper::Shaper::face`]), the line is
-    /// drawn whole.
+    /// default.
     pub skip_ink: bool,
 }
 
@@ -219,13 +207,7 @@ impl FontVariation {
 /// Letter and word spacing, in ems of the text's size, as CSS's
 /// `letter-spacing` and `word-spacing` set them: [`TextSpacing::letter`]
 /// is added after every character, and [`TextSpacing::word`] after every
-/// space (U+0020) on top of that. Negative values tighten. Zero for both
-/// is the face's own spacing, the default. A NaN or infinite value counts
-/// as zero.
-///
-/// The spacing is part of shaping, so rows wrap with it and the caret,
-/// hit testing, selection and accessibility bounds follow it. Inline code
-/// and code blocks are set without it.
+/// space (U+0020) on top of that. Negative values tighten.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextSpacing {
     /// Added after every character, in ems.
@@ -252,14 +234,7 @@ fn finite_or_zero(em: f32) -> f32 {
 /// The case text is drawn in, as CSS's `text-transform` sets it. Only the
 /// drawing changes: the document keeps the letters as they were typed, so
 /// copy, find, spelling, the accessibility tree and the stores see them,
-/// and the caret, hit testing and selection stay on them. A letter whose
-/// other case is longer (German `ß` drawn as `SS`) is one character with a
-/// wider cell: no caret lands inside what it is drawn as.
-///
-/// The mapping is Unicode's full one, with Turkish and Azerbaijani dotted
-/// and dotless `i` and Lithuanian's dot above when the block's language
-/// ([`Typography::language`], the block's [`crate::model::builtin::LANG`])
-/// is one of those. Inline code and code blocks keep the case typed.
+/// and the caret, hit testing and selection stay on them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextCase {
     /// As typed. The default.
@@ -279,19 +254,13 @@ pub enum TextCase {
 /// Which punctuation a block's rows hang outside their edges, as CSS's
 /// `hanging-punctuation` sets it. A hung character is drawn past the edge
 /// and does not count toward the row's width: rows wrap, align and justify
-/// as if it were not there, so the text's edge looks straight. The caret,
-/// hit testing and selection follow it where it is drawn. A right-to-left
-/// paragraph hangs its start on the right and its end on the left.
-///
-/// Everything is off by default, so nothing hangs.
+/// as if it were not there, so the text's edge looks straight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct HangingPunctuation {
     /// An opening bracket or quote that starts the block hangs outside the
     /// start edge of its first row (CSS's `first`), from wherever that row
     /// starts: past a first-line indent, or at the edge when the block
-    /// hangs its other rows. The opening characters are Unicode's open,
-    /// initial and final punctuation (`Ps`, `Pi`, `Pf`) and the straight
-    /// quotes `'` and `"`.
+    /// hangs its other rows.
     pub first: bool,
     /// A closing bracket or quote that ends the block's text hangs outside
     /// the end edge of its last row (CSS's `last`). The closing characters
@@ -344,13 +313,6 @@ impl Default for TabSize {
 }
 
 /// How a block's rows are broken, as CSS's `text-wrap-style` sets it.
-///
-/// Every style breaks rows only where ordinary wrapping may, and keeps the
-/// rows ordinary wrapping makes for a paragraph line: balance and pretty
-/// choose among the same break opportunities. The rows are aligned and
-/// justified against the full column, so a centered, balanced heading stays
-/// centered. A line break (Shift-Enter) ends a line, and each line is
-/// balanced or made pretty on its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextWrap {
     /// Each row takes as many words as fit, as CSS's `auto` does. The
@@ -359,18 +321,12 @@ pub enum TextWrap {
     Auto,
     /// The rows are as even as they can be: the block is wrapped at the
     /// narrowest width that keeps the row count ordinary wrapping gives, as
-    /// CSS's `balance` does. For headings, titles and other short blocks: a
-    /// block of more rows than [`Typography::balance_row_limit`] is wrapped
-    /// as [`TextWrap::Auto`].
+    /// CSS's `balance` does.
     Balance,
     /// A paragraph line does not end on a short row, as CSS's `pretty`
     /// does: when its last row is shorter than [`Typography::pretty_last_row`]
     /// of the column, words move down from the rows before it until it is
-    /// not. Only the last four rows of the line change, no row is added, and
-    /// no row is left emptier than a word and the spaces around it, the most
-    /// ordinary wrapping leaves empty. When no move reaches the length, the
-    /// last row takes as many words as those rules allow; when none can move,
-    /// the rows stay as ordinary wrapping made them.
+    /// not.
     Pretty,
 }
 
@@ -379,14 +335,6 @@ pub enum TextWrap {
 /// alphabetic` does on a box, so the text sits optically centered in its
 /// padding: the cap height of the first row at the top of the content, the
 /// baseline of the last row at its bottom.
-///
-/// It trims the first block's first row and the last block's last row of
-/// the document, and only a block of text: not a code block's panel, a
-/// block in a table cell or a block an application draws. Each row keeps
-/// its line height; the block is that much shorter and the rows after the
-/// trimmed top move up with it. The cap height is the shaper's
-/// ([`crate::view::shaper::LineMetrics::cap_height`]); a shaper that cannot
-/// give one trims to the top of the glyph box (CSS's `text` edge).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextBoxTrim {
     /// Nothing is trimmed. The default.
@@ -412,13 +360,6 @@ impl TextBoxTrim {
 
 /// Whether and where a block's words are broken across rows with a hyphen,
 /// as CSS's `hyphens` sets it.
-///
-/// A soft hyphen (U+00AD) in the text is a place a word may break. It draws
-/// nothing and takes no width unless a row ends there, and then the row
-/// ends with a hyphen ([`Hyphenation::character`]). The hyphen is drawn and
-/// measured at the end of the row, not inserted into the text: copy, the
-/// accessibility tree and find see the word whole, and the caret, hit
-/// testing and selection stay on the word's own characters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Hyphens {
     /// No word is broken with a hyphen, not even at a soft hyphen, which
@@ -431,9 +372,7 @@ pub enum Hyphens {
     /// A word also breaks where the dictionary of its language allows
     /// ([`Typography::language`], the block's
     /// [`crate::model::builtin::LANG`]), as CSS's `auto` does. A word with a
-    /// soft hyphen breaks only at its soft hyphens. Dictionaries come with
-    /// the `hyphenation` feature; without it, or for a language it has no
-    /// dictionary for, this is [`Hyphens::Manual`].
+    /// soft hyphen breaks only at its soft hyphens.
     Auto,
 }
 
@@ -441,10 +380,6 @@ pub enum Hyphens {
 /// end of a broken row, and the limits a dictionary break keeps to, as
 /// CSS's `hyphens`, `hyphenate-character` and `hyphenate-limit-chars` set
 /// them.
-///
-/// A word is broken only where ordinary wrapping would otherwise move it
-/// whole to the next row, or cut it because it is wider than the row: the
-/// row takes as much of the word as fits with the hyphen after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hyphenation {
     /// Where words may break. Default [`Hyphens::Manual`].
@@ -461,10 +396,7 @@ pub struct Hyphenation {
     /// Default 2.
     pub min_after: usize,
     /// The most rows in a row that may end with a hyphen, as CSS's
-    /// `hyphenate-limit-lines` sets it; `None` for no limit. Once that many
-    /// rows in a row have ended with one, the next row breaks without
-    /// hyphenating, moving its last word whole to the row after it, or
-    /// cutting it when it is wider than the row. Default 2.
+    /// `hyphenate-limit-lines` sets it; `None` for no limit.
     pub max_consecutive: Option<u8>,
 }
 
@@ -486,17 +418,6 @@ impl Default for Hyphenation {
 /// `font-feature-settings` set them: the style and spacing of figures,
 /// which ligatures are drawn, and the face's stylistic sets and character
 /// variants.
-///
-/// Every choice left at its default (`None`, or no set) is the face's own
-/// default, so [`FontFeatures::default`] changes nothing. A feature the
-/// face does not have is ignored: oldstyle figures in a face with none are
-/// its ordinary figures.
-///
-/// Style, not document content: it lives on the [`Typography`] (per block
-/// kind) and on a mark's or an annotation's look
-/// ([`crate::view::look::Look::features`]), and nothing of it is stored in
-/// the document, so paste and copy do not carry it. Code is set without
-/// it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FontFeatures {
@@ -652,10 +573,6 @@ pub struct Typography {
     pub bold_family: Option<String>,
     /// The weight the reading family is set in, on the CSS scale
     /// (`font-weight`: 400 regular, 700 bold), for text that is not bold.
-    /// A front end that selects faces by weight takes it (GPUI's
-    /// `Font::weight`, which a variable face with a `wght` axis meets
-    /// exactly); one that cannot (egui) ignores it. Code is set in the
-    /// mono family's own weights. Default 400.
     pub weight: f32,
     /// The weight bold text is set in within the reading family, when
     /// [`Typography::bold_family`] is `None`. Default 700.
@@ -664,19 +581,15 @@ pub struct Typography {
     /// contrast or optical-size axis, a `wght` that must not follow
     /// [`Typography::weight`]): `(tag, value)` in the axis's own units.
     /// Axes the face does not have are ignored. Empty by default.
-    ///
-    /// Carried as data so every front end sees the same typography and a
-    /// change lays the page out again. A front end applies what its text
-    /// stack can express: the GPUI front end hands them to the host's
-    /// font builder (`proseframe::gpui::set_font_builder`), since GPUI
-    /// itself has no axis settings to put them in; egui ignores them.
     pub variations: Vec<FontVariation>,
     /// The monospace family for inline code and code blocks. Handled like
     /// [`Typography::family`]: this is the default guess, and
     /// [`crate::view::fonts::typography_for`] replaces it with the first of
     /// [`crate::view::fonts::MONO_FAMILIES`] the platform actually has.
     pub mono_family: String,
-    /// Code font size as a fraction of the surrounding size.
+    /// Code font size as a fraction of the surrounding size. GPUI sets
+    /// inline code at it through the host's `RunFields::set_size`; without
+    /// one it draws inline code at the surrounding size.
     pub code_size: f32,
     /// How far the quad behind an inline code run is grown horizontally
     /// past the run's glyphs. It is *padding around* the ink: the glyphs
@@ -767,31 +680,11 @@ pub struct Typography {
     /// How far the first line of a paragraph starts in from the
     /// paragraph's left edge, as CSS's `text-indent` does. The lines after
     /// it keep to the edge, and the first line wraps that much sooner.
-    ///
-    /// It goes to paragraphs set as body text, and to each part of a block
-    /// split into parts ([`crate::extension::BlockParts`]), since each
-    /// reads as a paragraph of its own. A paragraph in a quotation takes
-    /// it, measured from the quotation's inset. A heading, a code block, a
-    /// list item and anything inside one, and a paragraph in a table cell
-    /// do not: a list item's first line is the marker's, and a cell is too
-    /// narrow for prose. Only the first row of a paragraph is set in, not
-    /// the row after a line break within it.
-    ///
-    /// An indent wider than half the paragraph's width is set at half
-    /// its width, so the first line always keeps room for text. Zero, a
-    /// negative length and NaN set nothing in. Default 0.
-    ///
-    /// A paragraph that opens the document, or follows a heading, starts
-    /// flush, as books set the first paragraph of a chapter or section,
-    /// unless [`Typography::indent_openings`] is set. Atom blocks between
-    /// (an image, a label) do not count: the paragraph after them still
-    /// opens.
     pub first_line_indent: f32,
     /// Whether a paragraph that opens the document, or follows a heading,
     /// takes [`Typography::first_line_indent`] as every other paragraph
     /// does, as CSS's `text-indent` on each paragraph would. Default
-    /// false: it starts flush. A block drawn as parts that opens sets none
-    /// of its parts in.
+    /// false: it starts flush.
     pub indent_openings: bool,
     /// How superscript is set when the face has no superior glyphs for it
     /// ([`crate::extension::shaper::RunPosition`]): by default at 70% of the size around it, its
@@ -806,23 +699,11 @@ pub struct Typography {
     /// size. Default 0.7, as browsers draw them.
     pub small_caps: f32,
     /// How much wider than its natural width a space in a justified row
-    /// may grow, as a multiple of the row's font size. A row that would
-    /// need its spaces wider than that is left at its start instead of
-    /// spread, as a row with no space is, so a narrow column gets a ragged
-    /// row rather than a gaping one. Default 0.5. Zero, a negative value
-    /// and NaN spread nothing. A block set to
-    /// [`crate::model::Alignment::JustifyAll`] asked for every row spread
-    /// and is spread whatever this says.
+    /// may grow, as a multiple of the row's font size.
     pub justify_stretch_limit: f32,
     /// How far apart the tab stops of a block without stops of its own
     /// ([`crate::model::TabStops`]) are, in spaces of the block's font or
-    /// as a length, as CSS's `tab-size` sets them. A tab advances the text
-    /// after it to the next multiple of that from the block's start edge,
-    /// the edge its rows keep to without a first-line or hanging indent;
-    /// one that would pass the end of its row stops there. A block with
-    /// stops of its own takes these past its last stop. Default 8 spaces,
-    /// as CSS's. Zero, a negative value and NaN make a tab as wide as
-    /// nothing.
+    /// as a length, as CSS's `tab-size` sets them.
     pub tab_size: TabSize,
     /// Gap between a list marker's right edge and the item text, scaled by
     /// the block's text inset.
@@ -830,8 +711,7 @@ pub struct Typography {
     /// What a numbered list item's marker shows at depths 0, 1 and 2,
     /// repeating from there (depth 3 is depth 0's), unless the item names
     /// its own ([`crate::model::builtin::MARKER`]). Default decimal,
-    /// lower-alpha, lower-roman: `1.`, `a.`, `i.`. A bullet shape here
-    /// draws that bullet.
+    /// lower-alpha, lower-roman: `1.`, `a.`, `i.`.
     pub number_markers: [ListMarker; 3],
     /// What a bulleted list item's marker shows at depths 0, 1 and 2,
     /// repeating from there, unless the item names its own. Default disc,
@@ -890,24 +770,21 @@ impl Typography {
         }
     }
 
+    /// The size a run is set at in text of `font_size`, before a
+    /// superscript or subscript scales it: [`Typography::code_size`] of it
+    /// for inline code, `font_size` for every other run. `block_mono` says
+    /// the block is a code block, whose own size already counts the
+    /// fraction.
+    pub fn run_size(&self, run: &StyledRun, font_size: f32, block_mono: bool) -> f32 {
+        if run.code && !block_mono {
+            font_size * self.code_size
+        } else {
+            font_size
+        }
+    }
+
     /// The style of one block: its own type's, plus whatever the
     /// containers it is inside add.
-    ///
-    /// List and code-like styling comes from the schema's own properties,
-    /// so a user-defined type gets it too: `list` gives the marker and the
-    /// indent per level, `code_like` gives the panel and the monospace
-    /// face. The built-in `heading` is matched by name and reads its
-    /// `level` attribute for the size. A type the schema does not know,
-    /// or knows without any of those properties, is set as body text.
-    ///
-    /// A container adds nothing here: the room a container keeps (a
-    /// quotation's inset and bar) is its node view's
-    /// ([`crate::extension::node`]), which the layout adds
-    /// ([`crate::extension::layout::DocumentLayout::block_style`]).
-    ///
-    /// A block in a table cell is set in its cell: only the list items
-    /// inside the table count. The ones around the table indent the table
-    /// instead ([`Typography::table_indent`]).
     pub fn block_style(&self, schema: &Schema, block: &Block) -> BlockStyle {
         let body = BlockStyle {
             font_size: self.body_size,
@@ -1001,8 +878,7 @@ impl Typography {
     /// How far the list items around the table a block's cell is in set
     /// the table in from the content's left edge, each as it would a
     /// paragraph in the same place (an item's text edge). Zero for a block
-    /// in no table. The containers around it set it in by their node
-    /// views' insets, which the layout adds.
+    /// in no table.
     pub fn table_indent(&self, schema: &Schema, block: &Block) -> f32 {
         let Some(table) = block.parents.iter().rposition(|p| p == builtin::TABLE) else {
             return 0.0;
@@ -1053,16 +929,6 @@ fn list_items(schema: &Schema, parents: &[String]) -> usize {
 }
 
 impl Default for Typography {
-    /// A deliberately plain fallback, not a look: ordinary sizes (16 px
-    /// on a 24 px line, headings at the browser's 2, 1.5, 1.17, 1, 0.83
-    /// and 0.67 em, bold), square corners, no measure (the column fills the view), and
-    /// the browser's own list indent. A host supplies its own.
-    ///
-    /// The families are Noto Serif and Noto Sans Mono, the faces in the
-    /// repository's `fixtures/fonts` that the PNG renderer and the tests
-    /// set text in. A front end that takes its families from where it is
-    /// placed (the GPUI view made with `EditorView::new`) replaces both
-    /// and keeps the rest.
     fn default() -> Self {
         Typography {
             family: READING_FAMILY.to_owned(),
@@ -1242,9 +1108,7 @@ pub struct BlockStyle {
     /// How much further in than [`BlockStyle::indent`] every row after the
     /// first of the paragraph, and of each of its parts, starts: the hang
     /// the node views around the block and its own ask for
-    /// ([`crate::extension::node::Insets::hanging`]). When it is set, the
-    /// block takes no first-line indent. The layout hangs the rows by at
-    /// most half the text's width.
+    /// ([`crate::extension::node::Insets::hanging`]).
     pub hanging_indent: f32,
     /// Right inset of the text within the block (a code block's padding).
     pub inset_right: f32,

@@ -13,15 +13,6 @@ use super::{BlockLayout, DocumentLayout, Rect, StackItem};
 /// block renderers, and the node views' `paint` and `paint_over` of the
 /// node and of the nodes inside it, at the node's current wrap width, in
 /// **node-local space** (the origin at the top-left of the node's frame).
-/// Never the caret, the selection, an extension's layer or a hosted
-/// element, and nothing the presentation does to the node (it is painted
-/// whole and opaque; the host picks the opacity).
-///
-/// Paint it with [`paint::run_image`], through a painter that hands out
-/// [`NodeImage::blocks`] as its exposed blocks and puts node-local
-/// `(0, 0)` where the host wants it, and hooks whose
-/// [`paint::PaintParts::nodes`] are [`NodeImage::nodes`]: what GPUI's
-/// `NodeImageElement` and egui's `EditorWidget::paint_node_image` do.
 #[derive(Clone, Debug)]
 pub struct NodeImage {
     node: NodeRef,
@@ -72,17 +63,11 @@ impl NodeImage {
     }
 }
 
-/// A node's image ([`NodeImage`]).
 impl DocumentLayout {
     /// The image of `node` ([`NodeImage`]): its blocks laid out where they
     /// are not (the node scrolled off, or collapsed by the presentation),
     /// sharing their layouts with the flow, and its paint steps in
-    /// node-local space at its current wrap width. `None` when the node is
-    /// not found, or every block of it is hidden.
-    ///
-    /// A table inside it is drawn as the page draws it. Laid out off the
-    /// page, a block's height may change from its estimate and move what
-    /// is below it, as any measurement does.
+    /// node-local space at its current wrap width.
     pub fn node_image(
         &mut self,
         doc: &Document,
@@ -95,7 +80,7 @@ impl DocumentLayout {
         for index in blocks.clone() {
             self.ensure_block(doc, index, shaper);
         }
-        self.ensure_places();
+        self.settle_tables();
         let takes_room = |slot: &super::Slot| !(slot.hiding.whole && slot.hiding.band.is_none());
         if !blocks.clone().any(|index| takes_room(&self.slots[index])) {
             return None;
@@ -122,7 +107,7 @@ impl DocumentLayout {
             })
             .collect();
         let frame = match own {
-            Some(n) => self.own_frame(n),
+            Some(n) => self.frame_of(&self.nodes[n]),
             None => self.blocks_box(blocks.clone()),
         };
         let (fx, fy) = (frame.x, frame.y);
@@ -132,12 +117,13 @@ impl DocumentLayout {
             .filter_map(|index| {
                 let slot = &self.slots[index];
                 let layout = slot.layout.clone()?;
-                Some((index, (slot.place.x - fx, slot.place.y - fy), layout))
+                let place = self.place_of(slot);
+                Some((index, (place.x - fx, place.y - fy), layout))
             })
             .collect();
         let mut nodes: Vec<ExposedNode> = Vec::new();
         for n in inside {
-            let node_frame = self.own_frame(n);
+            let node_frame = self.frame_of(&self.nodes[n]);
             let mut exposed = self.exposed_node(n, node_frame);
             exposed.collapsed = self.nodes[n].shown.is_none();
             exposed.opacity = 1.0;
@@ -191,7 +177,7 @@ impl DocumentLayout {
             },
         );
         let steps: Vec<Step> = paint::steps_with_inline(
-            &exposed,
+            (0, &exposed),
             &decorations,
             &inline,
             &self.theme,
@@ -210,17 +196,6 @@ impl DocumentLayout {
         })
     }
 
-    fn own_frame(&self, n: usize) -> Rect {
-        let node = &self.nodes[n];
-        let (x, width) = self.base_box(&self.slots[node.blocks.start]);
-        Rect::new(
-            x + node.dx,
-            node.top,
-            (width - node.dwidth).max(0.0),
-            (node.bottom - node.top).max(0.0),
-        )
-    }
-
     fn blocks_box(&self, blocks: std::ops::Range<usize>) -> Rect {
         let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
         let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -229,11 +204,12 @@ impl DocumentLayout {
             if slot.hiding.whole && slot.hiding.band.is_none() {
                 continue;
             }
-            left = left.min(slot.place.x);
-            right = right.max(slot.place.x + slot.place.width);
-            top = top.min(slot.place.y);
+            let place = self.place_of(slot);
+            left = left.min(place.x);
+            right = right.max(place.x + place.width);
+            top = top.min(place.y);
             let trailing = self.own_trailing(StackItem::Block(index)).unwrap_or(0.0);
-            bottom = bottom.max(slot.place.y + (slot.height - trailing).max(0.0));
+            bottom = bottom.max(place.y + (slot.height - trailing).max(0.0));
         }
         if !left.is_finite() || !top.is_finite() {
             return Rect::default();

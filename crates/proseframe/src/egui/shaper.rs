@@ -1,83 +1,7 @@
 //! [`EguiShaper`]: `crate::extension::shaper::Shaper` over egui's own text
 //! layout.
-//!
-//! # How the two models line up
-//!
-//! The editor asks for a block's text as **visual rows carrying one x per
-//! code point** (`LineFragment`), plus the shaped lines behind
-//! `ShapedLineData` so glyphs can be enumerated later without re-shaping.
-//!
-//! egui lays out a [`LayoutJob`] — text plus [`LayoutSection`]s, which are
-//! the editor's styled runs — into a [`Galley`]: rows of glyphs, **one
-//! glyph per `char`**, with x relative to the row. egui 0.36 shapes with
-//! harfrust, so ligatures and marks are real; where a cluster has fewer
-//! glyphs than characters it emits zero-width continuation glyphs so that
-//! `row.glyphs.len()` is the row's character count. That invariant is what
-//! makes this mapping cheap:
-//!
-//! | proseframe::view | egui |
-//! |---|---|
-//! | paint line (`PaintLine`) | one [`Galley`]: the text between two `\n` |
-//! | row (`LineFragment`) | one [`egui::epaint::text::PlacedRow`] |
-//! | `ShapedLineData` **run** | one `PlacedRow` as well |
-//! | wrap boundary | `{ run: r, glyph: 0 }` for each row `r` after the first |
-//!
-//! Reading the trait's "run" as "row" costs nothing, exactly as it does
-//! for the cosmic-text shaper: `crate::extension::glyphs::row_glyphs` walks
-//! from `{run: r, glyph: 0}` to `{run: r+1, glyph: 0}`, which is one row,
-//! and `glyph()` builds a `LineGlyph` out of egui's `Glyph` in place. No
-//! glyph is copied at shaping time.
-//!
-//! # What egui cannot answer
-//!
-//! A [`Galley`] is a *rendering* artifact, not a shaping result: its
-//! `Glyph` carries the `char`, the position, the advance and the atlas
-//! rectangle, and **not the glyph id and not the face** the shaper
-//! resolved (both are dropped after tessellation, and `section_index` is
-//! deliberately invalidated). So `LineGlyph::id` is always `GlyphId(0)`
-//! here and `LineGlyph::font` is the face the *request* named rather than
-//! the one that drew it.
-//!
-//! # Right-to-left text
-//!
-//! epaint shapes each run of one face in the direction harfrust guesses
-//! from its script, so a Hebrew or Arabic word comes back drawn right to
-//! left: its glyphs in drawn order, last letter first. Its continuation
-//! glyphs assume clusters ascend, so after every such word it adds
-//! zero-width echoes of the word's later letters, and a letter's points or
-//! dots come as extra zero-width glyphs carrying the letter's `char`. A
-//! line with right-to-left letters is named in `name_by_runs`: each word is
-//! matched from its last letter back, a letter's mark glyphs go with it,
-//! its echoes name nothing, and a row starts at the lowest character it
-//! holds. Each character's advance is then its glyph's.
-//!
-//! What it cannot do: where one face has both the letters and the spaces
-//! between them, epaint shapes the whole line as one right-to-left run and
-//! wraps it in drawn order, last words on the first row. That line is kept
-//! on one row, wider than the column.
-//!
-//! # Where a row may not break
-//!
-//! `ShapeRequest::no_break` names the run of glue an inline atom is
-//! shaped as: **no row may end inside it**, or the chip is drawn in two
-//! pieces on two rows. egui offers no way to say so before the fact — it
-//! picks its own break candidates, preferring whitespace and falling back
-//! to the last character that fit — so this shaper repairs the rows after
-//! the fact, in `join_rows`. A row that starts inside such a run
-//! is appended to the row before it, glyphs and tessellated mesh alike
-//! translated by the width already on that row, and the joined row runs
-//! over the column, which is the one overflow an atom is allowed.
-//!
-//! It is rarely needed, because the placeholder is U+00A0 and epaint
-//! excludes that character by name from the whitespace it would break at:
-//! while the row holds any other candidate, egui breaks there of its own
-//! accord. The repair is for the row that holds none — an atom after a
-//! long unbroken word, or an atom wider than the column. `tests/egui/no_break.rs`
-//! sweeps the column widths and `FrameStats::no_break_violations` is what
-//! the layout counts if a shaper ever stops doing this. The repair can go
-//! once epaint implements UAX #14's rule for glue (LB12: no break inside
-//! a run of U+00A0); those tests hold the behavior either way.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -88,14 +12,16 @@ use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::fonts::{FontDescriptor, FontWeight};
 use crate::view::shaper::{
     FontFace, FontId, GlyphId, GlyphIndex, LineFragment, LineGlyph, LineMetrics, LineShape,
-    MarkerInk, PaintGlyphs, PaintLine, RunPosition, ShapeRequest, ShapedLineData, ShapedMarker,
-    ShapedText, Shaper, StyledRun, line_fragments, line_no_break_ranges, splits_no_break,
+    MarkerInk, PaintGlyphs, RunPosition, ShapeRequest, ShapedLineData, ShapedLines, ShapedMarker,
+    ShapedText, Shaper, StyledRun, hard_lines, is_emoji, line_fragments, rising_row_starts,
+    splits_no_break,
 };
 use crate::view::theme::Color as ViewColor;
 use crate::view::typography::Typography;
 use egui::epaint::text::{Galley, LayoutJob, LayoutSection, PlacedRow, TextWrapping};
 use egui::text::ByteIndex;
 use egui::{Align, Color32, FontFamily, Stroke, TextFormat};
+use unicode_bidi::{BidiInfo, Level};
 
 use crate::egui::fonts;
 
@@ -122,15 +48,10 @@ struct AtlasGeneration {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Families {
-    /// The reading face.
     pub regular: FontFamily,
-    /// The bold cut.
     pub bold: FontFamily,
-    /// The italic cut.
     pub italic: FontFamily,
-    /// The bold italic cut.
     pub bold_italic: FontFamily,
-    /// The face code is set in.
     pub mono: FontFamily,
 }
 
@@ -181,19 +102,9 @@ impl Families {
 }
 
 crate::model::pub_for_internals_item! {
-    /// One shaped paragraph line: egui's galley, kept whole, with the two side
-    /// arrays the neutral side needs and egui does not keep.
-    ///
-    /// This is what a renderer gets back from
-    /// `PaintGlyphs::downcast::<EguiLine>()` — and because it is egui's own
-    /// [`Galley`], the renderer can hand egui's tessellated row meshes
-    /// straight back to egui, which is how the marks, the underlines and the
-    /// strikethroughs draw themselves.
     #[derive(Debug)]
     pub struct EguiLine {
-        /// egui's laid-out line.
         pub galley: Arc<Galley>,
-        /// Font size the line was shaped at.
         pub font_size: f32,
         boundaries: Vec<GlyphIndex>,
         bytes: Vec<Vec<u32>>,
@@ -247,12 +158,6 @@ impl ShapedLineData for EguiLine {
 
 /// A shaper over egui's text layout: a handle on the context that owns the
 /// fonts, and the typography that names which family a run is set in.
-///
-/// [`egui::Context`] is an `Arc` behind a lock, so this is cheap to clone
-/// and cheap to rebuild — which is what lets it be made fresh every frame
-/// with the theme's ink in it, the way `proseframe::gpui`'s shaper is.
-/// `Shaper::shape` taking `&self` therefore costs nothing here: the
-/// context is internally mutable and needs no `RefCell`.
 #[derive(Debug, Clone)]
 pub struct EguiShaper {
     ctx: egui::Context,
@@ -292,14 +197,6 @@ impl EguiShaper {
     /// The egui format one [`StyledRun`] is laid out with: the family,
     /// the size and the ink ([`StyledRun::ink`]: an extension's color,
     /// the link or code ink, or `color`).
-    ///
-    /// Not the underline and not the strikethrough, though egui would
-    /// draw both from a [`Stroke`] on the format: this shaper answers
-    /// `false` to [`Shaper::draws_decorations`], so the view emits the
-    /// rules as quads of its own. egui measures them from the row's
-    /// *font* box, which put the rule somewhere no other front end put
-    /// it; one rule for every front end is worth more than the free
-    /// ride.
     pub fn format(
         &self,
         run: &StyledRun,
@@ -308,11 +205,9 @@ impl EguiShaper {
     ) -> TextFormat {
         let face = self.face_of(run, request.bold, request.mono);
         let ink = run.ink(face == MONO, color, request.marks);
-        let size = if face == MONO && !request.mono {
-            request.font_size * self.typography.code_size
-        } else {
-            request.font_size
-        };
+        let size = self
+            .typography
+            .run_size(run, request.font_size, request.mono);
         let (size, valign) = match run.position {
             RunPosition::Baseline => (size, Align::TOP),
             RunPosition::Super(script) => (script.size(size), Align::TOP),
@@ -440,30 +335,20 @@ impl Shaper for EguiShaper {
             ));
         }
 
-        let mut fragments = Vec::new();
-        let mut paint = Vec::new();
-        let mut ascent = 0.0f32;
-        let mut descent = 0.0f32;
-        let mut row = 0;
-        let mut line_start_byte = 0;
-        let mut line_start_char = 0;
-        let lines: Vec<&str> = request.text.split('\n').collect();
-        let line_count = lines.len();
-        for (li, text) in lines.iter().enumerate() {
-            let hard_break = li + 1 < line_count;
-            let line_end = line_start_byte + text.len();
+        let rtl = request.direction.is_rtl_for(request.text);
+        let mut out = ShapedLines::default();
+        for line in hard_lines(request.text) {
+            let text = line.text;
             let mut sections: Vec<LayoutSection> = Vec::new();
             let mut faces: Vec<(u32, FontId)> = Vec::new();
             let mut spacing_before = 0.0;
             for (range, format, face, spacing) in &spans {
-                let end = range.end.min(line_end);
-                if range.start.max(line_start_byte) >= end {
+                let Some(Range { end, .. }) = line.clip(range) else {
                     continue;
-                }
+                };
                 let start = sections
                     .last()
                     .map_or(0, |last: &LayoutSection| last.byte_range.end.0);
-                let end = end - line_start_byte;
                 if end <= start {
                     continue;
                 }
@@ -521,45 +406,35 @@ impl Shaper for EguiShaper {
                 });
                 faces.push((0, self.face_of(&plain, request.bold, request.mono)));
             }
-            let galley = self.layout(text.to_string(), sections, request.wrap_width);
-            let first_row = row;
-            let (line, line_metrics) = build_line(
+            let (drawn, cuts) = pieces(text, rtl);
+            let sections = cut_sections(sections, &cuts);
+            let galley = self.layout(drawn.to_string(), sections, request.wrap_width);
+            let first_row = out.row;
+            let (shaped, line_metrics) = build_line(
                 galley,
-                (text, request.direction == crate::model::TextDirection::Rtl),
+                (&drawn, rtl),
                 request.font_size,
                 faces,
-                line_start_byte,
-                line_start_char,
-                &mut row,
-                hard_break,
-                &line_no_break_ranges(request.no_break, line_start_byte, text.len()),
-                &mut fragments,
+                line.start_byte,
+                line.start_char,
+                &mut out.row,
+                line.hard_break,
+                &line.no_break(request.no_break),
+                &mut out.fragments,
             );
             if let Some((a, d)) = line_metrics {
-                ascent = ascent.max(a);
-                descent = descent.max(d);
+                out.reach(a, d);
             }
-            paint.push(PaintLine {
-                line: PaintGlyphs::new(Rc::new(line)),
-                row: first_row,
-                rows: row - first_row,
-                start_byte: line_start_byte,
-            });
-            line_start_byte += text.len() + 1;
-            line_start_char += text.chars().count() + 1;
+            out.paint(
+                PaintGlyphs::new(Rc::new(shaped)),
+                first_row,
+                line.start_byte,
+            );
         }
-        if ascent == 0.0 && descent == 0.0 {
-            let metrics = self.line_metrics(request.font_size, request.bold, request.mono);
-            ascent = metrics.ascent;
-            descent = metrics.descent;
-        }
-        ShapedText {
-            fragments,
-            paint,
-            ascent,
-            descent,
-            fonts: self.families.faces(),
-        }
+        out.finish(
+            || self.line_metrics(request.font_size, request.bold, request.mono),
+            self.families.faces(),
+        )
     }
 
     fn shape_label(
@@ -576,10 +451,7 @@ impl Shaper for EguiShaper {
         if let Some(shape) = BulletShape::of_label(text) {
             let line = self.one_line(DISC, face, font_size, color);
             if let Some(bullet) = drawn_bullet(&line, shape, color) {
-                return ShapedMarker {
-                    width: line.galley.rect.width(),
-                    line: Some(MarkerInk::new(Rc::new(bullet))),
-                };
+                return bullet.marker(line.galley.rect.width());
             }
         }
         let line = self.one_line(text, face, font_size, color);
@@ -589,66 +461,23 @@ impl Shaper for EguiShaper {
         }
     }
 
-    /// The view draws them. egui would tessellate an underline and a
-    /// strikethrough into the row's mesh from the format, but it
-    /// measures both from the row's *font* box rather than from the
-    /// baseline the editor placed, so the rule landed somewhere no other
-    /// front end put it. The layout emits them instead, from the same
-    /// run, row and positions the inline code background comes from.
     fn draws_decorations(&self) -> bool {
         false
     }
 
-    /// Every glyph of a galley row is four vertices of the row's mesh
-    /// (`Glyph::first_vertex`), so one glyph is copied out of the mesh,
-    /// moved and faded on its own: the widget's hooks do it while hiding
-    /// and showing move the text.
     #[cfg(feature = "reflow")]
     fn paints_glyphs(&self) -> bool {
         true
     }
 
-    /// egui has `Fonts::row_height` and an ascent on every glyph, but
-    /// nothing that reports a face's ascent and descent on their own, so
-    /// a letter is laid out to read them off — once here rather than
-    /// once per empty block. The weight is not part of the question: the
-    /// reading family's faces share their vertical metrics. No cap height:
-    /// epaint reads the face's OS/2 table and keeps it to itself.
     fn line_metrics(&self, font_size: f32, _bold: bool, mono: bool) -> LineMetrics {
         self.face_metrics(font_size, mono)
     }
 
-    /// Positions and nothing else: a [`Galley`] is what egui is about to
-    /// draw, not what it shaped, so the glyph id and the face that drew
-    /// each character are gone by the time this shaper can read them (see
-    /// the module docs). An extension that cuts outlines asks this rather
-    /// than trusting the `GlyphId(0)` it would otherwise get.
     fn glyph_detail(&self) -> crate::view::shaper::GlyphDetail {
         crate::view::shaper::GlyphDetail::PositionsOnly
     }
 
-    /// A number for the memoized probe galley, which is the only thing
-    /// egui offers that changes when the atlas is rebuilt: a new number
-    /// each time the context lays out a new one.
-    ///
-    /// This is the shaper that the default answer of "my lines never go
-    /// stale" is wrong for, and wrong in the loudest way: a galley made
-    /// before a rebuild keeps texture coordinates into an atlas that is
-    /// gone and draws nothing at all, on a page that still has its
-    /// quads, its selection and its caret. egui rebuilds on its second
-    /// pass, where the renderer first reports the real maximum texture
-    /// size, and again whenever the atlas passes 80% full; the galley
-    /// cache is keyed by the scale too, so a scale change also shows up
-    /// here.
-    ///
-    /// The context keeps the galley it last saw and its number
-    /// (`AtlasGeneration`); a different galley takes the next number of
-    /// a process-wide count. So the number only goes up, and none comes
-    /// back: not when egui allocates the new galley where the old one
-    /// was (the old one's allocation is held for exactly that), not for
-    /// a layout moved to another context, and not after the context's
-    /// temporary data is cleared. It costs one memoized layout of `M`
-    /// and one lookup in the context's data.
     fn generation(&self) -> u64 {
         let probe = self.atlas_probe();
         self.ctx.data_mut(|data| {
@@ -671,16 +500,82 @@ impl Shaper for EguiShaper {
         mono: bool,
     ) -> f32 {
         let face = self.face_of(run, bold, mono);
-        let size = if face == MONO && !mono {
-            font_size * self.typography.code_size
-        } else {
-            font_size
-        };
+        let size = self.typography.run_size(run, font_size, mono);
         self.one_line(text, face, size, ViewColor::rgb(0))
             .galley
             .rect
             .width()
     }
+}
+
+fn pieces(text: &str, rtl: bool) -> (Cow<'_, str>, Vec<usize>) {
+    if !text.chars().any(is_right_to_left) {
+        return (Cow::Borrowed(text), Vec::new());
+    }
+    let base = if rtl { Level::rtl() } else { Level::ltr() };
+    let levels = BidiInfo::new(text, Some(base)).levels;
+    let mut drawn = String::with_capacity(text.len());
+    let mut cuts = Vec::new();
+    let mut before = None;
+    for (at, c) in text.char_indices() {
+        let level = levels[at];
+        let mirrored = level.is_rtl().then(|| mirror_of(c)).flatten();
+        let piece = (level, c.is_whitespace(), mirrored);
+        if before.is_some_and(|before| before != piece || mirrored.is_some()) {
+            cuts.push(at);
+        }
+        before = Some(piece);
+        drawn.push(mirrored.unwrap_or(c));
+    }
+    (Cow::Owned(drawn), cuts)
+}
+
+fn mirror_of(c: char) -> Option<char> {
+    const PAIRS: [(char, char); 18] = [
+        ('(', ')'),
+        ('[', ']'),
+        ('{', '}'),
+        ('<', '>'),
+        ('\u{ab}', '\u{bb}'),
+        ('\u{2039}', '\u{203a}'),
+        ('\u{2264}', '\u{2265}'),
+        ('\u{226a}', '\u{226b}'),
+        ('\u{2308}', '\u{2309}'),
+        ('\u{230a}', '\u{230b}'),
+        ('\u{27e8}', '\u{27e9}'),
+        ('\u{27ea}', '\u{27eb}'),
+        ('\u{3008}', '\u{3009}'),
+        ('\u{300a}', '\u{300b}'),
+        ('\u{300c}', '\u{300d}'),
+        ('\u{300e}', '\u{300f}'),
+        ('\u{3010}', '\u{3011}'),
+        ('\u{3014}', '\u{3015}'),
+    ];
+    PAIRS.iter().find_map(|&(open, close)| match c {
+        _ if c == open => Some(close),
+        _ if c == close => Some(open),
+        _ => None,
+    })
+}
+
+fn cut_sections(sections: Vec<LayoutSection>, cuts: &[usize]) -> Vec<LayoutSection> {
+    if cuts.is_empty() {
+        return sections;
+    }
+    let mut out = Vec::with_capacity(sections.len() + cuts.len());
+    for section in sections {
+        let Range { start, end } = section.byte_range;
+        let inside = cuts.iter().filter(|&&cut| start.0 < cut && cut < end.0);
+        let mut from = start;
+        for to in inside.map(|&cut| ByteIndex(cut)).chain([end]) {
+            out.push(LayoutSection {
+                byte_range: from..to,
+                ..section.clone()
+            });
+            from = to;
+        }
+    }
+    out
 }
 
 fn metrics_of(galley: &Galley) -> Option<(f32, f32)> {
@@ -722,21 +617,11 @@ fn build_line(
 
     let (galley, bytes) = join_rows(galley, bytes, no_break, text.len());
 
-    let mut starts: Vec<usize> = Vec::with_capacity(galley.rows.len().max(1));
-    for (i, row_bytes) in bytes.iter().enumerate() {
-        let start = if i == 0 {
-            0
-        } else {
-            row_bytes
-                .iter()
-                .min()
-                .map_or_else(|| starts.last().copied().unwrap_or(0), |b| *b as usize)
-        };
-        starts.push(start.max(starts.last().copied().unwrap_or(0)));
-    }
-    if starts.is_empty() {
-        starts.push(0);
-    }
+    let starts = rising_row_starts(
+        bytes
+            .iter()
+            .map(|row_bytes| row_bytes.iter().min().map_or(0, |b| *b as usize)),
+    );
 
     let mut boundaries: Vec<GlyphIndex> = Vec::with_capacity(galley.rows.len().saturating_sub(1));
     let mut chars_before = 0;
@@ -1009,11 +894,9 @@ fn append_row(into: &mut PlacedRow, row: &PlacedRow) {
 }
 
 crate::model::pub_for_internals_item! {
-    /// An `proseframe::view` color as egui's.
     pub fn color32(color: ViewColor) -> Color32 {
-        #[expect(clippy::cast_sign_loss, reason = "clamped to be non-negative first")]
-        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-        Color32::from_rgba_unmultiplied(byte(color.r), byte(color.g), byte(color.b), byte(color.a))
+        let [r, g, b, a] = color.to_rgba8();
+        Color32::from_rgba_unmultiplied(r, g, b, a)
     }
 }
 
@@ -1022,25 +905,16 @@ fn is_right_to_left(c: char) -> bool {
         0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
 }
 
-fn is_emoji(chr: char) -> bool {
-    matches!(u32::from(chr),
-        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE0F)
-}
-
 fn drawn_bullet(line: &EguiLine, shape: BulletShape, color: ViewColor) -> Option<DrawnBullet> {
     let placed = line.galley.rows.first()?;
     let glyph = placed.row.glyphs.first()?;
     let size = glyph.uv_rect.size;
-    if !(size.x > 0.0 && size.y > 0.0) {
-        return None;
-    }
-    let ascent = glyph.font_ascent;
     let left = placed.pos.x + glyph.pos.x + glyph.uv_rect.offset.x;
-    let top = ascent + glyph.uv_rect.offset.y;
-    Some(DrawnBullet {
+    let top = glyph.font_ascent + glyph.uv_rect.offset.y;
+    DrawnBullet::from_ink_rect(
         shape,
-        disc: Rect::new(left, top, size.x, size.y),
-        glyph_box: glyph.font_height,
+        Rect::new(left, top, size.x, size.y),
+        glyph.font_height,
         color,
-    })
+    )
 }

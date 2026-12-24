@@ -23,54 +23,25 @@ const REVEAL_ROUNDS: usize = 8;
 const SCROLL_SETTLE_ROUNDS: usize = 8;
 const BLOCKS_ASKED_A_FRAME: usize = 8;
 
-/// Timing of the last frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 #[doc(hidden)]
 pub struct FrameStats {
-    /// Frames rendered so far.
     pub frame: u64,
-    /// Time spent in prepaint (change sync, layout of the visible region).
     pub layout: Duration,
-    /// Time spent in paint (building the scene). The adapter's to fill:
-    /// [`prepare`] never draws anything.
     pub paint: Duration,
-    /// Time spent on the motion of hiding and showing this frame
-    /// ([`crate::view::reflow`]): noticing a change, matching the pages
-    /// and turning the motion into what is painted. Zero while nothing
-    /// moves and with the motion off.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub reflow: Duration,
-    /// Blocks shaped in this frame.
     pub blocks_laid_out: usize,
-    /// Rows the blocks shaped in this frame ended inside a run the
-    /// request asked to be kept whole
-    /// ([`crate::extension::shaper::ShapeRequest::no_break`]): one inline atom's
-    /// chip drawn in two pieces per count.
-    ///
-    /// Zero for a shaper that honors the field, and zero for every frame
-    /// that shaped nothing, which is most of them. A front end whose text
-    /// stack cannot be told where not to break watches this rather than a
-    /// screenshot; the running total over the document's whole life is
-    /// [`crate::extension::layout::DocumentLayout::no_break_violations`].
     pub no_break_violations: usize,
-    /// Blocks painted (intersecting the viewport plus overscan).
     pub blocks_painted: usize,
-    /// Rows painted.
     pub rows_painted: usize,
-    /// Accessibility runs that would be exposed for this frame. The
-    /// adapter fills it when it is counting them; a frame
-    /// ([`crate::adapter::front_end::Bound::prepare`]) leaves it `None`.
     pub a11y: Option<A11yStats>,
 }
 
 /// The column the document is laid out in, in document space: the width
 /// the layout was given and the height of the element it is shown in.
-///
-/// The window coordinates of its top-left are the adapter's, and are the
-/// only thing it has to add to everything a frame
-/// ([`crate::adapter::front_end::Bound::prepare`]) returns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     /// The content width the layout was given: the element's width less
@@ -94,10 +65,7 @@ pub struct MeasuredAnnotation {
     /// The text it covers, in document positions.
     pub range: crate::model::Range,
     /// One per visual row it covers, in document order, with the row's
-    /// baseline and metrics. Rows of blocks not laid out are left out
-    /// (measuring them at paint time could move what the frame already
-    /// placed); rows laid out but off screen are included, so a drawing
-    /// spanning the rows has the whole shape.
+    /// baseline and metrics.
     pub rows: Vec<RangeRow>,
 }
 
@@ -111,9 +79,6 @@ impl MeasuredAnnotation {
 /// The state the frame pipeline carries from one frame to the next: where
 /// the document is scrolled to, how far ahead it lays out, what the last
 /// column was, and the counters.
-///
-/// A view owns one of these and otherwise does not touch it; the accessors
-/// are what its own public scroll and statistics methods delegate to.
 #[derive(Clone, Debug, Default)]
 pub struct FrameState {
     scroll_y: f32,
@@ -189,34 +154,26 @@ impl FrameState {
         self.last_focused
     }
 
-    /// Timing of the last frame.
     #[doc(hidden)]
     pub fn stats(&self) -> FrameStats {
         self.stats
     }
 
-    /// Timing of the last frame, to fill in what only the adapter knows
-    /// (the paint time and the accessibility count).
     #[doc(hidden)]
     pub fn stats_mut(&mut self) -> &mut FrameStats {
         &mut self.stats
     }
 
-    /// Time the first frame spent laying out the visible region.
     #[doc(hidden)]
     pub fn first_layout_time(&self) -> Option<Duration> {
         self.first_layout
     }
 
-    /// Ask the next frame to lay out the entire document from scratch
-    /// (every block is invalidated first) and time it.
     #[doc(hidden)]
     pub fn request_layout_all(&mut self) {
         self.pending_layout_all = true;
     }
 
-    /// The result of the last [`FrameState::request_layout_all`]: time and
-    /// blocks laid out.
     #[doc(hidden)]
     pub fn layout_all_result(&self) -> Option<(Duration, usize)> {
         self.layout_all
@@ -225,8 +182,6 @@ impl FrameState {
     /// What the pointer was over at its last move among the inline nodes
     /// ([`crate::extension::inline`], "State and the pointer"): what each
     /// node's [`crate::extension::inline::InlineState::hovered`] is read from.
-    /// Tracked while a view is registered for some inline node type;
-    /// `None` when the pointer is on no inline node or has left the view.
     pub fn inline_hover(&self) -> Option<&InlineHover> {
         self.inline_hover.as_ref()
     }
@@ -302,31 +257,12 @@ pub struct Inputs<'a> {
 #[non_exhaustive]
 pub struct Conditions {
     /// The element's size, in pixels.
-    ///
-    /// A NaN or negative dimension is the host's error and is taken as
-    /// zero. An infinite height is honored, and means a viewport without
-    /// end: every block is laid out and exposed on every frame. A host
-    /// inside a container that offers unbounded room (an egui
-    /// `ScrollArea`'s available height) passes the height it shows
-    /// instead. An infinite width is the typography's
-    /// [`crate::view::typography::Typography::max_width`].
     pub size: (f32, f32),
     /// The colors in effect. They are baked into the shaped runs, so the
     /// layout drops every layout when they change.
     pub theme: Theme,
     /// Device pixels per logical pixel: the window's scale factor, the
     /// display's backing scale, `pixels_per_point`.
-    ///
-    /// Everything else in the frame is in **logical** pixels and stays
-    /// that way; this is here because a text stack that snaps glyphs to
-    /// the device grid produces positions that are only right at the
-    /// scale they were measured at. A change drops every layout, as a
-    /// theme or typography change does
-    /// ([`crate::extension::layout::DocumentLayout::set_scale`]), and reaches the
-    /// text system as [`crate::adapter::front_end::shaper::ShapeRequest::scale`].
-    ///
-    /// A front end that does not know its scale passes `1.0`, which is
-    /// what a page measured in logical pixels alone means.
     pub scale: f32,
     /// Who handles the input the extensions pass on.
     pub input: InputOwner,
@@ -341,13 +277,7 @@ pub struct Conditions {
     /// while the extensions own input or the view is not editable, where
     /// the engine's selection may be set but none of it is drawn.
     pub accepts_input: bool,
-    /// How the view takes its height ([`crate::view::fit`]). Fitted to its
-    /// content, every block is laid out every frame, the scroll stays
-    /// inside the content, and the frame answers the height it fitted
-    /// ([`Prepared::fitted`]) and what the host's scroller should bring
-    /// into view ([`Prepared::host_reveal`]). The height drawn is still
-    /// [`Conditions::size`]'s: a front end measures first
-    /// (`crate::view::fit::measure`) and passes the answer.
+    /// How the view takes its height ([`crate::view::fit`]).
     pub sizing: Sizing,
 }
 
@@ -380,11 +310,7 @@ pub struct Prepared {
     pub blocks: Vec<(usize, (f32, f32), Rc<BlockLayout>)>,
     /// Everything the view draws that is not a block's box or a hook: the
     /// selection, a cell selection's hull, the tables, the composition
-    /// underlines, the caret and the selected atoms. [`steps`] was built
-    /// from exactly this, so an adapter that needs the same rectangles in
-    /// window coordinates converts *these* rather than measuring again.
-    ///
-    /// [`steps`]: Prepared#structfield.steps
+    /// underlines, the caret and the selected atoms.
     pub decorations: paint::Decorations,
     /// The whole frame as one ordered list ([`crate::adapter::front_end::paint::steps`]).
     pub steps: Vec<paint::Step>,
@@ -394,23 +320,17 @@ pub struct Prepared {
     /// The nodes on screen that a view is registered for
     /// ([`crate::extension::node`]), in document order, a node before the nodes
     /// inside it: each with its frame, its text frame, its insets, its
-    /// first and last rows, and whether it is selected as a node. What
-    /// [`Step::Node`](crate::adapter::front_end::paint::Step::Node) indexes, and what a
-    /// front end hosts a node's live element for: only these get one.
+    /// first and last rows, and whether it is selected as a node.
     pub nodes: Vec<crate::view::node::ExposedNode>,
     /// The inline nodes on screen that a view is registered for
     /// ([`crate::extension::inline`]), in block order and in each block outer
     /// nodes first: each read freshly from the document, with its state
-    /// and geometry this frame. What
-    /// [`Step::Inline`](crate::adapter::front_end::paint::Step::Inline) paints. Empty
-    /// while no view is registered for an inline node type.
+    /// and geometry this frame.
     pub inline: Vec<Rc<ExposedInline>>,
     /// The gaps the presentation opens ([`crate::view::presentation`]),
     /// as placed this frame: each one's index in the presentation's gaps
     /// and its frame in document space
-    /// ([`crate::extension::layout::DocumentLayout::gap_frames`]). What a host
-    /// draws its indicator in. While a motion runs, where the motion has
-    /// them is [`crate::view::reflow::ReflowFrame::gaps`].
+    /// ([`crate::extension::layout::DocumentLayout::gap_frames`]).
     pub gaps: Vec<(usize, Rect)>,
     /// The placeholders on screen ([`crate::engine::hidden::Placeholder`]):
     /// the room the layout held in place of hidden text, for an extension
@@ -428,19 +348,6 @@ pub struct Prepared {
     /// Whether the content has stopped moving: the scroll this frame
     /// ended on is the one it started from, and no reveal forced the
     /// visible region to be laid out again.
-    ///
-    /// A window does not need this — it redraws, and nobody sees the
-    /// frames in between. A front end that produces **one** image does:
-    /// a block that has never been measured contributes an *estimate* to
-    /// the height above the viewport, so the first frame after a reveal
-    /// scrolls to where the caret was guessed to be, the estimates become
-    /// measurements as the blocks are laid out, and the anchor pulls the
-    /// content back. Ask for the reveal again and prepare again while
-    /// this is `false`, with a cap, and the frame drawn is the one a
-    /// window would have converged on.
-    ///
-    /// `true` on a frame that asked for no reveal and scrolled nowhere,
-    /// which is most of them.
     pub scroll_settled: bool,
     /// The height the view takes fitted to its content
     /// ([`crate::adapter::front_end::FrontEnd::set_sizing`]), measured this
@@ -451,16 +358,12 @@ pub struct Prepared {
     /// coordinates (`(0, 0)` its top-left corner, unscrolled by anything
     /// around it): the caret or a revealed range
     /// ([`crate::extension::Host::reveal_range`]), grown by the
-    /// reveal margin, after the view's own scroll. Only for a view fitted
-    /// to its content, which has no scroll of its own to follow the caret
-    /// with until it reaches its maximum, and only on a frame that
-    /// revealed something; `None` otherwise.
+    /// reveal margin, after the view's own scroll.
     pub host_reveal: Option<Rect>,
     /// While text moves after a change of what is hidden
     /// ([`crate::view::reflow`]): the motion at this frame, which the
     /// front end paints with [`crate::adapter::front_end::reflow::paint`] instead of
     /// [`Prepared::steps`] (which are the page the motion ends on).
-    /// `None` while nothing moves, and with the motion off.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub reflow: Option<crate::view::reflow::ReflowFrame>,
@@ -520,14 +423,6 @@ pub(crate) fn deliver(
 }
 
 /// One frame, from the scroll anchor to the list of things to draw.
-///
-/// The order of the module documentation is the order of this function,
-/// and no step may be moved: what an extension's `prepaint` can observe,
-/// whether the reveal sees a clamped scroll, and whether the blocks it
-/// scrolled to have been shaped all depend on it.
-///
-/// [`Frame::dt`] is measured on the wall clock; the front end measures it
-/// on its own clock ([`crate::view::clock::Clock::now`]).
 #[cfg(feature = "internals")]
 pub fn prepare(state: &mut FrameState, inputs: Inputs<'_>, conditions: Conditions) -> Prepared {
     prepare_on(state, inputs, conditions, Instant::now)
@@ -580,8 +475,13 @@ pub(crate) fn prepare_on(
     if state.blocks_to_ask {
         layout.ask_more(doc, BLOCKS_ASKED_A_FRAME);
     }
-    let viewport = (state.scroll_y - padding)..(state.scroll_y - padding + height);
-    let mut pass = layout.layout_visible(doc, viewport.clone(), state.overscan, shaper);
+    let overscan = state.overscan;
+    let viewport_at = move |y: f32| (y - padding)..(y - padding + height);
+    let lay_out_at = |layout: &mut DocumentLayout, doc: &crate::model::Document, y: f32| {
+        layout.layout_visible(doc, viewport_at(y), overscan, shaper)
+    };
+    let viewport = viewport_at(state.scroll_y);
+    let mut pass = lay_out_at(layout, doc, state.scroll_y);
     if state.pending_layout_all {
         state.pending_layout_all = false;
         layout.invalidate_all();
@@ -651,8 +551,7 @@ pub(crate) fn prepare_on(
         state.last_focused = focused;
     }
     if layout.invalidations() != invalidations {
-        let again =
-            layout.layout_visible(editor.document(), viewport.clone(), state.overscan, shaper);
+        let again = lay_out_at(layout, editor.document(), frame.scroll_y);
         pass.blocks_laid_out += again.blocks_laid_out;
         pass.no_break_violations += again.no_break_violations;
     }
@@ -685,8 +584,7 @@ pub(crate) fn prepare_on(
                 break;
             }
             laid_at = state.scroll_y;
-            let viewport = (laid_at - padding)..(laid_at - padding + height);
-            let again = layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+            let again = lay_out_at(layout, editor.document(), laid_at);
             pass.blocks_laid_out += again.blocks_laid_out;
             pass.no_break_violations += again.no_break_violations;
             if again.blocks_laid_out == 0 {
@@ -713,8 +611,7 @@ pub(crate) fn prepare_on(
         .and(revealed.target)
         .map(|r| r.translated((width - content_width) / 2.0, padding - state.scroll_y));
     if revealed.relayout {
-        let viewport = (state.scroll_y - padding)..(state.scroll_y - padding + height);
-        layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+        lay_out_at(layout, editor.document(), state.scroll_y);
         if fitted.is_none() {
             for _ in 0..REVEAL_ROUNDS {
                 state.max_scroll = (layout.total_height() + 2.0 * padding - height).max(0.0);
@@ -729,8 +626,7 @@ pub(crate) fn prepare_on(
                     break;
                 };
                 state.scroll_y = y;
-                let viewport = (y - padding)..(y - padding + height);
-                layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+                lay_out_at(layout, editor.document(), y);
             }
         }
     }
@@ -743,8 +639,7 @@ pub(crate) fn prepare_on(
     let visible = (state.scroll_y - padding - state.overscan)
         ..(state.scroll_y - padding + height + state.overscan);
     if layout.ask_in_band(editor.document(), visible.clone()) {
-        let viewport = (state.scroll_y - padding)..(state.scroll_y - padding + height);
-        layout.layout_visible(editor.document(), viewport, state.overscan, shaper);
+        lay_out_at(layout, editor.document(), state.scroll_y);
     }
     let blocks: Vec<(usize, (f32, f32), Rc<BlockLayout>)> = layout
         .laid_out_places_in(visible.clone())
@@ -909,20 +804,11 @@ pub(crate) fn prepare_on(
         let collapsed: Vec<bool> = (0..layout.tables().len())
             .map(|t| layout.table_is_collapsed(t))
             .collect();
-        let firsts: Vec<Option<usize>> = layout
-            .tables()
-            .iter()
-            .map(|table| {
-                table
-                    .cells
-                    .iter()
-                    .filter_map(|cell| cell.blocks.first().copied())
-                    .min()
+        let opacities: Vec<f32> = (0..layout.tables().len())
+            .map(|t| {
+                let first = layout.tables()[t].first_block();
+                first.map_or(1.0, |first| layout.block_opacity(first))
             })
-            .collect();
-        let opacities: Vec<f32> = firsts
-            .into_iter()
-            .map(|first| first.map_or(1.0, |first| layout.block_opacity(first)))
             .collect();
         for (t, table) in layout.tables().iter().enumerate() {
             if table.hidden || collapsed[t] || table.y + table.height() < top || table.y >= bottom {
@@ -1031,7 +917,7 @@ pub(crate) fn prepare_on(
         })
         .collect();
     let steps = paint::steps_with_inline(
-        &exposed_blocks,
+        (0, &exposed_blocks),
         &decorations,
         &inline,
         &theme,

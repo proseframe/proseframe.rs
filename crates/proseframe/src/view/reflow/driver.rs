@@ -29,8 +29,7 @@ pub enum ReflowClock {
     /// The host's: a motion starts at progress 0 and is drawn wherever
     /// [`Driver::set_progress`] puts it, forward or back, until
     /// [`Driver::finish`] ends it (or input does, or the next change of
-    /// what is hidden takes it over). For scrubbing, or an animation
-    /// system of the host's own; the host asks for its frames.
+    /// what is hidden takes it over).
     Host,
 }
 
@@ -63,12 +62,6 @@ fn layout_key(layout: &DocumentLayout) -> (u64, u64, u64) {
 /// What a front end keeps to animate hiding and showing: whether the
 /// motion is on, its numbers, its clock, the change waiting to be
 /// animated, the motion running and the last one (for a replay).
-///
-/// Every front end over [`crate::adapter::front_end::FrontEnd`] has one
-/// ([`crate::adapter::front_end::FrontEnd::reflow`]); turning it on is the
-/// front end's `set_reflow(true)` (GPUI's and egui's views, the headless
-/// test host) or [`crate::adapter::front_end::Bound::set_reflow`]. The rest
-/// is here: the numbers, the clock, where the motion is now.
 #[derive(Clone, Debug, Default)]
 pub struct Driver {
     tuning: ReflowTuning,
@@ -183,9 +176,7 @@ impl Driver {
     /// The page scrolled while a presentation motion runs (a wheel, a
     /// gesture's autoscroll): from the next frame the motion goes on from
     /// where everything is drawn now to where it ends, over the band the
-    /// new scroll shows, instead of ending. A motion of hiding and showing
-    /// is finished, as a scroll always finished it. Nothing while nothing
-    /// moves.
+    /// new scroll shows, instead of ending.
     pub fn take_over_scroll(&mut self) {
         if self.is_presentation_motion() {
             if self.running.is_some() {

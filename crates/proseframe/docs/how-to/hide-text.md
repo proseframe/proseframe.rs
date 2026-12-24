@@ -110,7 +110,7 @@ With reduced motion, the text moves without animation. The reflow motion example
 
 ## What hidden text does to editing
 
-Hidden text takes no width, and lines break as if it were absent. A paragraph whose text is all hidden takes no room, unless an inline placeholder stands at its first character: then it keeps one line, with the placeholder on it. The caret never sits inside it; an arrow key steps over a hidden range in one move. A selection containing hidden text deletes it with the rest; Backspace and Delete beside a hidden range skip it and remove the visible character beyond. Typing at the edge of a hidden range goes outside it.
+Hidden text takes no width, and lines break as if it were absent. A paragraph whose text is all hidden takes no room, unless an inline placeholder stands at its first character: then it keeps one line, with the placeholder on it. An inline placeholder's room stays on the line of the words beside it; `with_breaks(PlaceholderBreaks::Before)`, `After` or `Both` lets a line break there. The room itself is never cut in two. The caret never sits inside it; an arrow key steps over a hidden range in one move. A selection containing hidden text deletes it with the rest; Backspace and Delete beside a hidden range skip it and remove the visible character beyond. Typing at the edge of a hidden range goes outside it.
 
 ## See also
 

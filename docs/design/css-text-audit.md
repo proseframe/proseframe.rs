@@ -151,7 +151,7 @@ changed.
 
 What it was: every row was laid out from the left edge. The GPUI painter passes
 `TextAlign::Left` (`crates/proseframe/src/gpui/compat.rs:131`,
-`crates/proseframe/src/gpui/paint_hooks.rs:305`), and the egui shaper sets `halign: Align::LEFT`
+`crates/proseframe/src/gpui/glyphs.rs:305`), and the egui shaper sets `halign: Align::LEFT`
 (`crates/proseframe/src/egui/shaper.rs:320`). No block type had an alignment attribute, and paste
 dropped alignment.
 
@@ -299,8 +299,8 @@ character under the point, selections paint one piece per visual segment, and pa
 carry `dir`. Left and Right move on screen; Shift-arrows, word moves and Cmd-arrows move through
 the text, read through the paragraph's direction. Accessibility runs are cut where the direction
 changes and report it. egui draws Hebrew and Arabic words right to left and reads their glyphs
-back to their letters. Left open: the line clamp's ellipsis and the margin rail's word
-measurements read a right-to-left row as left to right ([bidi.md](bidi.md#open)).
+back to their letters. A line clamp cuts a right-to-left paragraph's last line on
+its left.
 
 As the audit read it: "Left to right only" (`crates/proseframe/src/extension/layout.rs:40`). On
 GPUI, CoreText drew right-to-left glyphs in their visual order, but the caret, clicks and selection
@@ -581,10 +581,10 @@ Vertical writing is not used in research writing.
 
 ## Side findings
 
-- **Inline code size differs between front ends.** `Typography::code_size` scales code blocks
-  everywhere. For inline code, egui scales the run (`crates/proseframe/src/egui/shaper.rs:291`),
-  and GPUI cannot, since it shapes the line at one size. Meaning sets `code_size` to 0.9
-  (`crates/editor-look/src/lib.rs:198`), so inline code in the app draws at body size.
+- **Inline code size differed between front ends.** `Typography::code_size` scaled code blocks
+  everywhere, but only egui scaled inline code. Fixed: egui and the cosmic renderer scale it, and
+  GPUI does where the host installs `RunFields::set_size`. Upstream GPUI shapes a line at one
+  size, so without the host's fields inline code stays at the size of the text around it.
 - **The reference list loses three kinds of formatting the citation crate makes.** Small caps,
   superscript and subscript (items 2 and 3), and its hanging indent (item 1).
 - **Paste keeps fewer heading levels than it reads.** `<h4>` to `<h6>` arrive as levels 4 to 6

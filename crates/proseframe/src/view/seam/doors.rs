@@ -39,11 +39,24 @@ pub struct Response {
     pub forwarded: Vec<Command>,
 }
 
+impl Response {
+    /// Take in what a later call came to, as one response for both: for
+    /// an adapter that frames twice in one draw ([`Framed::again`]) or
+    /// gathers a pass's events before it reports them. The latest height
+    /// wins; the rest adds up.
+    pub fn merge(&mut self, other: Response) {
+        self.consumed |= other.consumed;
+        self.changed += other.changed;
+        if other.height.is_some() {
+            self.height = other.height;
+        }
+        self.failed.extend(other.failed);
+        self.forwarded.extend(other.forwarded);
+    }
+}
+
 /// One frame's accessibility snapshot: the runs and the selection, and
-/// what the editor's node says about itself. [`View::accessibility`](crate::adapter::front_end::View::accessibility)
-/// turns it into AccessKit nodes; a toolkit that builds its tree after
-/// the frame, away from the view, keeps [`Framed::accessible`] and calls
-/// [`Accessible::tree`](crate::adapter::front_end::Accessible::tree) itself.
+/// what the editor's node says about itself.
 #[derive(Clone, Debug)]
 pub struct Accessible {
     /// The runs, the named inlines over them, and the selection, in the
@@ -86,9 +99,7 @@ pub struct Framed {
 impl Framed {
     /// Whether to frame again before this frame is shown: a hosted
     /// element asked for more or less room while the toolkit laid it out
-    /// ([`Framed::nodes`]). Ask after hosting them, and if it answers
-    /// `true`, call [`View::frame`](crate::adapter::front_end::View::frame) again within the same draw: the
-    /// element then gets its room in the frame it asked in.
+    /// ([`Framed::nodes`]).
     pub fn again(&self) -> bool {
         self.again.is_pending()
     }
@@ -356,11 +367,7 @@ impl Seam {
             let gesture =
                 b.core.edit_state().is_drag_selecting() || b.core.edit_state().is_resizing();
             if !answer.consumed && (input.inside || gesture) {
-                let own = b.pointer_on_view(input, shaper, &mut board);
-                answer.consumed |= own.consumed;
-                answer.redraw |= own.redraw;
-                answer.focus |= own.focus;
-                answer.animate |= own.animate;
+                answer.merge(b.pointer_on_view(input, shaper, &mut board));
             }
             answer
         } else {

@@ -1,15 +1,5 @@
 //! IME composition: marked text that lives in the document as ordinary
 //! text and is tracked as a range so the view can underline it.
-//!
-//! `begin_composition` opens an undo group (replacing the selection if
-//! there is one); every `update_composition` replaces the composed range;
-//! `end_composition` closes the group, so the whole composition is one undo
-//! transaction, however long it takes -- prosemirror-history's
-//! `prevComposition` rule, that the transactions of one composition always
-//! group together -- which joins the entry before it by the ordinary rule
-//! (`crate::model::undo`); `cancel_composition` rolls the group back,
-//! restoring the text and selection from before it. Any other command
-//! committed the composition first.
 
 use crate::model::{Cursor, Range, RecordedSelection, Result};
 
@@ -89,10 +79,6 @@ impl Editor {
     /// composition a platform phrases as "clear, then commit" is one
     /// press of Undo and not two.
     ///
-    /// Falls back to [`Editor::begin_composition`] when there is no such
-    /// session, so a caller that asks wrongly gets the ordinary
-    /// behavior rather than someone else's undo entry.
-    ///
     /// # Errors
     ///
     /// The engine's or the store's error ([`crate::model::ModelError`]).
@@ -105,11 +91,6 @@ impl Editor {
     /// something the input method has already begun: a composition it
     /// closed by clearing the preedit, or a deletion of the text around
     /// the caret it asked for.
-    ///
-    /// True only while that edit recorded a change, the entry holding it
-    /// is still the newest, and the caret has not moved since. Anything
-    /// else — a command, a click, a keystroke — clears it, which is what
-    /// "with nothing in between" means.
     pub fn commit_may_join(&self) -> bool {
         !self.is_composing()
             && self.commit_may_join == Some((self.doc.undo_depth(), self.selection.head()))
@@ -117,11 +98,6 @@ impl Editor {
 
     /// Say that the edit just made is half of what the user did, and the
     /// input method's next text belongs in its undo entry.
-    ///
-    /// The deletion an input method asks for before sending a
-    /// correction is the case: `crate` cannot see that the two are one
-    /// thing, and the caller can. Refuses when the edit recorded no
-    /// entry there is nothing to join.
     pub fn let_next_commit_join(&mut self) {
         self.commit_may_join =
             (self.doc.undo_depth() > 0).then(|| (self.doc.undo_depth(), self.selection.head()));
@@ -145,7 +121,7 @@ impl Editor {
         if let Some(at) = &moved {
             self.selection = Selection::caret(at.pos);
         }
-        if let Some(refused) = self.plugin_before_composition() {
+        if let Err(refused) = self.allowed(&Request::Composition) {
             self.selection = before;
             return Ok(Outcome::Rejected(refused));
         }
@@ -301,8 +277,8 @@ impl Editor {
         let before = self.selection.clone();
         let start = self.composition_undo_start.take();
         let restore = self.composition_restore.take();
-        let closed_group = match self.close_composition_group(&closed) {
-            Ok(closed_group) => closed_group,
+        let recorded = match self.close_composition_group(&closed) {
+            Ok(recorded) => recorded,
             Err(e) => {
                 self.commit_may_join = None;
                 self.restore_composition_selection(restore);
@@ -311,16 +287,6 @@ impl Editor {
                 return Err(e);
             }
         };
-        if let Err(refused) = closed_group {
-            self.commit_may_join = None;
-            self.restore_composition_selection(restore);
-            self.sync_doc_selection();
-            self.nested_changes.clear();
-            let _ = self.doc.take_changes();
-            self.plugin_after_composition(Some(refused.clone()));
-            return Ok(Outcome::Rejected(refused));
-        }
-        let recorded = closed_group.unwrap_or(false);
         self.sync_doc_selection();
         self.commit_may_join = match (closed.range.is_empty(), start) {
             (true, Some(_)) if recorded => Some((self.doc.undo_depth(), self.selection.head())),
@@ -331,22 +297,14 @@ impl Editor {
         Ok(step)
     }
 
-    pub(crate) fn close_composition_group(
-        &mut self,
-        closed: &Composition,
-    ) -> Result<std::result::Result<bool, Rejection>> {
-        let ran = self.commit_composed_letters(closed);
-        let refused = match ran {
-            Ok(None) => return Ok(Ok(self.doc.end_undo_group())),
-            Ok(Some(refused)) => refused,
+    pub(crate) fn close_composition_group(&mut self, closed: &Composition) -> Result<bool> {
+        match self.commit_composed_letters(closed) {
+            Ok(()) => Ok(self.doc.end_undo_group()),
             Err(e) => {
                 self.nested_changes.clear();
-                return Err(self.doc.roll_back_group(e));
+                Err(self.doc.roll_back_group(e))
             }
-        };
-        self.nested_changes.clear();
-        self.doc.cancel_undo_group()?;
-        Ok(Err(refused))
+        }
     }
 
     /// Abandon the composition: the composed text goes, and the text and

@@ -9,39 +9,23 @@ use proseframe::model::{AttrValue, Contents, Document, Range};
 use proseframe::view::test_host::TestHost;
 
 use crate::view::drawn_common::{
-    Answer, DRAWN, EDITED, EmptySlots, GROUP, LEN, P, P2, SLOT, document, two_groups,
+    Answer, DRAWN, EDITED, EmptySlots, GROUP, LEN, P, P2, SLOT, document, ends, host_drawing,
+    slot_text, two_groups,
 };
 
-fn host_with(doc: Document, provider: Rc<dyn DrawnText>) -> TestHost {
-    let mut host = TestHost::new(doc);
-    host.size = (400.0 + 2.0 * TestHost::typography().padding, 600.0);
-    host.editor.set_drawn_text("slots", provider);
-    host.prepare();
-    host
+fn host_drawing_at(doc: Document, provider: Rc<dyn DrawnText>) -> TestHost {
+    host_drawing(doc, 400.0, Some(provider))
 }
 
 fn fixture(answer: Answer) -> (TestHost, EmptySlots) {
     let slots = EmptySlots::answering(answer);
-    (host_with(document(), slots.rc()), slots)
-}
-
-fn ends(host: &TestHost) -> (TextEnd, TextEnd) {
-    host.editor.selection_ends()
+    (host_drawing_at(document(), slots.rc()), slots)
 }
 
 fn at_end_stop(host: &mut TestHost) {
     host.select(P, P);
     host.key("right");
     assert_eq!(ends(host).1, TextEnd::new(P, LEN));
-}
-
-fn slot_text(doc: &Document, p: usize) -> String {
-    let slot = doc
-        .inline_at(p)
-        .into_iter()
-        .find(|node| node.family() == SLOT)
-        .expect("a slot there");
-    doc.text_range(Range::new(slot.open + 1, slot.close))
 }
 
 fn laid_out_runs(host: &mut TestHost) -> Vec<String> {
@@ -253,7 +237,7 @@ impl DrawnText for RefuseAt {
 #[test]
 fn every_run_an_edit_reaches_is_asked_the_last_first() {
     let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let mut host = host_with(two_groups(), Rc::new(RefuseAt(0, asked.clone())));
+    let mut host = host_drawing_at(two_groups(), Rc::new(RefuseAt(0, asked.clone())));
     host.select(P, P);
     execute(
         &mut host,
@@ -291,7 +275,7 @@ fn every_run_an_edit_reaches_is_asked_the_last_first() {
 #[test]
 fn a_refusal_takes_back_what_every_provider_wrote() {
     let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let mut host = host_with(two_groups(), Rc::new(RefuseAt(P, asked.clone())));
+    let mut host = host_drawing_at(two_groups(), Rc::new(RefuseAt(P, asked.clone())));
     let text = host.editor.document().text();
     let depth = host.editor.document().undo_depth();
     host.select(P, P);
@@ -330,7 +314,7 @@ impl DrawnText for NoHook {
 
 #[test]
 fn a_provider_without_the_hook_leaves_its_runs_drawn() {
-    let mut host = host_with(document(), Rc::new(NoHook));
+    let mut host = host_drawing_at(document(), Rc::new(NoHook));
     at_end_stop(&mut host);
     let outcome = execute(&mut host, Command::DeleteBackward(Granularity::Grapheme));
     assert_eq!(outcome.rejection(), Some(&Rejection::DrawnText));
@@ -366,7 +350,7 @@ impl DrawnText for KeepWhole {
 
 #[test]
 fn a_provider_can_leave_a_run_drawn_when_its_container_goes_whole() {
-    let mut host = host_with(document(), Rc::new(KeepWhole));
+    let mut host = host_drawing_at(document(), Rc::new(KeepWhole));
     let schema = host.editor.document().schema().clone();
     host.select(10, 16);
     let cut = execute(&mut host, Command::Cut)
@@ -382,7 +366,7 @@ fn a_provider_can_leave_a_run_drawn_when_its_container_goes_whole() {
         "the fragment holds the empty slot"
     );
 
-    let mut host = host_with(document(), Rc::new(KeepWhole));
+    let mut host = host_drawing_at(document(), Rc::new(KeepWhole));
     host.select(P, P);
     host.key("shift-right");
     let cut = execute(&mut host, Command::Cut)
@@ -464,7 +448,7 @@ fn two_peers_storing_one_run_at_once_keep_both_copies() {
     }
     let (mut one, _) = fixture(Answer::Store);
     let peer = one.editor.document_mut().fork().unwrap();
-    let mut two = host_with(peer, EmptySlots::answering(Answer::Store).rc());
+    let mut two = host_drawing_at(peer, EmptySlots::answering(Answer::Store).rc());
     at_end_stop(&mut one);
     at_end_stop(&mut two);
     assert!(one.type_text("a"));
@@ -490,10 +474,10 @@ fn a_peer_s_new_answer_wins_for_runs_nobody_stored() {
         return;
     }
     let one_slots = EmptySlots::answering(Answer::Store);
-    let mut one = host_with(two_groups(), one_slots.rc());
+    let mut one = host_drawing_at(two_groups(), one_slots.rc());
     let peer = one.editor.document_mut().fork().unwrap();
     let two_slots = EmptySlots::answering(Answer::Store);
-    let mut two = host_with(peer, two_slots.rc());
+    let mut two = host_drawing_at(peer, two_slots.rc());
     at_end_stop(&mut one);
     assert!(one.type_text("x"));
     let unwritten = two.editor.document().change_mark();

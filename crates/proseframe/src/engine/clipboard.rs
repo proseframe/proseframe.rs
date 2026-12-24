@@ -1,36 +1,4 @@
 //! Clipboard payloads: plain text plus a structured form.
-//!
-//! [`ClipboardPayload::text`] is what goes to the system clipboard.
-//! [`ClipboardPayload::fragment`] is the structured form the app keeps
-//! alongside it: blocks with formatting, inline atoms and range
-//! annotations. A plain-text paste
-//! (no fragment, or a fragment from another app) splits on newlines into
-//! paragraphs.
-//!
-//! **Atoms travel on the run.** An atom's mark covers exactly one
-//! sentinel character and nothing else carries it, so the run holding an
-//! atom is that one character: [`FragmentRun::atom`] says which, and
-//! there are no offsets to keep in step. A paste makes a *new* atom with
-//! a fresh id and a copy of the metadata, in the same document or in
-//! another one, as long as the target schema knows the family.
-//!
-//! **Inline containers travel as their tokens.** A node
-//! ([`crate::model::inline`]) is its two boundary tokens with its content
-//! between them, in the runs as in the model: each token's run is one
-//! sentinel with a [`FragmentToken`] saying which node it bounds, its
-//! role, and the node's attributes. A copy that cuts through a node holds
-//! one of its tokens and not the other, so the fragment is **open** on
-//! that side, as a ProseMirror slice is: a close token with no open
-//! before it is a node the copy starts inside, an open token with no
-//! close after it one the copy ends inside. What a paste makes of such a
-//! node is its type's [`crate::model::PasteOpen`]. A token whose node is
-//! broken (`crate::model::inline`, "Broken tokens") is left out of a
-//! copy.
-//!
-//! **HTML interchange.** [`ClipboardPayload::html`] carries the selection
-//! as an HTML fragment (`crate::engine::html`), which is what other applications
-//! read and write. Copy fills all three representations; paste prefers the
-//! fragment, then the HTML, then the plain text.
 
 use std::collections::BTreeMap;
 
@@ -261,22 +229,6 @@ impl Fragment {
     /// The fragment as plain text, each atom through its family's codec
     /// ([`crate::engine::html::InstanceCodec::plain_text`], falling back to
     /// [`FragmentAtom::fallback_text`]).
-    ///
-    /// Blocks are separated as TipTap's `clipboardTextSerializer`
-    /// separates them: an empty line (two newlines) before every block
-    /// node that starts after the first text, so a list item, which is a
-    /// list item holding a paragraph there, writes two empty lines and
-    /// each level of nesting more; a cell selection's cells are joined by
-    /// one empty line. The rule, and how the parent chains stand for the
-    /// reference's tree, is `crate::engine::html::plain_text`'s. The `schema`
-    /// says which types are list items, tables and block atoms.
-    ///
-    /// The one implementation: what `Copy` puts on the clipboard is this,
-    /// with the editor's schema and registry, so a codec cannot change
-    /// the plain text in one place and not the other. `Copy` also tells
-    /// each inline container node what follows it in the document
-    /// ([`crate::engine::html::InlineText::followed_by`]), which a
-    /// fragment alone knows only for what it holds.
     pub fn plain_text_with(
         &self,
         schema: &Schema,

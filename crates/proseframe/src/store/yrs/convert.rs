@@ -87,7 +87,6 @@ pub(super) fn any_to_scalar(a: &Any) -> Scalar {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MarkVal {
-    /// `None` for a clearing.
     pub value: Option<Scalar>,
     pub expand: Expand,
 }
@@ -141,16 +140,6 @@ pub(super) fn any_to_mark(a: &Any) -> MarkVal {
         value: Some(any_to_scalar(a)),
         expand: Expand::After,
     }
-}
-
-pub(super) fn visible(marks: &Marks) -> crate::store::MarkSet {
-    marks
-        .iter()
-        .filter_map(|(k, m)| match &m.value {
-            Some(v) if !v.is_null() => Some((k.clone(), v.clone())),
-            _ => None,
-        })
-        .collect()
 }
 
 pub(super) fn everything(sv: StateVector) -> Snapshot {

@@ -42,16 +42,12 @@ macro_rules! opaque_id {
             }
         }
 
-        /// For a store writing an id it issues: no check (a store never
-        /// issues an empty or a reserved one). A string read from
-        /// elsewhere is parsed with `FromStr`.
         impl From<String> for $name {
             fn from(s: String) -> Self {
                 $name(Arc::from(s))
             }
         }
 
-        /// As `From<String>`: no check.
         impl From<&str> for $name {
             fn from(s: &str) -> Self {
                 $name(Arc::from(s))
@@ -65,18 +61,6 @@ opaque_id! {
     /// element of a list. Issued once, never reused, and it keeps naming
     /// the same element after that element is deleted (a cursor on it
     /// still resolves).
-    ///
-    /// A block marker is both an element of the sequence and an object;
-    /// its `ElementId` and its [`ObjectId`] have the same string form and
-    /// convert into each other with [`ElementId::as_object`] and
-    /// [`ObjectId::as_element`].
-    ///
-    /// A store picks the string form, with three exceptions it must
-    /// avoid, because a [`Cursor`]'s string form reads them otherwise:
-    /// `s` (the start), `e` (the end) and anything starting with `-` (a
-    /// `Before` cursor). Automerge's `ctr@actor`, the in-memory store's
-    /// `n@memory-...` and Yrs's `clock@client` all qualify, and `FromStr`
-    /// refuses the three ([`IdParseError::Reserved`]).
     ElementId,
     |s| match s {
         "s" | "e" => Err(IdParseError::Reserved),
@@ -122,11 +106,6 @@ impl ElementId {
 /// Something [`Store::abandon`](crate::store::Store::abandon) put back
 /// under a new id: an element or object the abandoned transaction
 /// deleted (`old`), and the copy that stands for it now (`new`).
-///
-/// A caller that keeps ids across a failed edit (an undo history, say)
-/// reads each pair as "`old` is now `new`". An object that is also an
-/// element (a block marker) is reported once, as an object; its element
-/// id has the same string form.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Replaced {
     /// A character or block marker of the sequence, or an element of a
@@ -193,42 +172,6 @@ pub enum Side {
 
 /// A stable place in the sequence: the start, the end, or an element
 /// with the side to fall to when that element is gone.
-///
-/// # Resolution
-///
-/// [`Store::position`](crate::store::Store::position) answers `0` for `Start`
-/// and the current length for `End`. For `At(id, side)` it answers the
-/// element's index while the element is present. Once the element is
-/// deleted, `After` resolves to the index of the next surviving element
-/// in sequence order (the length when none follows): the number of
-/// surviving elements before the deleted one's place.
-///
-/// **Store-defined: text typed at a deleted element's place.** The
-/// deleted element keeps its place among the others, and where text
-/// inserted there later sits relative to it is the store's: before it
-/// (the in-memory store and Automerge: the cursor then resolves past
-/// the new text, to the old neighbor) or after it (Yjs skips deleted
-/// items before inserting: the cursor resolves to the new text). So
-/// after an insert at the place the answer is one of the two ends of
-/// the inserted text, and a caller must not rely on which. With nothing
-/// inserted at the place since the deletion, the answer is exact.
-///
-/// A deleted element's `Before` cursor resolves somewhere at or before
-/// that place, and where is **store-defined**: the in-memory store
-/// answers the previous survivor in sequence order (`0` when none
-/// precedes); Automerge walks back to the first element that was visible
-/// when the cursor was made, so text typed later in between does not
-/// count. The conformance cases pin `After` only, which is the only side
-/// a model makes cursors with.
-///
-/// # String form
-///
-/// `s` for `Start`, `e` for `End`, the element's own string for
-/// `At(id, After)` and that string with a leading `-` for `At(id,
-/// Before)`, which is Automerge's cursor form. So an `After` cursor and
-/// its element share one string, and a map keyed by the element's string
-/// finds the cursor. That reserves three forms: a store's element ids
-/// are never `s` or `e` and never start with `-` (see [`ElementId`]).
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Cursor {
     /// Position 0, whatever happens.
@@ -282,10 +225,6 @@ impl FromStr for Cursor {
 /// A point in a store's history, compared only for equality: "has
 /// anything been committed since". Automerge's are its heads; the
 /// in-memory store's and the Yrs store's a nonce and a counter. Opaque bytes, shown as hex.
-///
-/// Meaningful to the store that handed it out and to its copies only,
-/// and not promised to survive a save and a load
-/// ([`Store::version`](crate::store::Store::version)).
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Version(Arc<[u8]>);
 

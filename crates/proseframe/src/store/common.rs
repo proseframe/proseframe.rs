@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use crate::store::read::{check_depth, depth_of, nesting, value_without_texts};
 use crate::store::{
-    Entry, Expand, Kind, Map, MarkSet, ObjectId, Patch, PatchAction, Result, Segment, Store,
-    StoreError, Value,
+    At, Cursor, Element, ElementId, Entry, Expand, Kind, Map, MarkSet, ObjectId, Patch,
+    PatchAction, PathKey, Result, Scalar, Segment, Side, Store, StoreError, Value,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,9 +13,207 @@ pub(crate) enum ElemKind {
     Block(ObjectId),
 }
 
+impl ElemKind {
+    pub(crate) fn element(&self) -> Element {
+        match self {
+            ElemKind::Char(c) => Element::Char(*c),
+            ElemKind::Block(id) => Element::Block(id.clone()),
+        }
+    }
+}
+
 pub(crate) trait StoredMark: Clone {
     fn same_value(&self, other: &Self) -> bool;
     fn expand(&self) -> Expand;
+    fn shown(&self) -> Option<&Scalar>;
+}
+
+pub(crate) fn visible<M: StoredMark>(marks: &BTreeMap<String, M>) -> MarkSet {
+    marks
+        .iter()
+        .filter_map(|(k, m)| Some((k.clone(), m.shown().filter(|v| !v.is_null())?.clone())))
+        .collect()
+}
+
+pub(crate) fn check_position(pos: usize, len: usize) -> Result<()> {
+    if pos > len {
+        return Err(StoreError::InvalidPosition(pos));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_span(at: usize, n: usize, len: usize) -> Result<()> {
+    if at.checked_add(n).is_none_or(|end| end > len) {
+        return Err(StoreError::InvalidRange(at..at.saturating_add(n)));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_range(range: &Range<usize>, len: usize) -> Result<()> {
+    if range.start > range.end || range.end > len {
+        return Err(StoreError::InvalidRange(range.clone()));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_put_object<S: Store + ?Sized>(
+    store: &S,
+    obj: &ObjectId,
+    kind: Kind,
+    has_sequence: bool,
+) -> Result<()> {
+    if kind != Kind::Text {
+        return check_depth(depth_of(store, obj), 1);
+    }
+    if !obj.is_root() {
+        return Err(StoreError::Unsupported(
+            "a text sequence under a map other than the root",
+        ));
+    }
+    if has_sequence {
+        return Err(StoreError::Unsupported(
+            "a second text sequence; a document has one",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_field_text<S: Store + ?Sized>(store: &S, obj: &ObjectId) -> Result<()> {
+    if obj.is_root() {
+        return Err(StoreError::Unsupported(
+            "a field text at a key of the root, where the sequence goes",
+        ));
+    }
+    check_depth(depth_of(store, obj), 1)
+}
+
+pub(crate) fn check_list_object<S: Store + ?Sized>(
+    store: &S,
+    list: &ObjectId,
+    kind: Kind,
+) -> Result<()> {
+    if kind == Kind::Text {
+        return Err(StoreError::Unsupported("a text in a list"));
+    }
+    check_depth(depth_of(store, list), 1)
+}
+
+pub(crate) fn resolve(
+    cursor: &Cursor,
+    len: impl FnOnce() -> usize,
+    at: impl FnOnce(&ElementId, Side) -> Result<usize>,
+) -> Result<usize> {
+    match cursor {
+        Cursor::Start => Ok(0),
+        Cursor::End => Ok(len()),
+        Cursor::At(id, side) => at(id, *side),
+    }
+}
+
+pub(crate) fn beside(place: usize, side: Side) -> usize {
+    match side {
+        Side::After => place,
+        Side::Before => place.saturating_sub(1),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Parent {
+    Map(ObjectId, String),
+    List(ObjectId),
+    Content,
+}
+
+pub(crate) trait Tree: Store {
+    fn parent(&self, obj: &ObjectId) -> Option<&Parent>;
+    fn list_index(&self, list: &ObjectId, obj: &ObjectId) -> Option<usize>;
+    fn marker_index(&self, marker: &ObjectId) -> Option<(ObjectId, usize)>;
+    fn objects(&self) -> usize;
+}
+
+pub(crate) fn path_of<T: Tree + ?Sized>(
+    tree: &T,
+    obj: &ObjectId,
+) -> Option<Vec<(ObjectId, PathKey)>> {
+    let mut chain = Vec::new();
+    let mut cur = obj.clone();
+    while !cur.is_root() {
+        if chain.len() > tree.objects() {
+            return None;
+        }
+        let step = match tree.parent(&cur)? {
+            Parent::Map(p, key) => match tree.get(p, At::Key(key)) {
+                Some(Entry::Object(id, _)) if id == cur => (p.clone(), PathKey::Key(key.clone())),
+                _ => return None,
+            },
+            Parent::List(p) => (p.clone(), PathKey::Index(tree.list_index(p, &cur)?)),
+            Parent::Content => {
+                let (content, index) = tree.marker_index(&cur)?;
+                (content, PathKey::Index(index))
+            }
+        };
+        cur = step.0.clone();
+        chain.push(step);
+    }
+    chain.reverse();
+    Some(chain)
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PatchLog {
+    on: bool,
+    reset: bool,
+    patches: Vec<Patch>,
+}
+
+impl PatchLog {
+    pub(crate) fn begin(&mut self) {
+        self.on = true;
+    }
+
+    pub(crate) fn take(&mut self) -> Vec<Patch> {
+        self.on = false;
+        self.reset = false;
+        std::mem::take(&mut self.patches)
+    }
+
+    pub(crate) fn wants(&self) -> bool {
+        self.on && !self.reset
+    }
+
+    #[cfg(feature = "yrs")]
+    pub(crate) fn extend(&mut self, patches: impl IntoIterator<Item = Patch>) {
+        if self.wants() {
+            self.patches.extend(patches);
+        }
+    }
+
+    pub(crate) fn push(&mut self, patch: Patch) {
+        if self.wants() {
+            self.patches.push(patch);
+        }
+    }
+
+    #[cfg(feature = "yrs")]
+    pub(crate) fn reset(&mut self) {
+        if self.on {
+            self.patches.clear();
+            self.patches.push(Patch {
+                obj: ObjectId::root(),
+                path: Vec::new(),
+                action: PatchAction::Reset,
+            });
+            self.reset = true;
+        }
+    }
+
+    #[cfg(feature = "yrs")]
+    pub(crate) fn emptied(&self) -> PatchLog {
+        PatchLog {
+            patches: Vec::new(),
+            ..*self
+        }
+    }
 }
 
 pub(crate) fn inherited<M: StoredMark>(

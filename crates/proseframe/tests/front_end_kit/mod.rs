@@ -37,8 +37,9 @@ pub use two_views::*;
 pub use typing::*;
 
 use proseframe::adapter::front_end::FrontEnd;
+use proseframe::adapter::front_end::binding::SyncHint;
 use proseframe::adapter::store::Store;
-use proseframe::document::{Backend, Feature, Profile, Session};
+use proseframe::document::{Backend, Feature, Field, Profile, Session};
 use proseframe::engine::drawn::TextEnd;
 use proseframe::engine::{Access, Command, Editor, Outcome, Platform, SurfaceConfig};
 use proseframe::extension::layout::{Affinity, DocumentLayout};
@@ -237,6 +238,79 @@ pub fn second(
             (field, Some(attr))
         }
     }
+}
+
+pub struct FieldLink {
+    outer: proseframe::Document<Same>,
+    field: Field<Same>,
+    attr: AttrRef,
+}
+
+impl FieldLink {
+    pub fn new(
+        outer: &proseframe::Document<Same>,
+        inner: &proseframe::Document<Same>,
+        attr: AttrRef,
+    ) -> FieldLink {
+        let link = FieldLink {
+            outer: outer.clone(),
+            field: Field::new(inner).expect("the field is not busy"),
+            attr,
+        };
+        link.sync(&[]);
+        link
+    }
+
+    pub fn sync(&self, forwarded: &[Command]) {
+        let splices: Vec<_> = self
+            .field
+            .take_edits()
+            .expect("the field is not busy")
+            .into_iter()
+            .map(|edit| edit.splice)
+            .collect();
+        if !splices.is_empty() {
+            let attr = self.attr.clone();
+            self.outer
+                .execute(Command::EditTextAttr { attr, splices })
+                .expect("the outer document takes the field's edits");
+        }
+        for command in forwarded {
+            let before = self.value();
+            self.outer
+                .execute(command.clone())
+                .expect("the outer document runs the field's history");
+            let after = self.value();
+            let changed = SyncHint::Undo(changed_range(&before, &after));
+            self.field.take_in(&after, changed).expect("taken in");
+        }
+        self.field
+            .take_in(&self.value(), SyncHint::Remote)
+            .expect("taken in");
+    }
+
+    fn value(&self) -> String {
+        self.outer
+            .read(|read| read.text_attr(&self.attr))
+            .expect("the outer document is not busy")
+    }
+}
+
+fn changed_range(before: &str, after: &str) -> std::ops::Range<usize> {
+    let before: Vec<char> = before.chars().collect();
+    let after: Vec<char> = after.chars().collect();
+    let start = before
+        .iter()
+        .zip(&after)
+        .take_while(|(b, a)| b == a)
+        .count();
+    let end = before[start..]
+        .iter()
+        .rev()
+        .zip(after[start..].iter().rev())
+        .take_while(|(b, a)| b == a)
+        .count();
+    start..after.len() - end
 }
 
 fn handle_with(

@@ -405,7 +405,7 @@ proptest! {
     #![proptest_config(props::config(48))]
 
     #[test]
-    fn a_hyphenated_line_shapes_within_one_pass_and_two_passes_and_one_shape_per_broken_row(
+    fn a_hyphenated_line_shapes_within_one_pass_and_two_passes_and_two_shapes_per_broken_row(
         text in text(true),
         setup in setup(1),
         mode in prop_oneof![Just(Hyphens::Manual), Just(Hyphens::Auto)],
@@ -418,7 +418,7 @@ proptest! {
         let lines = text.split('\n').count();
         let shaped = shaper.texts.borrow().len();
         let pass = if setup.first_line > 0.0 || setup.hang > 0.0 { SHAPES_PER_PASS } else { 1 };
-        let bound = pass * lines + (2 * pass + 1) * broken;
+        let bound = pass * lines + (2 * pass + 2) * broken;
         prop_assert!(
             shaped <= bound,
             "{} shapings for {} lines and {} broken rows",

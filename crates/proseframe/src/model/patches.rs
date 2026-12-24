@@ -55,6 +55,15 @@ pub(crate) struct Taken {
 }
 
 impl Pending {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.blocks.is_none()
+            && !self.structure
+            && !self.objects_unknown
+            && !self.annotations_unknown
+            && self.object_names.is_empty()
+            && self.marked_instances.is_empty()
+    }
+
     pub(crate) fn note_object(&mut self, name: &str) {
         if !self.object_names.contains(name) {
             self.object_names.insert(name.to_owned());
@@ -395,7 +404,7 @@ impl Document {
     }
 
     fn patch_in_objects(&self, patch: &Patch) -> Option<Option<String>> {
-        for root in self.objects_roots_for_patches() {
+        for root in self.object_roots() {
             if patch.obj == root {
                 return Some(match &patch.action {
                     PatchAction::PutMap { key, .. }

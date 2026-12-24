@@ -2,7 +2,7 @@
 
 Add a highlight mark, key binding, typing shortcut and custom command through the APIs the built-ins use.
 
-Bold is four things: a [mark spec](../concepts/schema.md#mark-specs), a keymap binding, an input rule that reads `**text**` as it is typed, and a command. Declare your highlight mark in the schema and register its binding, rule and command on the editor. The steps below add each to one headless editor, then an [engine plugin](../concepts/editor-and-commands.md#engine-plugins) vetoes a command and rewrites pastes.
+Bold is four things: a [mark spec](../concepts/schema.md#mark-specs), a keymap binding, an input rule that reads `**text**` as it is typed, and a command. Declare your highlight mark in the schema and register its binding, rule and command on the editor. The steps below add each to one headless editor, then a [plugin](../concepts/editor-and-commands.md#plugins) refuses a command and rewrites pastes.
 
 ## Declare the mark
 
@@ -112,30 +112,30 @@ The command now runs from a toolbar, a key or a plugin, and one Undo takes it ba
 
 ## Intercept commands with a plugin
 
-An [`EnginePlugin`](https://docs.rs/proseframe/latest/proseframe/engine/plugin/trait.EnginePlugin.html) registers these pieces in `install` and removes them in `uninstall`. The registries do not remove them automatically. Its command hooks receive a shared editor reference and can pass, replace or reject a command, but cannot edit the document. This one refuses highlighting inside a code block and strips the mark from pasted text.
+A [`Plugin`](https://docs.rs/proseframe/latest/proseframe/document/trait.Plugin.html) is asked about every command before it runs: `allows` can refuse it, and `rewrite` can answer another command, such as the custom one above, to run instead. Both only read the document; a plugin writes its follow-ups in `after_edit`, inside the command's undo entry. This one refuses highlighting inside a code block and strips the mark from pasted text.
 
-This sample shows an earlier API and will be rewritten for 0.3.
+```rust
+use proseframe::document::{Initial, Memory, Plugin, PluginKey, Profile, Read, Request, Session};
+use proseframe::engine::{ClipboardPayload, Command, Rejection};
+use proseframe::model::{MarkSpec, Schema, builtin};
+use proseframe::{Document, SurfaceConfig};
 
-```rust,ignore
-# use proseframe::engine::plugin::{EnginePlugin, Interception};
-# use proseframe::engine::{ClipboardPayload, Command, Editor, Rejection, SurfaceConfig};
-# use proseframe::model::{Document, MarkSpec, Schema, builtin};
 struct Highlighter;
 
-impl EnginePlugin for Highlighter {
-    fn name(&self) -> &str { "highlighter" }
+static HIGHLIGHTER: PluginKey<Highlighter> = PluginKey::new("highlighter");
 
-    fn before_command(&mut self, cmd: &Command, editor: &Editor) -> Interception {
-        let at = editor.document().block_at(editor.selection().head());
-        match cmd {
-            Command::ToggleFormat(mark) if mark.name == "highlight" && at.block.type_name == builtin::CODE_BLOCK => {
-                Interception::Reject(Rejection::Plugin("no highlights in code".into()))
+impl Plugin for Highlighter {
+    fn allows(&self, request: &Request<'_>, doc: &Read<'_>) -> Result<(), Rejection> {
+        let at = doc.block_at(doc.selection().head());
+        match request.command() {
+            Some(Command::ToggleFormat(mark)) if mark.name == "highlight" && at.block.type_name == builtin::CODE_BLOCK => {
+                Err(Rejection::Plugin("no highlights in code".into()))
             }
-            _ => Interception::Pass,
+            _ => Ok(()),
         }
     }
 
-    fn on_paste(&mut self, payload: &mut ClipboardPayload, _editor: &Editor) {
+    fn on_paste(&mut self, payload: &mut ClipboardPayload, _doc: &Read<'_>) {
         let Some(fragment) = payload.fragment.as_mut() else { return };
         for run in fragment.blocks.iter_mut().flat_map(|block| block.runs.iter_mut()) {
             run.formatting.retain(|mark| mark.name != "highlight");
@@ -144,16 +144,19 @@ impl EnginePlugin for Highlighter {
 }
 # let mut schema = Schema::builtin();
 # schema.add_mark(MarkSpec::flag("highlight")).unwrap();
-# let document = Document::in_memory_with_schema(schema);
-# let mut editor = Editor::with_document(document, SurfaceConfig::rich_text());
-editor.add_plugin(Box::new(Highlighter)).unwrap();
+# let profile = Profile::new("notes", schema, SurfaceConfig::rich_text());
+# let doc = Document::create(Memory, profile, Session::new("p-17"), Initial::new())?;
+doc.add_plugin(&HIGHLIGHTER, Highlighter)?;
+# Ok::<(), proseframe::document::Error>(())
 ```
 
-The plugin now vetoes the command in code blocks. Hooks see what goes through `execute`: every command and keystroke. An input method's composition has its own hooks (`before_composition`, `on_composition_commit` and `after_composition`), so a plugin that vetoes typing can veto composed text too. Hooks do not see a selection the view sets, or a host's direct edit of the document; a plugin that must not be bypassed there watches `after_command` and the change records, and repairs instead of vetoing.
+The plugin now refuses the command in code blocks, and `doc.can` answers `false` there, so a Highlight button looks disabled. Plugins are asked about what goes through `execute`: every command and keystroke. An input method's composition is asked as typing (`Request::Composition`), so a plugin that refuses typing refuses composed text too. Plugins are not asked about a selection the view sets, or a teammate's change; a plugin that must not be bypassed there watches `finished` and the document's changes, and repairs instead of refusing.
+
+A plugin, the commands it runs, its keys and its input rules travel together as one [`Feature`](https://docs.rs/proseframe/latest/proseframe/document/struct.Feature.html), which a document puts on and takes off as a whole.
 
 ## Add a paste transformer
 
-The `on_paste` hook above runs before the paste chooses between its fragment, its HTML and its plain text, so a plugin that decodes the HTML itself and sets the fragment overrides that order. `on_copy` rewrites the payload returned by `Copy` or `Cut`. Every plugin sees both, in registration order; the raw `copy_selection` call runs neither.
+The `on_paste` hook above runs before the paste chooses between its fragment, its HTML and its plain text, so a plugin that decodes the HTML itself and sets the fragment overrides that order. `on_copy` rewrites the payload returned by `Copy` or `Cut`. Every plugin sees both, in the order they were added; the raw `copy_selection` call runs neither.
 
 ## What the built-ins do
 
@@ -162,7 +165,7 @@ Bold is `MarkSpec::flag("bold")` in the built-in schema, `mod-b` in `Keymap::def
 ## See also
 
 - [Schema: blocks and marks](../concepts/schema.md#mark-specs)
-- [The editor, selection and commands](../concepts/editor-and-commands.md#engine-plugins)
+- [The editor, selection and commands](../concepts/editor-and-commands.md#plugins)
 - [Keyboard shortcuts and input rules](../reference/keymap-and-input-rules.md)
 - [Commands](../reference/commands.md)
 - [Add custom blocks and inline atoms](custom-blocks-and-atoms.md)

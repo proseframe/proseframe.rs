@@ -8,7 +8,6 @@ use crate::view::front_end::{Bound, FrontEnd};
 use crate::view::layout::DocumentLayout;
 use crate::view::seam::Seam;
 use crate::view::typography::Typography;
-use crate::view_source::Source;
 
 pub use crate::view::seam::{
     A11yAction, Accessible, Area, BlockText, ClipContent, ClipKinds, Clipboard, Event, Framed,
@@ -18,43 +17,8 @@ pub use crate::view::seam::{
 
 /// A view of a document, as a toolkit's adapter drives it: the eight
 /// doors a toolkit calls.
-///
-/// A view holds the layout of its document and everything a view carries
-/// between events (the selection's interaction state, the extensions, the
-/// scroll, the caret's blink). It holds nothing of the toolkit's: every
-/// door but [`View::new`] is lent the toolkit for that call ([`Toolkit`]).
-///
-/// # Writing an adapter
-///
-/// An adapter implements [`Surface`], [`Clipboard`] and [`Platform`], and
-/// a [`crate::extension::shaper::Shaper`] (with the five
-/// [`crate::adapter::front_end::shaper::ShapedLineData`] methods its lines
-/// answer), and calls:
-///
-/// 1. [`View::new`] once, with a wake that asks the toolkit for a frame.
-/// 2. [`View::event`] for each input event, in order, **before** it lays
-///    the view out for the frame: a pointer is resolved against the last
-///    frame's origin, which is where the person saw the text.
-/// 3. [`View::measure`] when the toolkit asks for a size before laying
-///    out, for a view fitted to its content.
-/// 4. [`View::frame`] once per draw, into a [`Surface`]. Then host an
-///    element for each of [`Framed::nodes`], and if [`Framed::again`],
-///    frame once more in the same draw.
-/// 5. [`View::ime`] and [`View::ime_query`] for the platform's input
-///    method.
-/// 6. [`View::accessibility`] after a frame that took the snapshot, and
-///    [`View::accessibility_action`] for what assistive technology asks.
-///
-/// Apply each [`Response`]: stop the event when it is consumed, tell the
-/// host of changes and failures, lay out again at a new height. What the
-/// view asks of the window (a frame, focus, the cursor) it asks during
-/// the call, through [`Toolkit::platform`].
-///
-/// Coordinates are the toolkit's own throughout: the view adds and takes
-/// away its origin. Time is the document's session clock
-/// ([`crate::document::Session::clock`]).
 pub struct View {
-    pub(crate) source: Source,
+    pub(crate) mount: Mount,
     pub(crate) layout: DocumentLayout,
     pub(crate) core: FrontEnd,
     pub(crate) seam: Seam,
@@ -65,7 +29,7 @@ pub struct View {
 impl std::fmt::Debug for View {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("View")
-            .field("source", &self.source)
+            .field("mount", &self.mount)
             .field("origin", &self.seam.origin)
             .finish_non_exhaustive()
     }
@@ -97,7 +61,7 @@ impl View {
             }
         });
         View {
-            source: Source::Shared(mount),
+            mount,
             layout,
             core,
             seam: Seam::default(),
@@ -110,7 +74,7 @@ impl View {
         self.in_door.set(true);
         let seam = &mut self.seam;
         let out = self
-            .source
+            .mount
             .bind(&mut self.core, &mut self.layout, |b| f(seam, b))
             .expect("a door is called outside a call on its document");
         self.in_door.set(false);
@@ -133,9 +97,7 @@ impl View {
     /// How tall the view is at `width` when it is fitted to its content
     /// ([`crate::view::fit::Sizing::FitContent`]), and where its last line
     /// is: for a toolkit that asks an element's size before it lays it
-    /// out. While hiding and showing move the view (the `reflow` feature)
-    /// the height is the one in between, which the frame is drawn at. A
-    /// view that fills its host needs no measure.
+    /// out.
     ///
     /// # Panics
     ///
@@ -146,9 +108,6 @@ impl View {
 
     /// Lay out and draw one frame into `surface`, in `area`: what is on
     /// screen, laid out and painted in order, with the toolkit's shaper.
-    /// It also takes the accessibility snapshot when asked
-    /// ([`Area::accessible`]) and asks the platform for the next frame
-    /// when anything moves or blinks.
     ///
     /// # Panics
     ///

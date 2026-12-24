@@ -17,9 +17,6 @@ pub enum Notice {
     /// `what` names the blocks each operation changed, by id, however it
     /// was made: what an observer that follows changes block by block
     /// reads, a bench that counts the blocks an edit changed among them.
-    /// A reader that looks when it likes rather than at each operation
-    /// gets the same from [`crate::Document::watch`] and
-    /// [`crate::Document::changed`].
     Content {
         /// The document's generation after the operation.
         generation: u64,
@@ -150,13 +147,6 @@ impl fmt::Debug for Subscription {
 
 /// What changed in a document since a reader last looked, named by block
 /// id ([`crate::Document::changed`], [`Notice::Content`]).
-///
-/// Every set names what to look at again, gathered over every change
-/// since the reader's last look, however the change was made: typing,
-/// code, Undo, a teammate's change taken in. A block named in
-/// [`Self::added`] is not also named in [`Self::text`] or
-/// [`Self::formatting`]: read it whole. A block added and removed again
-/// since the last look is in neither.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct What {
     /// Blocks whose text changed: letters typed, deleted or brought in

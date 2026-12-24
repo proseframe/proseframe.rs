@@ -1,17 +1,7 @@
 //! Suggested changes as one feature ([`feature`]): the three suggestion
 //! marks, the plugin that turns typing into suggestions while suggesting is
 //! on, the accept and reject commands, and a built-in look on every front
-//! end. What a suggestion is, and what suggesting records, is
-//! [`crate::engine::suggest`]'s.
-//!
-//! The look is on wherever the feature is in the kit, suggesting or not:
-//! a pending suggestion shows as one to everyone who opens the document.
-//! Insertions are underlined, deletions struck through and formatting
-//! changes get a dotted underline, each in its author's ink. An
-//! application restyles any of it without painting its own:
-//! [`SuggestionsFeature::author_ink`] gives the ink per author, and
-//! [`SuggestionsFeature::look`] the look per kind of change, built from
-//! that ink.
+//! end.
 //!
 //! ```
 //! use proseframe::document::{Initial, Kit, Memory, Session, suggest};
@@ -43,7 +33,7 @@ use crate::engine::suggest as engine;
 use crate::engine::{
     Command, CommandArgs, CommandSpec, Effect, Granularity, Rejection, Selection, Writes,
 };
-use crate::model::{AttrKind, AttrSpec, AttrValue, Expansion, MarkSpec};
+use crate::model::AttrValue;
 use crate::view::look::{Ink, Inked, Look};
 use crate::view::theme::{Color, Theme};
 
@@ -111,11 +101,6 @@ impl SuggestionsFeature {
     /// [`FORMAT_CHANGE`], or a kind of the application's own. `make` gets
     /// the author's ink and builds the look from it, so one look serves
     /// every author.
-    ///
-    /// A kind that is not built in is added: a mark of that name carrying
-    /// a suggestion's id ([`ID_ATTR`]), drawn as `make` says. It is the
-    /// place for a kind of change an extension records itself; the engine
-    /// does not accept or reject it.
     #[must_use]
     pub fn look(
         mut self,
@@ -136,9 +121,7 @@ impl From<SuggestionsFeature> for Feature {
     fn from(built: SuggestionsFeature) -> Feature {
         let mut feature = Feature::new(FEATURE);
         for (kind, make) in &built.kinds {
-            let spec = MarkSpec::with_attr(kind.clone(), AttrSpec::new(ID_ATTR, AttrKind::Str))
-                .expansion(Expansion::None)
-                .inclusive(false);
+            let spec = engine::mark_spec(kind);
             let look = make(author_ink(built.author_ink.clone())).when(recorded);
             feature = feature.mark(spec, look);
         }
@@ -237,14 +220,19 @@ pub fn reject(id: Option<&str>) -> Command {
     engine::reject_command(id)
 }
 
-const OWN_KEYS: [&str; 6] = ["author", "time", "format", "on", "deleted", "inserted"];
+const OWN_KEYS: [&str; 7] = [
+    "author",
+    "time",
+    "format",
+    "on",
+    "deleted",
+    "inserted",
+    "everyLetter",
+];
 
 /// Write the application's own field `key` on suggestion `id`, inside
 /// `edit`: it syncs, merges and undoes with the suggestion, and goes when
 /// the suggestion is decided. Read it back with [`Suggestion::field`].
-/// Answers whether it was written: not when there is no such suggestion,
-/// or when `key` is one the suggestion keeps for itself (its author, time,
-/// formatting change and the characters it marked).
 ///
 /// # Errors
 ///

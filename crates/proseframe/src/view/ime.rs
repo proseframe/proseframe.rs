@@ -6,8 +6,6 @@ use crate::model::{Range, Result};
 use crate::view::layout::DocumentLayout;
 
 crate::model::pub_for_internals_item! {
-    /// The block the caret is in: its index, the position of its marker and
-    /// its text. Everything below is an offset into that text.
     pub fn caret_block(editor: &Editor, layout: &DocumentLayout) -> (usize, usize, String) {
         let head = editor.selection().head();
         let (block, _) = layout.locate_position(head);
@@ -18,8 +16,6 @@ crate::model::pub_for_internals_item! {
 }
 
 crate::model::pub_for_internals_item! {
-    /// How many characters of `text` the first `offset` UTF-16 code units
-    /// cover.
     pub fn utf16_to_char(text: &str, offset: usize) -> usize {
         let mut chars = 0;
         let mut units = 0;
@@ -41,8 +37,6 @@ pub fn char_to_utf16(text: &str, chars: usize) -> usize {
 }
 
 crate::model::pub_for_internals_item! {
-    /// A UTF-16 range in the caret's block as a document range. Either order
-    /// of ends is accepted, as the platforms send.
     pub fn doc_range(editor: &Editor, layout: &DocumentLayout, range_utf16: &StdRange<usize>) -> Range {
         let (_, start, text) = caret_block(editor, layout);
         let a = utf16_to_char(&text, range_utf16.start);
@@ -76,16 +70,6 @@ pub fn text_for_range(
 }
 
 crate::model::pub_for_internals_item! {
-    /// The selection accessibility and the input method are told about.
-    ///
-    /// A text selection as it is. A selection that is not `visible`
-    /// (`Selection::visible`: a node, cells, everything) is reported
-    /// **collapsed at its start**: the platform has no way to say "this
-    /// node is selected", and reporting the range would have it draw a
-    /// text selection the view does not show. The start is the node's
-    /// position, or the head cell's content (a cell selection's first
-    /// range is the head cell's, `prosemirror-tables` `cellselection.ts:
-    /// 64-81`), which is where a keystroke over the selection lands.
     pub fn reported_selection(editor: &Editor) -> Selection {
         let selection = editor.selection();
         if selection.visible() {
@@ -107,14 +91,7 @@ pub fn selected_range_utf16(editor: &Editor, layout: &DocumentLayout) -> (StdRan
 
 /// The rectangle the input method's candidate window goes by for
 /// `range_utf16`, in document space: the first rectangle of the range, or
-/// a caret's at its start for an empty one. With nothing marked, the
-/// selection as the input method was told it while the caret stands among
-/// drawn text or after a drawn run ([`crate::engine::drawn`]) is where the
-/// caret is drawn, which a UTF-16 range cannot say: the input method sees
-/// only document text. What a front end whose protocol asks for a range's
-/// bounds (GPUI's `bounds_for_range`, AppKit's
-/// `firstRectForCharacterRange:`) answers; add the placed origin for the
-/// adapter's coordinates.
+/// a caret's at its start for an empty one.
 pub fn bounds_for_range(
     editor: &Editor,
     layout: &mut DocumentLayout,
@@ -153,14 +130,7 @@ fn sync(editor: &Editor, layout: &mut DocumentLayout) {
 
 /// Text arriving from the input method (typing, a dead key's composed
 /// character, an IME commit), optionally replacing a UTF-16 range of the
-/// caret's block. The layout is brought up to date with whatever
-/// happened; the outcome, or the engine's error, is returned so the
-/// caller can do its own bookkeeping.
-///
-/// While composing this is the **commit**: the marked text is replaced
-/// and the session closed, so the whole session is one undo entry, and
-/// both calls' change records reach the layout (see the module
-/// documentation).
+/// caret's block.
 ///
 /// # Errors
 ///
@@ -196,21 +166,6 @@ pub fn insert_text(
 }
 
 crate::model::pub_for_internals_item! {
-    /// Marked text: open the composition if none is open (replacing
-    /// `range_utf16` of the caret's block first, as the platform asks), then
-    /// set what is marked and where the caret sits inside it.
-    ///
-    /// An **empty** `new_text` means the input method gave up on the
-    /// session; the caller ends it with [`end_composition`] *after* doing
-    /// its bookkeeping on the outcome returned here. With no session open and
-    /// no range to replace, an empty `new_text` is nothing (an input method
-    /// clearing a preedit it never sent): it neither opens a session nor
-    /// touches the selection.
-    ///
-    /// # Errors
-    ///
-    /// The engine's or the store's error, after the layout was brought up to date with whatever
-    /// happened.
     pub fn replace_and_mark(
         editor: &mut Editor,
         layout: &mut DocumentLayout,
@@ -251,28 +206,6 @@ fn select_for_replacement(editor: &mut Editor, range: Range) {
 /// Remove `before` characters in front of the caret and `after`
 /// characters behind it, as one edit, before the input method's own
 /// text goes in.
-///
-/// IBus and Wayland's `text-input-v3` correct text this way: rather
-/// than replacing a range they name, they ask for the neighborhood of
-/// the caret to be deleted and then commit what should be there. The
-/// counts are **characters**, not bytes and not UTF-16 code units: what
-/// IBus sends and what egui hands on. `text-input-v3` itself counts
-/// UTF-8 bytes, so an adapter speaking the protocol directly converts
-/// them first, or deletes too much non-ASCII text.
-///
-/// Clamped to the block the caret is in: a composition never spans
-/// blocks, and an input method that asks for more than is there means
-/// "as much as there is". A request for nothing on either side does
-/// nothing, and answers `None`.
-///
-/// The commit that follows immediately joins this edit's undo entry,
-/// because the deletion and the text that replaces it are one
-/// correction ([`insert_text`]).
-///
-/// A caret at a drawn run (`crate::engine::drawn`) whose characters are
-/// on a side the deletion reaches asks the run's provider first, which may
-/// store them; the deletion then counts the stored characters, in the
-/// same undo entry.
 ///
 /// # Errors
 ///
@@ -330,12 +263,6 @@ pub fn delete_surrounding(
 }
 
 crate::model::pub_for_internals_item! {
-    /// Close the composition and bring the layout up to date with it.
-    ///
-    /// # Errors
-    ///
-    /// The engine's or the store's error, after the layout was brought up to date with whatever
-    /// happened.
     pub fn end_composition(editor: &mut Editor, layout: &mut DocumentLayout) -> Result<Outcome> {
         let outcome = editor.end_composition();
         sync(editor, layout);

@@ -1,11 +1,5 @@
 //! The GPUI half of the shaper: the [`Shaper`] implementation that runs on
 //! a window's text system, and the shaped line it hands back.
-//!
-//! Everything that does not need a window --- the trait, the request and
-//! result types, [`MonoShaper`](crate::view::MonoShaper), the UAX #14
-//! helpers, [`wrap_row_starts`](crate::adapter::front_end::shaper::wrap_row_starts) and the neutral half of the row split
-//! ([`line_fragments`]) --- lives in [`crate::extension::shaper`], which names
-//! no GPUI type.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -17,25 +11,23 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::gpui::compat::{scaled_run, set_run_size, spaced, text_run};
+use crate::gpui::compat::text_run;
 use crate::gpui::convert::{font_descriptor, font_id, glyph_id, hsla};
 use crate::gpui::fonts::text_font;
+use crate::gpui::runs::run_fields;
 use crate::view::Rect;
 use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::shaper::{
     FontFace, GlyphDetail, GlyphIndex, LineFragment, LineGlyph, LineMetrics, LineShape, MarkerInk,
-    PaintGlyphs, PaintLine, RunPosition, ShapeRequest, ShapedLineData, ShapedMarker, ShapedText,
-    Shaper, StyledRun, line_fragments, line_no_break_ranges, splits_no_break,
+    PaintGlyphs, PaintLine, RTL_MARK, RunPosition, ShapeRequest, ShapedLineData, ShapedLines,
+    ShapedMarker, ShapedText, Shaper, StyledRun, breaking_space, line_fragments,
+    line_no_break_ranges, needs_rtl_mark, splits_no_break,
 };
 use crate::view::theme::Color;
 use crate::view::theme::MarkColors;
 use crate::view::typography::Typography;
 
-/// GPUI's shaped, wrapped line: the one thing that paints. The wrapper
-/// exists so the neutral side can enumerate the glyphs and the
-/// [`EditorView`](crate::gpui::EditorView) can take the line back out to
-/// paint it
-/// ([`PaintGlyphs::downcast`](crate::extension::shaper::PaintGlyphs::downcast)).
+/// GPUI's shaped, wrapped line: the one thing that paints.
 #[derive(Debug)]
 pub struct GpuiLine {
     line: WrappedLine,
@@ -113,7 +105,7 @@ impl ShapedLineData for GpuiLine {
             .line
             .runs()
             .get(run)
-            .and_then(crate::gpui::compat::run_size)
+            .and_then(|run| run_fields().shaped_size(run))
             .unwrap_or(line);
         f32::from(size)
     }
@@ -145,11 +137,6 @@ impl ShapedLineData for GpuiLine {
 }
 
 /// The real shaper: GPUI's text system with the configured typography.
-///
-/// It holds no ink. The base text color arrives with the text
-/// ([`ShapeRequest::ink`]) and a label's with the label
-/// ([`Shaper::shape_label`]), because the theme is the frame's and this
-/// struct is rebuilt from the window every frame anyway.
 pub struct GpuiShaper<'a> {
     /// The window whose text system shapes the text.
     pub window: &'a Window,
@@ -198,13 +185,10 @@ pub(crate) trait TextSource {
             text_font(self.typography(), mono, bold, run.italic),
             run.features,
         );
-        let color = match run.color {
-            Some(own) => hsla(own),
-            None if run.link => hsla(marks.link),
-            None if mono => hsla(marks.code),
-            None => color,
-        };
-        spaced(text_run(run.len, f, color), run.letter_spacing)
+        let color = run.own_ink(mono, marks).map_or(color, hsla);
+        let mut out = text_run(run.len, f, color);
+        run_fields().set_letter_spacing(&mut out, run.letter_spacing);
+        out
     }
 
     fn place(&self, run: &mut TextRun, position: RunPosition, text: &str, font_size: f32) {
@@ -217,7 +201,7 @@ pub(crate) trait TextSource {
         {
             run.font = featured;
         } else {
-            set_run_size(run, px(script.size(font_size)), px(script.rise(font_size)));
+            run_fields().set_size(run, px(script.size(font_size)), px(script.rise(font_size)));
         }
     }
 
@@ -238,7 +222,13 @@ pub(crate) trait TextSource {
                 hsla(request.ink),
                 request.marks,
             );
-            self.place(&mut run, styled.position, piece, request.font_size);
+            let size = self
+                .typography()
+                .run_size(styled, request.font_size, request.mono);
+            if size != request.font_size {
+                run_fields().set_size(&mut run, px(size), px(0.0));
+            }
+            self.place(&mut run, styled.position, piece, size);
             match styled.small_caps {
                 Some(scale) => {
                     self.small_capitals(
@@ -268,7 +258,7 @@ pub(crate) trait TextSource {
     ) {
         let featured = with_feature(&run.font, "smcp");
         let lower = |ch: char| ch.is_lowercase();
-        let sized = scaled_run(&run, px(font_size), scale);
+        let sized = run_fields().scaled(&run, px(font_size), scale);
         if self.face_draws_where(&run.font, &featured, piece, font_size, &lower) {
             run.font = featured;
         } else if let Some(sized) = sized {
@@ -360,26 +350,16 @@ pub(crate) trait TextSource {
             .typographic_bounds(run.font_id, px(font_size), disc_char)
             .ok()?;
         let (width, height) = (f32::from(ink.size.width), f32::from(ink.size.height));
-        if !(width > 0.0 && height > 0.0) {
-            return None;
-        }
         let ascent = f32::from(line.ascent);
         let top = f32::from(ink.origin.y) + height;
-        let bullet = DrawnBullet {
-            shape,
-            disc: Rect::new(
-                f32::from(glyph.position.x) + f32::from(ink.origin.x),
-                ascent - top,
-                width,
-                height,
-            ),
-            glyph_box: ascent + f32::from(line.descent),
-            color,
-        };
-        Some(ShapedMarker {
-            width: f32::from(line.width),
-            line: Some(MarkerInk::new(Rc::new(bullet))),
-        })
+        let disc = Rect::new(
+            f32::from(glyph.position.x) + f32::from(ink.origin.x),
+            ascent - top,
+            width,
+            height,
+        );
+        DrawnBullet::from_ink_rect(shape, disc, ascent + f32::from(line.descent), color)
+            .map(|bullet| bullet.marker(f32::from(line.width)))
     }
 }
 
@@ -447,10 +427,7 @@ impl GpuiShaper<'_> {
     /// One [`StyledRun`] as a GPUI [`TextRun`]: the family (mono for code,
     /// else the reading family at the requested weight and slant) and the
     /// ink ([`StyledRun::ink`]: an extension's color, the link or code
-    /// ink, or `color`). What [`Shaper::shape`] hands GPUI for each run. No underline and no
-    /// strikethrough: the view draws those ([`Shaper::draws_decorations`]
-    /// is `false` here), so they are placed by the typography's
-    /// `DecorationStyle` as they are under every other front end.
+    /// ink, or `color`). What [`Shaper::shape`] hands GPUI for each run.
     pub fn styled_text_run(
         &self,
         run: &StyledRun,
@@ -506,27 +483,9 @@ impl TextSource for PaintShaper {
 
 const DIGITS: &str = "0123456789";
 
-const RTL_MARK: char = '\u{200F}';
-
-fn holds_strong_rtl(text: &str) -> bool {
-    text.chars().any(|c| {
-        matches!(
-            unicode_bidi::bidi_class(c),
-            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
-        )
-    })
-}
-
-fn needs_rtl_mark(request: &ShapeRequest<'_>) -> bool {
-    request.direction == crate::model::TextDirection::Rtl
-        && !request.text.is_empty()
-        && !request.text.contains('\n')
-        && !holds_strong_rtl(request.text)
-}
-
 impl<S: TextSource> Shaper for S {
     fn shape(&self, request: &ShapeRequest<'_>) -> ShapedText {
-        if needs_rtl_mark(request) {
+        if !request.text.contains('\n') && needs_rtl_mark(request.direction, request.text) {
             return self.shape_marked(request);
         }
         let (text, runs) = self.styled_runs(request);
@@ -541,12 +500,8 @@ impl<S: TextSource> Shaper for S {
             )
             .unwrap_or_default();
 
-        let mut fragments = Vec::new();
-        let mut paint = Vec::new();
+        let mut out = ShapedLines::default();
         let mut fonts: Vec<FontFace> = Vec::new();
-        let mut ascent = 0.0f32;
-        let mut descent = 0.0f32;
-        let mut row = 0;
         let mut line_start_byte = 0;
         let mut line_start_char = 0;
         let line_count = wrapped.len();
@@ -565,8 +520,7 @@ impl<S: TextSource> Shaper for S {
             );
             let text = line.text.clone();
             let text: &str = &text;
-            ascent = ascent.max(f32::from(line.ascent()));
-            descent = descent.max(f32::from(line.descent()));
+            out.reach(f32::from(line.ascent()), f32::from(line.descent()));
             for run in line.runs() {
                 let id = font_id(run.font_id);
                 if !fonts.iter().any(|f| f.id == id)
@@ -578,47 +532,35 @@ impl<S: TextSource> Shaper for S {
                     });
                 }
             }
-            let first_row = row;
-            fragments.extend(fragments_for_line(
+            let first_row = out.row;
+            let fragments = fragments_for_line(
                 &mut line,
                 (text, &line_ranges),
                 line_start_byte,
                 line_start_char,
-                &mut row,
+                &mut out.row,
                 hard_break,
-            ));
+            );
+            out.fragments.extend(fragments);
             let (text_bytes, text_chars) = (text.len(), text.chars().count());
-            paint.push(PaintLine {
-                line: PaintGlyphs::new(Rc::new(GpuiLine::new(line))),
-                row: first_row,
-                rows: row - first_row,
-                start_byte: line_start_byte,
-            });
+            out.paint(
+                PaintGlyphs::new(Rc::new(GpuiLine::new(line))),
+                first_row,
+                line_start_byte,
+            );
             line_start_byte += text_bytes + 1;
             line_start_char += text_chars + 1;
         }
-        if ascent == 0.0 && descent == 0.0 {
-            let metrics = self.line_metrics(request.font_size, request.bold, request.mono);
-            ascent = metrics.ascent;
-            descent = metrics.descent;
-        }
-        ShapedText {
-            fragments,
-            paint,
-            ascent,
-            descent,
+        out.finish(
+            || self.line_metrics(request.font_size, request.bold, request.mono),
             fonts,
-        }
+        )
     }
 
-    /// GPUI shapes and rasterizes through the same text system, so a
-    /// glyph keeps the id it was shaped as and the face it was resolved
-    /// to, and an extension can cut its outline.
     fn glyph_detail(&self) -> GlyphDetail {
         GlyphDetail::Identified
     }
 
-    /// The faces handed to [`crate::gpui::fonts::register_fonts`].
     fn face(
         &self,
         font: &crate::view::fonts::FontDescriptor,
@@ -626,26 +568,15 @@ impl<S: TextSource> Shaper for S {
         crate::gpui::fonts::registered_face(font)
     }
 
-    /// The view draws the underline and the strikethrough, from the
-    /// typography's `DecorationStyle`, as it does for every other front
-    /// end: GPUI's own rules would sit where GPUI's text system puts them
-    /// and could not be styled.
     fn draws_decorations(&self) -> bool {
         false
     }
 
-    /// GPUI paints a single glyph from the font and glyph ids it shaped
-    /// (`Window::paint_glyph`), at any place and in any color: the view's
-    /// hooks do it while hiding and showing move the text.
     #[cfg(feature = "reflow")]
     fn paints_glyphs(&self) -> bool {
         true
     }
 
-    /// GPUI's text system answers this directly, so no letter is shaped
-    /// to find out. Bold is not asked for: the reading family's faces
-    /// share their vertical metrics, so its regular face is asked, as the
-    /// text is set (its weight and axes).
     fn line_metrics(&self, font_size: f32, _bold: bool, mono: bool) -> LineMetrics {
         let text_system = self.text_system();
         let font_id = text_system.resolve_font(&text_font(self.typography(), mono, false, false));
@@ -922,10 +853,6 @@ fn runs_in(runs: &[TextRun], range: Range<usize>) -> Vec<TextRun> {
         .collect()
 }
 
-fn breaking_space(c: char) -> bool {
-    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
-}
-
 fn break_before_glue(
     text: &str,
     no_break: &[Range<usize>],
@@ -984,7 +911,7 @@ fn fragments_for_line(
             &glyphs,
             f32::from(layout.width),
             f32::from(wrap_width),
-            (no_break, super::compat::line_breaks(text).as_deref()),
+            (no_break, run_fields().line_breaks(text).as_deref()),
         );
         let mut kept: Vec<WrapBoundary> = starts
             .iter()

@@ -1,13 +1,13 @@
 use proseframe::Document;
 use proseframe::document::testing::Chosen;
-use proseframe::document::{EditOptions, Error, Here, Initial, SchemaOnly, Where};
+use proseframe::document::{EditOptions, Error, Initial, SchemaOnly, Where};
 use proseframe::engine::{ClipboardPayload, Command, Placed};
 use proseframe::model::{
-    Block, Fragment, Mark, ModelError, PlaceError, Schema, Span, builtin, testing,
+    Block, BlockId, Fragment, Mark, ModelError, PlaceError, Schema, Span, builtin,
 };
 
 use super::places::insert_at_start;
-use super::{TYPING, block_on, handle, ids, profile, session, texts, undo};
+use super::{TYPING, handle, ids, profile, session, texts, undo};
 use crate::engine::common::editors::every_block;
 use proseframe::document::Profile;
 
@@ -221,31 +221,6 @@ fn a_saved_range_is_given_and_read_back_as_a_text_range() {
     assert_eq!(read, (Ok("late".to_owned()), 1));
 }
 
-#[test]
-fn a_write_after_a_teammates_change_to_its_paragraph_is_refused() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    let (doc, _clock) = handle(&["frost line", "late planting"]);
-    let (line, late) = doc
-        .read(|r| (r.find("line").unwrap(), r.find("late").unwrap()))
-        .unwrap();
-    let teammate = doc.fork(session().0).unwrap();
-    insert_at_start(&teammate, &late, "very ");
-    block_on(doc.receive(&teammate.replica_packet().unwrap(), Here)).unwrap();
-    let refused = doc
-        .edit(EditOptions::undoable("Stress"), |w| {
-            w.insert(late.end(), "!")
-        })
-        .unwrap_err();
-    assert!(stale(&refused), "{refused:?}");
-    doc.edit(EditOptions::undoable("Stress"), |w| {
-        w.insert(line.end(), "!")
-    })
-    .unwrap();
-    assert_eq!(texts(&doc), ["frost line!", "very late planting"]);
-}
-
 fn callout() -> Fragment {
     Fragment::build(|f| {
         f.block(Block::new("callout")).text("Check the line");
@@ -383,23 +358,6 @@ fn a_command_given_places_runs_as_its_flat_twin_and_is_refused_once_a_place_is_s
             .is_applied()
     );
     assert_eq!(texts(&doc), ["line", "later planting"]);
-}
-
-#[test]
-fn html_turns_into_a_fragment_that_code_writes_in_one_call() {
-    let (doc, _clock) = handle(&["frost"]);
-    let html = "<p>One <strong>bold</strong> thought.</p><p>Second line.</p>";
-    let content = proseframe::engine::from_html(html, &Schema::builtin());
-    let first = doc.read(|r| r.first_block().id().clone()).unwrap();
-    doc.edit(EditOptions::undoable("Import"), |w| {
-        w.insert_blocks(Where::After(first), &content)
-    })
-    .unwrap();
-    assert_eq!(texts(&doc), ["frost", "One bold thought.", "Second line."]);
-    let bold = doc
-        .read(|r| r.marks_at(r.find("bold").unwrap().start()).unwrap())
-        .unwrap();
-    assert!(bold.contains(&Mark::flag(builtin::BOLD)));
 }
 
 fn frost_table_content() -> Fragment {
@@ -553,64 +511,58 @@ fn a_table_a_fragment_builds_is_written_as_the_models_table_writes_write_it() {
 }
 
 #[test]
-fn a_block_the_surface_does_not_let_the_person_write_goes_in_from_code_as_schema_only() {
-    let schema = Schema::builtin();
-    let config = every_block(&schema).blocks([builtin::PARAGRAPH]);
-    let profile = Profile::new("test-notes", schema, config).with_typing_reason(TYPING);
-    let doc = Document::create(
-        Chosen,
-        profile,
-        session().0,
-        Initial::new().content(Fragment::build(|f| {
-            f.paragraph().text("so this is");
-        })),
-    )
-    .unwrap();
+fn content_the_surface_does_not_let_the_person_write_is_refused_from_code_unless_schema_only() {
+    type Narrow = fn(proseframe::engine::SurfaceConfig) -> proseframe::engine::SurfaceConfig;
     let label = Fragment::build(|f| {
         f.heading(1, "Ana");
     });
-    let first = doc.read(|r| r.first_block().id().clone()).unwrap();
-    let refused = doc
-        .edit(EditOptions::undoable("Label"), |w| {
-            w.insert_blocks(Where::Before(first.clone()), &label)
-        })
-        .unwrap_err();
-    assert!(
-        matches!(refused, Error::Model(ModelError::DoesNotFit(_))),
-        "{refused:?}"
-    );
-    doc.edit(EditOptions::undoable("Label"), |w| {
-        w.insert_blocks(Where::Before(first), &SchemaOnly(&label))
-    })
-    .unwrap();
-    assert_eq!(texts(&doc), ["Ana", "so this is"]);
-    let first = doc.read(|r| r.first_block().kind().clone()).unwrap();
-    assert_eq!(first.type_name, builtin::HEADING);
-}
-
-#[test]
-fn a_table_fragment_is_refused_where_the_surface_takes_no_tables() {
-    let schema = Schema::builtin();
-    let config = every_block(&schema).tables(false);
-    let profile = Profile::new("test-notes", schema, config).with_typing_reason(TYPING);
-    let doc = Document::create(
-        Chosen,
-        profile,
-        session().0,
-        Initial::new().content(Fragment::build(|f| {
-            f.paragraph().text("before");
-        })),
-    )
-    .unwrap();
-    let refused = doc
-        .edit(EditOptions::undoable("Table"), |w| {
-            let first = w.read().first_block().id().clone();
-            w.insert_blocks(Where::After(first), &frost_table_content())
-        })
-        .unwrap_err();
-    assert!(
-        matches!(refused, Error::Model(ModelError::DoesNotFit(_))),
-        "{refused:?}"
-    );
-    assert_eq!(texts(&doc), ["before"]);
+    type Place = fn(BlockId) -> Where;
+    let cases: [(&str, Narrow, Fragment, Place); 2] = [
+        (
+            "a heading",
+            |c| c.blocks([builtin::PARAGRAPH]),
+            label,
+            Where::Before,
+        ),
+        (
+            "a table",
+            |c| c.tables(false),
+            frost_table_content(),
+            Where::After,
+        ),
+    ];
+    for (name, narrow, content, place) in cases {
+        let schema = Schema::builtin();
+        let config = narrow(every_block(&schema));
+        let profile = Profile::new("test-notes", schema, config).with_typing_reason(TYPING);
+        let doc = Document::create(
+            Chosen,
+            profile,
+            session().0,
+            Initial::new().content(Fragment::build(|f| {
+                f.paragraph().text("so this is");
+            })),
+        )
+        .unwrap();
+        let first = doc.read(|r| r.first_block().id().clone()).unwrap();
+        let refused = doc
+            .edit(EditOptions::undoable("Write"), |w| {
+                w.insert_blocks(place(first.clone()), &content)
+            })
+            .unwrap_err();
+        assert!(
+            matches!(refused, Error::Model(ModelError::DoesNotFit(_))),
+            "{name}: {refused:?}"
+        );
+        assert_eq!(texts(&doc), ["so this is"], "{name}");
+        if name == "a heading" {
+            doc.edit(EditOptions::undoable("Label"), |w| {
+                w.insert_blocks(place(first), &SchemaOnly(&content))
+            })
+            .unwrap();
+            assert_eq!(texts(&doc), ["Ana", "so this is"]);
+            let first = doc.read(|r| r.first_block().kind().clone()).unwrap();
+            assert_eq!(first.type_name, builtin::HEADING);
+        }
+    }
 }

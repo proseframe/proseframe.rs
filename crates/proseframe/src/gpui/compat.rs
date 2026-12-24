@@ -31,7 +31,6 @@ struct Crates;
 #[cfg(not(feature = "gpui"))]
 struct Zed;
 
-/// `Window::focus(&mut self, handle)` in 0.2.2.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F> Call<Crates, (&'a mut Window, &'a FocusHandle, &'a mut App)> for F
 where
@@ -43,7 +42,6 @@ where
     }
 }
 
-/// `Window::focus(&mut self, handle, cx)` in Zed's repository.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F> Call<Zed, (&'a mut Window, &'a FocusHandle, &'a mut App)> for F
 where
@@ -88,31 +86,6 @@ pub(crate) fn text_run(len: usize, font: Font, color: Hsla) -> TextRun {
     run.underline = None;
     run.strikethrough = None;
     run
-}
-
-pub(crate) fn line_breaks(text: &str) -> Option<Vec<usize>> {
-    super::runs::run_fields()?.line_breaks(text)
-}
-
-pub(crate) fn run_size(run: &gpui::ShapedRun) -> Option<Pixels> {
-    super::runs::run_fields()?.shaped_size(run)
-}
-
-pub(crate) fn set_run_size(run: &mut TextRun, font_size: Pixels, baseline_shift: Pixels) {
-    if let Some(fields) = super::runs::run_fields() {
-        fields.set_size(run, font_size, baseline_shift);
-    }
-}
-
-pub(crate) fn spaced(mut run: TextRun, letter_spacing: f32) -> TextRun {
-    if let Some(fields) = super::runs::run_fields() {
-        fields.set_letter_spacing(&mut run, letter_spacing);
-    }
-    run
-}
-
-pub(crate) fn scaled_run(run: &TextRun, line: Pixels, scale: f32) -> Option<TextRun> {
-    super::runs::run_fields()?.scaled(run, line, scale)
 }
 
 #[allow(clippy::needless_update)]
@@ -176,7 +149,6 @@ type PaintArgs<'a> = (
     &'a mut App,
 );
 
-/// `ShapedLine::paint(&self, origin, line_height, window, cx)` in 0.2.2.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F, R> Call<Crates, PaintArgs<'a>> for F
 where
@@ -188,8 +160,6 @@ where
     }
 }
 
-/// `ShapedLine::paint(&self, origin, line_height, align, align_width,
-/// window, cx)` in Zed's repository, left-aligned.
 #[cfg(not(feature = "gpui"))]
 impl<'a, F, R> Call<Zed, PaintArgs<'a>> for F
 where

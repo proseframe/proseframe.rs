@@ -74,7 +74,7 @@ impl DocumentLayout {
             let chars = run.text.chars().count();
             let mut case = style.case;
             if shaper.is_some()
-                && (!self.mark_looks.is_empty() || !self.annotation_looks.is_empty())
+                && (!self.looks.mark_looks.is_empty() || !self.looks.annotation_looks.is_empty())
             {
                 case = self
                     .look_at(
@@ -123,13 +123,14 @@ impl DocumentLayout {
             atoms.retain(|atom| !hiding.hides(atom.offset));
             token_runs.retain(|(offset, _, _)| !hiding.hides(*offset));
         }
-        if shaper.is_some() && !self.text_colors.is_empty() {
+        if shaper.is_some() && !self.registry.text_colors.is_empty() {
             let request = TextBlock {
                 index,
                 block,
                 text: &text,
             };
             let answers: Vec<Vec<ColoredRange>> = self
+                .registry
                 .text_colors
                 .iter()
                 .map(|(_, colors)| colors.colors(&request))
@@ -197,7 +198,7 @@ impl DocumentLayout {
             .iter()
             .filter(|(_, kind)| **kind == InstanceKind::Range)
             .filter_map(|(id, _)| {
-                let look = self.annotation_looks.get(id.family())?;
+                let look = self.looks.annotation_looks.get(id.family())?;
                 if !look.has_glyphs() {
                     return None;
                 }
@@ -212,7 +213,7 @@ impl DocumentLayout {
             }
         }
         for mark in &run.formatting {
-            let Some(look) = self.mark_looks.get(&mark.name) else {
+            let Some(look) = self.looks.mark_looks.get(&mark.name) else {
                 continue;
             };
             let inked = Inked::of_mark(&self.theme, doc, mark);
@@ -272,7 +273,7 @@ impl DocumentLayout {
             let style = self.style_of(doc.schema(), &block, Some(key));
             self.block_text(doc, index, &block, &style, hiding, None)
         };
-        self.spoken_built += 1;
+        self.tally.spoken_built += 1;
         let rtl = crate::model::TextDirection::of(&block).is_rtl_paragraph(mono, &text.text);
         let spoken = Rc::new(SpokenBlock {
             key,

@@ -18,53 +18,38 @@ fn commenting() -> Document {
     testing::without_history(&mut doc)
 }
 
+type PeerEdit = (fn(&mut Document), (usize, usize), usize);
+
 #[test]
-fn annotate_while_a_peer_deletes_part_of_the_range() {
+fn an_annotation_made_while_a_peer_deletes_or_splits_inside_it_covers_what_is_left() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let mut a = commenting();
-    let mut b = a.fork().unwrap();
-
-    let id = a
-        .annotate(1..12, &Annotation::of_kind("comment").with("body", "hm"))
-        .unwrap();
-    b.delete(6..9).unwrap();
-
-    sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let annotated = d.annotation(&id).unwrap();
-        assert_eq!(annotated.payload().str("body"), Some("hm"));
-        assert_eq!(annotated.range, Some(r(1, 9)), "hellorld");
-        check_cache(d);
+    let cases: [PeerEdit; 2] = [
+        (|b| b.delete(6..9).unwrap(), (1, 9), 1),
+        (
+            |b| b.split_block(6, BlockType::Paragraph).unwrap(),
+            (1, 13),
+            2,
+        ),
+    ];
+    for (peer, (start, end), blocks) in cases {
+        let mut a = commenting();
+        let mut b = a.fork().unwrap();
+        let id = a
+            .annotate(1..12, &Annotation::of_kind("comment").with("body", "hm"))
+            .unwrap();
+        peer(&mut b);
+        sync(&mut a, &mut b);
+        for d in [&a, &b] {
+            let annotated = d.annotation(&id).unwrap();
+            assert_eq!(annotated.payload().str("body"), Some("hm"));
+            assert_eq!(annotated.range, Some(r(start, end)));
+            assert_eq!(d.block_count(), blocks);
+            check_cache(d);
+        }
+        assert_eq!(a.annotations(), b.annotations());
     }
-    assert_eq!(a.annotations(), b.annotations());
-}
-
-#[test]
-fn annotate_while_a_peer_splits_the_block_inside_the_range() {
-    if !testing::skip_unless_merge() {
-        return;
-    }
-    let mut a = commenting();
-    let mut b = a.fork().unwrap();
-
-    let id = a
-        .annotate(1..12, &Annotation::of_kind("comment").with("body", "hm"))
-        .unwrap();
-    b.split_block(6, BlockType::Paragraph).unwrap();
-
-    sync(&mut a, &mut b);
-
-    for d in [&a, &b] {
-        let annotated = d.annotation(&id).unwrap();
-        assert_eq!(annotated.payload().str("body"), Some("hm"));
-        assert_eq!(annotated.range, Some(r(1, 13)));
-        assert_eq!(d.block_count(), 2);
-        check_cache(d);
-    }
-    assert_eq!(a.annotations(), b.annotations());
 }
 
 #[test]
@@ -454,30 +439,38 @@ fn undo_of_creating_an_annotation_a_teammate_resized_after_restoring_its_letter_
         return;
     }
     let cases = [
-        ("onto my surviving letters", 3..4, r(1, 3)),
-        ("onto my letters and theirs", 3..4, r(1, 9)),
-        ("off my first letter", 1..2, r(2, 4)),
+        ("onto my surviving letters", 3..4, Some(r(1, 3))),
+        ("onto my letters and theirs", 3..4, Some(r(1, 9))),
+        ("off my first letter", 1..2, Some(r(2, 4))),
+        ("nowhere", 3..4, None),
     ];
     for (what, restored, resized) in cases {
-        let mut a = common::doc_with("the quick brown fox jumps over the lazy dog");
-        let id = a.annotate(1..4, &meta("theme-1", "alice")).unwrap();
-        let mut b = a.fork().unwrap();
-        b.delete(restored).unwrap();
-        assert!(b.undo().unwrap());
-        sync(&mut a, &mut b);
-        b.move_annotation(&id, resized).unwrap();
-        sync(&mut a, &mut b);
+        for in_one_sync in [false, true] {
+            let what = format!("{what}, in one sync: {in_one_sync}");
+            let mut a = common::doc_with("the quick brown fox jumps over the lazy dog");
+            let id = a.annotate(1..4, &meta("theme-1", "alice")).unwrap();
+            let mut b = a.fork().unwrap();
+            b.delete(restored.clone()).unwrap();
+            assert!(b.undo().unwrap());
+            if !in_one_sync {
+                sync(&mut a, &mut b);
+            }
+            if let Some(resized) = resized {
+                b.move_annotation(&id, resized).unwrap();
+            }
+            sync(&mut a, &mut b);
 
-        assert!(a.undo().unwrap());
-        sync(&mut a, &mut b);
-        for d in [&a, &b] {
-            let kept = d.annotation(&id);
-            assert_eq!(
-                kept.as_ref().map(|k| (k.range, k.payload().str("label"))),
-                Some((Some(resized), Some("theme-1"))),
-                "{what}"
-            );
-            check_cache(d);
+            assert!(a.undo().unwrap());
+            sync(&mut a, &mut b);
+            for d in [&a, &b] {
+                let kept = d.annotation(&id);
+                assert_eq!(
+                    kept.as_ref().map(|k| (k.range, k.payload().str("label"))),
+                    resized.map(|resized| (Some(resized), Some("theme-1"))),
+                    "{what}"
+                );
+                check_cache(d);
+            }
         }
     }
 }

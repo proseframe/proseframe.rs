@@ -1,0 +1,13 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2c3ce4dbf95869ba5c361820e2913a9cf6b1d11b4abc69a9e43e206cf111336d # shrinks to text = "a hyp\u{ad}henation", setup = Setup { width: 40.0, first_line: 0.0, hang: 46.583023, alignment: Start }, mode = Manual
+cc db8ae66073a6054492b567778a9fbe9153f46cf61a802edb1b2806ef6436ebf2 # shrinks to texts = ["a hyp\u{ad}henation"], levels = [0], setup = Setup { width: 40.0, first_line: 0.0, hang: 51.540733, alignment: Start }, wrap = Auto, most = None
+cc 57f571f24011af799d996d34c8268d874d8196a51cd32932cf74f8dd198df45b # shrinks to text = "extraordinar\u{ad}y hyphen\u{ad}ation", setup = Setup { width: 40.0, first_line: 0.0, hang: 0.0, alignment: Start }, mode = Manual
+cc c6fdd9a0291c05d0b4806c6d739733af0f5bc58fd06d6913db93d83807d6ae78 # shrinks to text = "hyphenation hyphenation hyphen\u{ad}ation", setup = Setup { width: 40.0, first_line: 0.0, hang: 0.0, alignment: Start }, mode = Manual
+cc 8b74bd7a285f8bcb107862d382e09f627fd85af73b7e6bd7a0baa01135da5360 # shrinks to text = "hyphenation extraordi\u{ad}nary", setup = Setup { width: 40.0, first_line: 0.0, hang: 0.0, alignment: Start }, mode = Manual
+cc 8b7292abffe63eab6020430790c942f74b4fdf4ae137ca8fb1c9c25a50d2b413 # shrinks to text = "hyphenation understanding hyphenati\u{ad}on", setup = Setup { width: 123.48534, first_line: 0.0, hang: 0.0, alignment: Start }, mode = Manual
+cc f294d0e2c4fc72dfbf99fe8a70cf280af4a733e590326db87d605a4f768ecf60 # shrinks to texts = ["a hyphenation"], levels = [0], setup = Setup { width: 105.563644, first_line: 0.0, hang: 55.74043, alignment: Start }, limits = (2, 1, 1), wrap = Auto, most = None

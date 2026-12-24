@@ -1,10 +1,10 @@
-use crate::view::alignment::{aligned, laid_in, rows_of, spreading_anything, text};
+use crate::view::alignment::{laid_in, rows_of, text};
 use crate::view::proptest_config as props;
 use crate::view::view_rig::docs::document;
 use crate::view::view_rig::typography;
 
 use proptest::prelude::*;
-use proseframe::model::{Alignment, BlockType, Document, builtin};
+use proseframe::model::{BlockType, Document, builtin};
 use proseframe::view::typography::{TextSpacing, Typography};
 
 const SLACK: f32 = 0.01;
@@ -25,7 +25,7 @@ pub(super) fn kinds(kinds: &[u8], texts: &[String]) -> Document {
     document(&blocks)
 }
 
-fn spacing() -> impl Strategy<Value = TextSpacing> {
+pub(super) fn spacing() -> impl Strategy<Value = TextSpacing> {
     (-0.05f32..0.3, 0.0f32..1.0).prop_map(|(letter, word)| TextSpacing { letter, word })
 }
 
@@ -97,32 +97,6 @@ proptest! {
                     let word = if ch == ' ' { spacing.word * size } else { 0.0 };
                     let want = spacing.letter * size + word;
                     prop_assert!((grew - want).abs() < SLACK, "block {} {:?} grew {} not {}", block, ch, grew, want);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_justified_row_with_word_spacing_still_reaches_both_edges(
-        texts in prop::collection::vec(text(), 1..4),
-        width in 40.0f32..400.0,
-        body in spacing(),
-        all in any::<bool>(),
-    ) {
-        let alignment = if all { Alignment::JustifyAll } else { Alignment::Justify };
-        let mut t = spreading_anything();
-        t.body_spacing = body;
-        let mut flush_t = typography();
-        flush_t.body_spacing = body;
-        let doc = aligned(&texts, alignment);
-        let layout = laid_in(&doc, width, t);
-        let start = laid_in(&aligned(&texts, Alignment::Start), width, flush_t);
-        for block in 0..doc.block_count() {
-            let text_width = layout.block_layout(block).unwrap().text_width;
-            for (k, (row, flush)) in rows_of(&layout, block).iter().zip(&rows_of(&start, block)).enumerate() {
-                prop_assert!(row.left.abs() < SLACK, "row {} starts at the edge", k);
-                if (all || !row.ends_line) && row.spaces > 0 && flush.ink < text_width {
-                    prop_assert!((row.ink - text_width).abs() < SLACK, "row {} reaches the end: {} of {}", k, row.ink, text_width);
                 }
             }
         }

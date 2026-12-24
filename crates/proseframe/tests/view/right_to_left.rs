@@ -26,6 +26,7 @@ use TextDirection::{Auto, Ltr, Rtl};
 const JOINED: &str = "abcשלום";
 const COLUMN: f32 = 420.0;
 const ROW: f32 = 20.0;
+const NEXT_BLOCK: f32 = 30.0;
 
 pub(super) fn directed(
     texts: &[String],
@@ -160,6 +161,58 @@ fn left_and_right_step_the_caret_one_letter_across_the_screen_and_stop_on_both_s
             );
         }
         assert_eq!(host.selection(), (1, 1), "{back} ends where {text} starts");
+    }
+}
+
+#[test]
+fn an_arrow_leaves_a_paragraph_from_the_edge_it_reached_and_enters_the_next_at_the_edge_it_comes_from()
+ {
+    let cases: [([&str; 2], TextDirection, &str, &str, &str); 3] = [
+        (
+            [JOINED, "next"],
+            Auto,
+            "right",
+            "left",
+            "0 10 20 30 40 50 60 70 | 0 10 20 30 40 40",
+        ),
+        (
+            ["next", JOINED],
+            Auto,
+            "right",
+            "left",
+            "0 10 20 30 40 | 0 10 20 30 40 50 60 70 70",
+        ),
+        (
+            ["abc", "def"],
+            Rtl,
+            "left",
+            "right",
+            "420 410 400 390 | 420 410 400 390 390",
+        ),
+    ];
+    for (texts, direction, key, back, stops) in cases {
+        let mut host = host(&texts, direction, COLUMN);
+        let rows: Vec<Vec<f32>> = stops
+            .split(" | ")
+            .map(|row| row.split(' ').map(|x| x.parse().unwrap()).collect())
+            .collect();
+        let mut want: Vec<(f32, f32)> = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(block, xs)| xs.iter().map(move |x| (*x, block as f32 * NEXT_BLOCK)))
+            .collect();
+        click(&mut host, want[0].0, 0);
+        for (key, last) in [(key, "stays at the end"), (back, "stays at the start")] {
+            let mut walked = vec![caret(&mut host)];
+            while walked.len() < want.len() {
+                host.key(key);
+                walked.push(caret(&mut host));
+            }
+            assert_eq!(walked, want, "{key} through {texts:?}, which {last}");
+            want.pop();
+            want.reverse();
+            want.push(*want.last().unwrap());
+        }
     }
 }
 
@@ -677,11 +730,14 @@ fn rows_in_bidi_order(
             let mut drawn: Vec<(f32, usize)> = row
                 .char_range
                 .clone()
-                .map(|c| (cell(layout, doc, first + c).0, c))
+                .map(|c| (cell(layout, doc, first + c), c))
+                .filter(|((left, right), _)| right > left)
+                .map(|((left, _), c)| (left, c))
                 .collect();
             drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
             let drawn: Vec<usize> = drawn.into_iter().map(|(_, c)| c).collect();
-            let want = bidi_order(&text, direction, row.char_range.clone());
+            let mut want = bidi_order(&text, direction, row.char_range.clone());
+            want.retain(|c| drawn.contains(c));
             if drawn != want {
                 return Err(format!(
                     "row {} of {text:?} is drawn {drawn:?}, not {want:?}",

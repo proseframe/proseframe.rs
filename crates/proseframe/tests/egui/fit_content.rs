@@ -58,14 +58,6 @@ fn pass(
 }
 
 #[test]
-fn the_widget_allocates_its_fitted_height_and_what_follows_is_laid_out_below_it() {
-    let (ctx, _doc, mut widget) = widget("one line", FitContent::new());
-    let seen = pass(&ctx, &mut widget, 600.0, Vec::new());
-    assert_eq!(Some(seen.rect.height()), widget.front_end().fitted_height());
-    assert_eq!(seen.after, seen.rect.bottom() + seen.spacing);
-}
-
-#[test]
 fn the_enclosing_scroll_area_follows_the_caret() {
     let (ctx, doc, mut widget) = widget("first", FitContent::new());
     let end = common::model(&doc, |doc| doc.len());
@@ -150,6 +142,11 @@ fn a_fitted_widget_takes_its_new_height_and_reports_the_change_in_the_pass_of_th
     let (ctx, _doc, mut widget) = widget("a note", FitContent::new());
     pass(&ctx, &mut widget, 600.0, Vec::new());
     let before = pass(&ctx, &mut widget, 600.0, Vec::new());
+    assert_eq!(
+        Some(before.rect.height()),
+        widget.front_end().fitted_height()
+    );
+    assert_eq!(before.after, before.rect.bottom() + before.spacing);
     let enter = egui::Event::Key {
         key: egui::Key::Enter,
         physical_key: None,

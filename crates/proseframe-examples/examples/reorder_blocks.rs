@@ -25,10 +25,8 @@ use std::rc::Rc;
 use std::{env, process};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, MouseButton, Render, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, point, prelude::*, px, rgb, size,
+    AnyElement, App, Context, Entity, MouseButton, Render, Window, div, prelude::*, px, rgb,
 };
-use gpui_platform::application;
 use proseframe::document::{Feature, Initial, Kit, Session};
 use proseframe::engine::{Command, NodeRef, SurfaceConfig};
 use proseframe::extension::node::{Insets, NodeInfo, NodeView};
@@ -54,31 +52,12 @@ fn main() {
             }
         }
     }
-    application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds {
-            origin: point(px(160.0), px(100.0)),
-            size: size(px(640.0), px(720.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("reorder blocks".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|cx| Page::new(dim, cx)),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    proseframe_examples::run(
+        "reorder blocks",
+        (160.0, 100.0),
+        (640.0, 720.0),
+        move |_, cx| cx.new(|cx| Page::new(dim, cx)),
+    );
 }
 
 /// The drag under way, shared by the grips that begin it, the extension

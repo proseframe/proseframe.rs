@@ -2,14 +2,6 @@ use crate::model::schema::{AttrKind, AttrSpec, AttrValue, ListStyle, builtin};
 
 /// What a list item's marker shows: CSS `list-style-type`, HTML's `<ol
 /// type>`, Word's number format and bullet glyph.
-///
-/// A numbered item takes one of the five number styles, a bulleted item
-/// one of the three bullet shapes. Stored as a string in the item's
-/// [`builtin::MARKER`] attribute (`From<ListMarker> for AttrValue`); read
-/// back with `ListMarker::try_from(value)`. An item without the attribute
-/// shows the page's marker for its depth
-/// ([`crate::view::typography::Typography::number_markers`] and
-/// [`crate::view::typography::Typography::bullet_markers`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ListMarker {
@@ -35,11 +27,6 @@ pub enum ListMarker {
 /// Where a numbered list item's count comes from: HTML's `<ol start>` and
 /// `<li value>`, Word's "Restart numbering", "Set numbering value" and
 /// "Continue numbering".
-///
-/// Stored in two attributes of the item, [`builtin::START`] and
-/// [`builtin::CONTINUE`]; an item with neither is
-/// [`ListNumbering::Counted`]. When both are present (two people set them
-/// at once), the start number wins.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ListNumbering {

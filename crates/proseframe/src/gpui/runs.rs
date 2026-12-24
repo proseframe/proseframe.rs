@@ -1,13 +1,5 @@
 //! What a host's GPUI text runs carry beyond upstream GPUI's
 //! ([`set_run_fields`]).
-//!
-//! Upstream GPUI shapes a line at one size, with no letter spacing, and
-//! wraps it where its own wrapper says. A program built on a GPUI whose
-//! text runs take a size and a baseline shift of their own, letter
-//! spacing, or whose wrapper names its break opportunities, says how to
-//! reach those fields once, here. With nothing installed the front end
-//! draws what upstream GPUI can: superscript and subscript and small
-//! capitals only where the face has the glyphs, and no letter spacing.
 
 use std::sync::RwLock;
 
@@ -30,8 +22,9 @@ pub trait RunFields: Sync {
         None
     }
 
-    /// Give `run` a size and a baseline shift of its own (superscript and
-    /// subscript drawn by scaling, when the face has no glyphs for them).
+    /// Give `run` a size and a baseline shift of its own (inline code set
+    /// smaller than the text around it, and superscript and subscript drawn
+    /// by scaling, when the face has no glyphs for them).
     fn set_size(&self, _run: &mut TextRun, _font_size: Pixels, _baseline_shift: Pixels) {}
 
     /// Space the letters of `run` apart by `letter_spacing` pixels.
@@ -45,16 +38,15 @@ pub trait RunFields: Sync {
     }
 }
 
+struct Upstream;
+
+impl RunFields for Upstream {}
+
 static RUN_FIELDS: RwLock<Option<&'static dyn RunFields>> = RwLock::new(None);
 
 /// Install the host's [`RunFields`], which every editor's GPUI front end
 /// uses to reach text-run fields upstream GPUI lacks; `None` takes them
 /// away. Answers the fields it replaced.
-///
-/// It is one for the process because the fields are a fact of the GPUI the
-/// program links, not of an editor. Install it before the first frame:
-/// text an editor already shaped keeps its runs until it is laid out
-/// again.
 pub fn set_run_fields(fields: Option<&'static dyn RunFields>) -> Option<&'static dyn RunFields> {
     let mut slot = RUN_FIELDS
         .write()
@@ -62,8 +54,9 @@ pub fn set_run_fields(fields: Option<&'static dyn RunFields>) -> Option<&'static
     std::mem::replace(&mut *slot, fields)
 }
 
-pub(crate) fn run_fields() -> Option<&'static dyn RunFields> {
-    *RUN_FIELDS
+pub(crate) fn run_fields() -> &'static dyn RunFields {
+    RUN_FIELDS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or(&Upstream)
 }

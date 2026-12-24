@@ -67,10 +67,21 @@ impl Run {
     }
 }
 
-fn exid_of_object(obj: &legacy::ObjectId) -> ExId {
+pub(super) fn exid_of_object(obj: &legacy::ObjectId) -> ExId {
     match obj {
         legacy::ObjectId::Root => ExId::Root,
-        legacy::ObjectId::Id(legacy::OpId(ctr, actor)) => ExId::Id(*ctr, actor.clone(), 0),
+        legacy::ObjectId::Id(op) => exid_of_op(op),
+    }
+}
+
+pub(super) fn exid_of_op(legacy::OpId(ctr, actor): &legacy::OpId) -> ExId {
+    ExId::Id(*ctr, actor.clone(), 0)
+}
+
+pub(super) fn exid_after(at: &LegacyElement) -> Option<ExId> {
+    match at {
+        LegacyElement::Head => None,
+        LegacyElement::Id(op) => Some(exid_of_op(op)),
     }
 }
 
@@ -83,10 +94,7 @@ fn runs_of(change: &automerge::ExpandedChange) -> Vec<Run> {
         match (&op.action, &op.key, op.insert) {
             (OpType::MarkBegin(_) | OpType::MarkEnd(_), _, _) => {}
             (_, Key::Seq(after), true) => {
-                let after = match after {
-                    LegacyElement::Head => None,
-                    LegacyElement::Id(legacy::OpId(c, a)) => Some(ExId::Id(*c, a.clone(), 0)),
-                };
+                let after = exid_after(after);
                 let follows = after
                     .as_ref()
                     .is_some_and(|a| *a == ExId::Id(ctr.wrapping_sub(1), actor.clone(), 0));
@@ -247,11 +255,19 @@ thread_local! {
     static PROBE_READS: Cell<usize> = const { Cell::new(0) };
     static CHANGES_READ: Cell<usize> = const { Cell::new(0) };
     static MARK_READS: Cell<usize> = const { Cell::new(0) };
+    static COPIES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "testing"))]
-pub(super) fn take_passes() -> [usize; 4] {
-    [&SEQUENCE_WALKS, &PROBE_READS, &CHANGES_READ, &MARK_READS].map(|counter| counter.replace(0))
+pub(super) fn take_passes() -> [usize; 5] {
+    [
+        &SEQUENCE_WALKS,
+        &PROBE_READS,
+        &CHANGES_READ,
+        &MARK_READS,
+        &COPIES,
+    ]
+    .map(|counter| counter.replace(0))
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -268,6 +284,14 @@ fn count(counter: &'static std::thread::LocalKey<Cell<usize>>) {
 
 #[cfg(not(any(test, feature = "testing")))]
 pub(super) fn marks_read() {}
+
+#[cfg(any(test, feature = "testing"))]
+pub(super) fn copied() {
+    count(&COPIES);
+}
+
+#[cfg(not(any(test, feature = "testing")))]
+pub(super) fn copied() {}
 
 #[cfg(any(test, feature = "testing"))]
 fn walked() {

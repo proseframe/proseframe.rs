@@ -67,24 +67,6 @@ pub fn named_inlines(
 /// the runs ([`TextRunNode`]) of its characters and the named inlines
 /// inside it, standing among the editor node's children where its text
 /// is read ([`crate::extension::a11y::A11ySnapshot::children`]).
-///
-/// # Why the runs go inside it
-///
-/// This is how a browser exposes a link or a `doc-biblioref` inside an
-/// editable region, and the shape AccessKit's text model is built for:
-/// `accesskit_consumer` finds a text input's runs through any node that
-/// is not one (`text_node_filter` excludes such a node and keeps looking
-/// among its children), so the selection, the caret and word and line
-/// moves read on across the element as through plain text, while a
-/// screen reader walking the elements finds it with its name. A sibling
-/// node with its own bounds and no runs would be read twice (its name,
-/// then its characters as text) and would put nothing at the caret.
-///
-/// Its runs are cut at its edges ([`TextRunNode`]s of a row are numbered
-/// along the row and linked as one line either way), so each holds only
-/// its characters, and they are consecutive in
-/// [`crate::extension::a11y::A11ySnapshot::runs`]. An atom is not one:
-/// it is a single character read as its own fallback text.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct InlineA11yNode {
@@ -163,17 +145,12 @@ pub struct TextRunNode {
     pub table: Option<TablePosition>,
     /// The marker the run's block shows before it (`3.`, `c.`, `iv.`,
     /// `•`), on the first run of a list item only; `None` on every other
-    /// run. It follows the item's numbering and marker style, as the
-    /// painted marker does, and front ends announce it as the run's
-    /// description.
+    /// run.
     pub marker: Option<String>,
     /// The run's characters that are drawn text ([`crate::engine::drawn`])
     /// rather than the block's, as ranges of character indices into the
     /// value, ascending, each with the offset into its drawn run of its
-    /// first character ([`DrawnChars`]). Empty for a run with none. Each
-    /// is read like any other text; it has no position of its own in the
-    /// document, so [`TextRunNode::block_offset`] maps it to its run's
-    /// position and the offset into the run.
+    /// first character ([`DrawnChars`]). Empty for a run with none.
     pub drawn: Vec<DrawnChars>,
     /// Whether the run's characters read right to left. A row whose text
     /// changes direction is split into runs at each change, so every run
@@ -182,9 +159,6 @@ pub struct TextRunNode {
     pub right_to_left: bool,
     /// Whether the value's last character is the `\n` that ends its
     /// block's paragraph (see this module's "Line and paragraph ends").
-    /// That `\n` is no character of the block: it has no width, and the
-    /// index of it and the index after it both stand at the block's end
-    /// ([`Self::block_offset`]).
     pub ends_paragraph: bool,
 }
 
@@ -524,8 +498,6 @@ fn truncate_bytes(text: &str, max: usize) -> &str {
 }
 
 crate::model::pub_for_internals_item! {
-    /// Build the run data for the laid-out blocks. `blocks` are `(index, block
-    /// origin in window coordinates, layout)`.
     #[cfg_attr(not(feature = "internals"), allow(dead_code))]
     pub fn text_runs(blocks: &[(usize, (f32, f32), Rc<BlockLayout>)]) -> Vec<TextRunNode> {
         text_runs_with_tables(blocks, |_| None)
@@ -533,14 +505,6 @@ crate::model::pub_for_internals_item! {
 }
 
 /// `text_runs` with each block's place in a table, if it has one.
-///
-/// The view passes [`crate::extension::layout::DocumentLayout::cell_position`]; a caller
-/// with no tables passes `|_| None`, which is what `text_runs` is.
-///
-/// Without the document's schema it cannot tell a block atom from an empty
-/// paragraph, so a block atom here has a run with no text, as an empty
-/// paragraph does; the view's snapshot
-/// ([`crate::extension::a11y::A11ySnapshot`]) has none for it.
 pub fn text_runs_with_tables(
     blocks: &[(usize, (f32, f32), Rc<BlockLayout>)],
     cell_of: impl FnMut(usize) -> Option<CellPosition>,
@@ -807,21 +771,11 @@ fn nest(out: &Out, first: usize, block: usize, mut spans: Vec<InlineSpan>, text:
             let node = &mut text.inlines[node];
             node.runs.end = i + 1;
             node.bounds = match (node.bounds, bounds) {
-                (Some(a), Some(b)) => Some(union(a, b)),
+                (Some(a), Some(b)) => Some(a.union(&b)),
                 (a, b) => a.or(b),
             };
         }
     }
-}
-
-fn union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect::new(
-        x,
-        y,
-        a.right().max(b.right()) - x,
-        a.bottom().max(b.bottom()) - y,
-    )
 }
 
 struct Piece {
@@ -837,58 +791,91 @@ struct Piece {
 }
 
 fn row_piece(src: &Source<'_>, frag: &LineFragment) -> Piece {
-    let text = &src.text[frag.byte_range.clone()];
-    let mut value = String::with_capacity(text.len() + 1);
-    let mut lengths = Vec::with_capacity(frag.char_range.len() + 1);
-    let mut positions = Vec::with_capacity(frag.char_range.len() + 1);
-    let mut widths = Vec::with_capacity(frag.char_range.len() + 1);
-    let mut rtl = src.directions(frag);
-    for (i, c) in text.chars().enumerate() {
-        let offset = frag.char_range.start + i;
-        match spoken_atom(src, offset, c).or_else(|| spoken_token(src, offset, c)) {
-            Some(text) => {
-                value.push_str(text);
-                lengths.push(text.len() as u8);
-            }
-            None => {
-                value.push(c);
-                lengths.push(c.len_utf8() as u8);
-            }
+    let span = (frag.char_range.start, frag.char_range.end);
+    RowText::of(src, frag).piece(span, 0.0, &|_| None, true)
+}
+
+struct RowText<'r, 's> {
+    src: &'r Source<'s>,
+    frag: &'r LineFragment,
+    chars: Vec<char>,
+    directions: Vec<bool>,
+}
+
+impl<'r, 's> RowText<'r, 's> {
+    fn of(src: &'r Source<'s>, frag: &'r LineFragment) -> RowText<'r, 's> {
+        let (s, e) = (frag.char_range.start, frag.char_range.end);
+        RowText {
+            src,
+            frag,
+            chars: src.text.chars().skip(s).take(e - s).collect(),
+            directions: src.directions(frag),
         }
-        let (left, width) = src.cell(frag, offset);
-        positions.push(left);
-        widths.push(width);
     }
-    let words: String = text
-        .chars()
-        .enumerate()
-        .map(|(i, c)| word_char(src, frag.char_range.start + i, c))
-        .collect();
-    let mut word_starts: Vec<usize> = Vec::new();
-    let mut chars_before = 0;
-    for word in words.split_word_bounds() {
-        if crate::engine::segmentation::is_word(word) {
-            word_starts.push(chars_before);
+
+    fn piece<'l>(
+        &self,
+        (from, to): (usize, usize),
+        x: f32,
+        label_at: &dyn Fn(usize) -> Option<&'l str>,
+        last: bool,
+    ) -> Piece
+    where
+        's: 'l,
+    {
+        let (src, frag) = (self.src, self.frag);
+        let s = frag.char_range.start;
+        let mut piece = Piece {
+            start: from,
+            chars: to - from,
+            x,
+            value: String::new(),
+            lengths: Vec::new(),
+            positions: Vec::new(),
+            widths: Vec::new(),
+            rtl: Vec::new(),
+            word_starts: Vec::new(),
+        };
+        let mut words = String::new();
+        for offset in from..to {
+            let c = self.chars[offset - s];
+            let spoken = match label_at(offset).or_else(|| spoken_atom(src, offset, c)) {
+                Some(text) => Some((text, SENTINEL)),
+                None => spoken_token(src, offset, c).map(|text| (text, word_char(src, offset, c))),
+            };
+            match spoken {
+                Some((text, word)) => {
+                    piece.value.push_str(text);
+                    piece.lengths.push(text.len() as u8);
+                    words.push(word);
+                }
+                None => {
+                    piece.value.push(c);
+                    piece.lengths.push(c.len_utf8() as u8);
+                    words.push(word_char(src, offset, c));
+                }
+            }
+            let (left, width) = src.cell(frag, offset);
+            piece.positions.push(left);
+            piece.widths.push(width);
+            piece.rtl.push(self.directions[offset - s]);
         }
-        chars_before += word.chars().count();
-    }
-    if frag.hard_break {
-        value.push('\n');
-        lengths.push(1);
-        positions.push(src.row_end(frag));
-        widths.push(0.0);
-        rtl.push(rtl.last().copied().unwrap_or(src.rtl));
-    }
-    Piece {
-        start: frag.char_range.start,
-        chars: frag.char_range.len(),
-        x: 0.0,
-        value,
-        lengths,
-        positions,
-        widths,
-        rtl,
-        word_starts,
+        let mut chars_before = 0;
+        for word in words.split_word_bounds() {
+            if crate::engine::segmentation::is_word(word) {
+                piece.word_starts.push(chars_before);
+            }
+            chars_before += word.chars().count();
+        }
+        if last && frag.hard_break {
+            piece.value.push('\n');
+            piece.lengths.push(1);
+            piece.positions.push(src.row_end(frag));
+            piece.widths.push(0.0);
+            let rtl = piece.rtl.last().copied().unwrap_or(src.rtl);
+            piece.rtl.push(rtl);
+        }
+        piece
     }
 }
 
@@ -950,64 +937,13 @@ fn hidden_row_pieces(src: &Source<'_>, frag: &LineFragment) -> Vec<Piece> {
     if stretches.is_empty() {
         stretches.push((s, s));
     }
-    let chars: Vec<char> = src.text.chars().skip(s).take(e - s).collect();
-    let directions = src.directions(frag);
+    let row = RowText::of(src, frag);
     let last = stretches.len() - 1;
-    let mut pieces: Vec<Piece> = Vec::with_capacity(stretches.len());
-    for (n, &(from, to)) in stretches.iter().enumerate() {
-        let mut piece = Piece {
-            start: from,
-            chars: to - from,
-            x: frag.xs[from - s],
-            value: String::new(),
-            lengths: Vec::new(),
-            positions: Vec::new(),
-            widths: Vec::new(),
-            rtl: Vec::new(),
-            word_starts: Vec::new(),
-        };
-        let mut words = String::new();
-        for offset in from..to {
-            let c = chars[offset - s];
-            let spoken = match label_at(offset).or_else(|| spoken_atom(src, offset, c)) {
-                Some(text) => Some((text, SENTINEL)),
-                None => spoken_token(src, offset, c).map(|text| (text, word_char(src, offset, c))),
-            };
-            match spoken {
-                Some((text, word)) => {
-                    piece.value.push_str(text);
-                    piece.lengths.push(text.len() as u8);
-                    words.push(word);
-                }
-                None => {
-                    piece.value.push(c);
-                    piece.lengths.push(c.len_utf8() as u8);
-                    words.push(word_char(src, offset, c));
-                }
-            }
-            let (left, width) = src.cell(frag, offset);
-            piece.positions.push(left);
-            piece.widths.push(width);
-            piece.rtl.push(directions[offset - s]);
-        }
-        let mut chars_before = 0;
-        for word in words.split_word_bounds() {
-            if crate::engine::segmentation::is_word(word) {
-                piece.word_starts.push(chars_before);
-            }
-            chars_before += word.chars().count();
-        }
-        if n == last && frag.hard_break {
-            piece.value.push('\n');
-            piece.lengths.push(1);
-            piece.positions.push(src.row_end(frag));
-            piece.widths.push(0.0);
-            let rtl = piece.rtl.last().copied().unwrap_or(src.rtl);
-            piece.rtl.push(rtl);
-        }
-        pieces.push(piece);
-    }
-    pieces
+    stretches
+        .iter()
+        .enumerate()
+        .map(|(n, &(from, to))| row.piece((from, to), frag.xs[from - s], &label_at, n == last))
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -1127,20 +1063,15 @@ fn emit_row(
     }
 }
 
-/// Summary numbers for reports.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[doc(hidden)]
 pub struct A11yStats {
-    /// `TextRun` nodes.
     pub runs: usize,
-    /// Characters over all runs.
     pub characters: usize,
-    /// Rows that needed more than one chunk.
     pub chunked_rows: usize,
 }
 
-/// Count runs, characters and chunked rows.
 #[doc(hidden)]
 pub fn stats(runs: &[TextRunNode]) -> A11yStats {
     A11yStats {
@@ -1200,20 +1131,6 @@ pub(crate) fn run_position_at(
 
 /// The inverse of `run_position`: a run and a character index inside it
 /// back to a document position.
-///
-/// What an accessibility client hands back when it moves the selection —
-/// it names a node and an index into that node's value, and the editor
-/// works in document positions. `run` indexes `runs`, so an adapter's
-/// only share of the mapping is turning its platform's node id into that
-/// index, which is the one part that cannot be neutral.
-///
-/// The `+ 1` is the block marker: a block occupies one position before
-/// its first character ([`crate::extension::layout::DocumentLayout::block_start`] is
-/// the marker's position), so the block's text starts one past it.
-///
-/// `None` when `run` is not a run of this list. An index past the run's
-/// last character is clamped to its end rather than running into the next
-/// block.
 pub fn document_position(
     runs: &[TextRunNode],
     run: usize,

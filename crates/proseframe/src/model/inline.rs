@@ -2,38 +2,6 @@
 //! (a footnote whose text is inline, a mention with an editable
 //! qualifier, a group of references).
 //!
-//! An instance is four things, and the first three are an atom's three
-//! ([`crate::model::atoms`]) applied to two characters:
-//!
-//! 1. two **boundary tokens** in the text, an *open* and a *close*, each
-//!    one [`SENTINEL`](crate::model::atoms::SENTINEL) character (U+FFFC),
-//!    with the content between them.
-//!    The content is ordinary text of the block: positions inside the
-//!    node are text positions, and an instance adds exactly two of them,
-//!    as a ProseMirror inline node's `nodeSize` is its content plus two;
-//! 2. the instance's mark `<family>:<id>` on **each token alone**, of a
-//!    family the schema declares
-//!    [`MarkSpec::inline_container`](crate::model::MarkSpec::inline_container)
-//!    ([`Schema::add_inline`](crate::model::Schema::add_inline)). The mark's value is the token's
-//!    [role](TokenRole), `"open"` or `"close"`, where an atom's is
-//!    `true`. The content does not carry the mark: membership is being
-//!    between the tokens, which a sequence CRDT keeps under concurrent
-//!    inserts;
-//! 3. a side object of the same name holding the node's **attributes**,
-//!    one key each, checked against its
-//!    [`InlineSpec`], so two replicas
-//!    that set two keys at once keep both (the semantics instanced
-//!    containers' attributes have, [`crate::model::containers`]);
-//! 4. its spec, with the **content expression** that says which children
-//!    a node may hold ([`crate::model::content`]), checked on local edits
-//!    (below, "Content").
-//!
-//! Nothing new is asked of a store: tokens are text, roles are string
-//! mark values on one position under
-//! [`Expansion::None`](crate::model::Expansion::None), attributes are
-//! a map. Each is a shape the store contract already carries
-//! (`docs/tickets/proseframe-inline-containers.md`, "Adapter cost").
-//!
 //! ```
 //! # use std::collections::BTreeMap;
 //! # use proseframe::model::{AttrKind, AttrSpec, AttrValue, Document, InlineSpec, Schema};
@@ -56,142 +24,10 @@
 //! doc.undo().unwrap();
 //! assert!(doc.inline(&id).is_none());
 //! ```
-//!
-//! # The derived tree
-//!
-//! The tree is **derived per block, at read time, by matching tokens**,
-//! as a table's grid is derived from its cells
-//! ([`crate::model::tablemap`]), and never written back. The block's
-//! claimed tokens are read in order with a stack:
-//!
-//! - an open pushes its instance;
-//! - a close whose instance is on top of the stack pops it and makes a
-//!   node;
-//! - a close whose instance is deeper in the stack makes that node too,
-//!   and every instance above it on the stack is **broken**: two
-//!   instances crossed, and the one opened **first** wins, as an HTML
-//!   tree builder's "first opened wins". The rule is deterministic, so
-//!   every replica reads the same tree;
-//! - a close whose instance is not on the stack, and an open still on the
-//!   stack at the end of the block, are broken too.
-//!
-//! The nodes that pair are properly nested by construction. A node's
-//! parent is the innermost node that holds it.
-//!
-//! # Token claims
-//!
-//! A mark's boundary does not survive an insert made concurrently at it:
-//! on Automerge a peer's insert at a token's edge can be ordered inside
-//! the token's mark (`SCHEMA.md` §10c, the atoms' case). So each
-//! `(instance, role)` **claims** one sentinel under its mark with that
-//! role, in the span cache's one claim pass with the atoms: fewest
-//! candidates first, and no position goes to two claimants
-//! ([`crate::model::spans`]). The runs every reader sees are cut down to
-//! the claim, so a stretched mark over ordinary text reads as nothing,
-//! and over another atom's or token's sentinel loses it to that owner. A
-//! second sentinel under one instance's mark with one role is therefore
-//! never a second token: the claim has already chosen one, and the other
-//! reads as the plain character it is, as an atom's does.
-//!
-//! # Broken tokens
-//!
-//! A merge can leave a token that does not pair: a peer deleted its
-//! partner, two peers wrapped crossing ranges, a peer's Enter split a
-//! node across two blocks. Such a shape is **read, not repaired by
-//! writing**, as a dangling annotation is ([`crate::model::annotations`])
-//! and an instanced container cut in two is:
-//!
-//! - a broken token still occupies its position, and reads as no node
-//!   ([`Contents::inline_token_at`](crate::model::Contents::inline_token_at) says it is not
-//!   paired);
-//! - the content of a broken instance reads as ordinary content of its
-//!   parent. Atoms inside stay atoms, and nodes inside that pair stay
-//!   nodes;
-//! - [`Contents::inline_problems`](crate::model::Contents::inline_problems)
-//!   reports every broken instance with its attributes, and an instance
-//!   whose tokens are both gone
-//!   (**dangling**) while its attributes stay, as a dangling atom is
-//!   reported;
-//! - the host decides, with [`InlineWriter::repair`](crate::document::InlineWriter::repair)
-//!   ([`InlineRepair::Restore`], [`InlineRepair::Unwrap`] or
-//!   [`InlineRepair::Remove`]), as one undo entry.
-//!
-//! No repair is written after a merge. Every shape a document's merge
-//! repair writes is one that cannot be read at all; a broken token
-//! can be.
-//!
-//! # Content
-//!
-//! A type with a content expression ([`InlineSpec::content`]) is checked
-//! on **local edits only**, never on read, as ProseMirror's steps check
-//! the nodes whose children they change:
-//!
-//! - [`crate::document::Edit::insert`], [`crate::document::Edit::replace`],
-//!   [`crate::document::Edit::delete`], [`crate::document::Edit::insert_atom`],
-//!   [`crate::document::Edit::insert_inline`] and
-//!   [`crate::document::Edit::wrap_inline`] refuse, with
-//!   [`ModelError::InlineContent`], an edit that would leave the innermost
-//!   node holding it with children its expression refuses, and a new node
-//!   whose own content its expression refuses. Text typed inside an
-//!   existing stretch of text never changes the children, so it is never
-//!   refused;
-//! - [`Contents::fit_inline_deletion`](crate::model::Contents::fit_inline_deletion) is ProseMirror's `deleteRange`
-//!   for a deletion the check would refuse: when the deletion covers a
-//!   node's whole content and the node's type says
-//!   [`WhenEmpty::Remove`], it widens to the node, and asks the parent
-//!   in turn. The engine's deletions go through it;
-//! - a node whose content is already refused (only a merge, or an edit
-//!   made below this layer, leaves that) is **read** as it is,
-//!   reported by [`Contents::inline_problems`](crate::model::Contents::inline_problems) as
-//!   [`InlineFault::Content`], and edits inside it are not refused, so it
-//!   can be put right;
-//! - the repairs ([`InlineWriter::repair`](crate::document::InlineWriter::repair)) are the host's decision and
-//!   are not checked.
-//!
-//! The children the check reads are [`Contents::inline_children`](crate::model::Contents::inline_children)'s with
-//! each line break outside a code block its own child (`hard-break`), and
-//! text on both sides of a token that pairs with nothing one stretch.
-//!
-//! # Marks
-//!
-//! A node whose type is not an [atom](InlineSpec::atom) never carries a
-//! formatting mark: its tokens carry none, as a ProseMirror inline node
-//! with content takes no mark from `addMark`
-//! (`prosemirror-transform` `src/mark_step.ts:30-38`), and the text it
-//! holds carries marks as any text does. An atom type's node carries a
-//! mark on its two tokens, which is the node carrying it.
-//!
-//! - [`Edit::format`](crate::document::Edit::format) applies a mark only where it may stand: not on
-//!   the tokens of a node that is not an atom, and not inside a node whose
-//!   type does not allow the mark ([`InlineSpec::marks`]), atoms and
-//!   nested nodes included;
-//! - a token is made with no formatting, whatever its neighbors' marks
-//!   would give an insertion there.
-//!
-//! # Undo
-//!
-//! Nothing new: inserting a node records the text, the two role marks
-//! and the side object as one entry, as [`crate::document::Edit::insert_atom`] does;
-//! a deletion captures each token with its role, so an undone deletion
-//! brings the same instance back. An undo that brings a token back over a
-//! peer's edit can leave a broken pair, which is read as above.
-//!
-//! # Other tools reading the document
-//!
-//! A reader that does not know the family (the Automerge ProseMirror
-//! bridge, a plain-text export) sees two U+FFFC characters with an
-//! unknown mark on each: the object character it already skips, so the
-//! node's content reads as plain text in place. The attributes are the
-//! side object of the mark's name.
-//!
-//! On the clipboard ([`crate::engine::clipboard`]) another application
-//! reads a node as a `<span data-inline>` around its content and as its
-//! content on the plain-text clipboard, unless the family's codec gives
-//! it text of its own ([`crate::engine::InstanceCodec::inline_text`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::store::{Map, ObjectId, Scalar, Value};
+use crate::store::{Map, Scalar, Value};
 
 use crate::model::atoms::SENTINEL_STR;
 use crate::model::content::{HARD_BREAK, TEXT};
@@ -305,8 +141,7 @@ pub enum InlineFault {
     /// The node is whole, but its children are ones its type's content
     /// expression refuses ([`InlineSpec::content`]): what a merge of two
     /// edits each allowed alone can leave (one replica deletes a
-    /// member's reference atom while another deletes its text). It is
-    /// read as the node it is.
+    /// member's reference atom while another deletes its text).
     Content,
 }
 
@@ -330,12 +165,7 @@ pub struct InlineProblem {
 /// What [`InlineWriter::repair`](crate::document::InlineWriter::repair) does with an instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InlineRepair {
-    /// Make it a node again where it stands. When its open token stands,
-    /// the node is closed at the end of the open's parent (the innermost
-    /// node holding it, else the block), and a close that stands
-    /// elsewhere goes; otherwise it is opened at the start of the close's
-    /// parent. A node already whole is left alone. A dangling instance
-    /// has nowhere to stand, and is refused.
+    /// Make it a node again where it stands.
     Restore,
     /// Take the node away and keep what it held: its tokens and its
     /// attributes go, its content stays in place as its parent's. What
@@ -344,8 +174,7 @@ pub enum InlineRepair {
     /// Take the node away with what it held: the content
     /// [`Self::Restore`] would give it goes with the tokens and the
     /// attributes, and so do the atoms and nodes inside it, attributes
-    /// and all. A dangling instance loses its attributes. What
-    /// [`InlineWriter::remove`](crate::document::InlineWriter::remove) does.
+    /// and all. A dangling instance loses its attributes.
     Remove,
 }
 
@@ -394,8 +223,7 @@ pub enum InlineItem {
         /// it when no token of that instance stands in the document (a
         /// node cut and pasted back, or pasted into another document),
         /// and a fresh one when one does, so an insertion never makes two
-        /// nodes that are one (TipTap `UniqueID`'s rule). `None` mints a
-        /// fresh id.
+        /// nodes that are one (TipTap `UniqueID`'s rule).
         id: Option<String>,
     },
 }
@@ -828,6 +656,12 @@ impl Document {
         Ok(())
     }
 
+    fn code_at(&self, pos: usize) -> bool {
+        self.schema
+            .block(&self.block_at(pos).block.type_name)
+            .is_some_and(|spec| spec.code_like)
+    }
+
     fn inline_object(attrs: &BTreeMap<String, AttrValue>) -> Value {
         let map: Map = attrs
             .iter()
@@ -902,21 +736,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert an empty inline container of type `family` at `pos`: its
-        /// two tokens, their role marks and its attribute object, as one
-        /// change and one undo entry. [`Self::insert_inline_with`] with no
-        /// content.
-        ///
-        /// The two tokens are one insert, so a peer who inserts a node at the
-        /// same place concurrently gets a whole pair of its own beside this
-        /// one, never one token between this one's.
-        ///
-        /// # Errors
-        ///
-        /// As [`Self::insert_inline_with`]: among them
-        /// [`ModelError::InlineContent`] for a type whose content expression
-        /// refuses empty content (`(text* member)+`), which needs its content
-        /// given.
         fn insert_inline(
             &mut self,
             pos: usize,
@@ -928,27 +747,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert an inline container of type `family` at `pos` holding
-        /// `content`: its tokens, their role marks, its attribute object and
-        /// everything it holds (text, atoms, nested nodes, each with theirs),
-        /// as one change and one undo entry.
-        ///
-        /// The node's two tokens go in first, as one insert, and the content
-        /// between them after, so a peer's concurrent insert at `pos` can land
-        /// beside the node but never between its tokens' halves of it.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::NotAnInlineFamily`] for a type the schema does not
-        /// declare (here or nested), [`ModelError::NotAnAtomFamily`] for an
-        /// atom family it does not, [`ModelError::Schema`] for attributes a
-        /// spec refuses (or a required one left out),
-        /// [`ModelError::InlineContent`] when the node's parent does not take
-        /// it at `pos` or a new node's content is refused by its type's
-        /// expression ([module docs](self), "Content"),
-        /// [`ModelError::InvalidPosition`] for a position that is not a text
-        /// position, [`ModelError::AtomBlock`] in a block that holds no text,
-        /// and the store's error.
         fn insert_inline_with(
             &mut self,
             pos: usize,
@@ -975,18 +773,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert `content` at `pos`: its text, atoms and nodes in order, as
-        /// one change and one undo entry. A node that names an id keeps it
-        /// where no token of that instance stands ([`InlineItem::Inline`]).
-        /// Answers the position after what went in.
-        ///
-        /// The inline half of a paste: the engine fits what a clipboard holds
-        /// into content its target takes, then writes it here.
-        ///
-        /// # Errors
-        ///
-        /// What [`Self::check_inline_fragment`] refuses, and the store's
-        /// error.
         fn insert_inline_fragment(
             &mut self,
             pos: usize,
@@ -1019,10 +805,7 @@ impl Document {
             return Ok(());
         }
         self.check_text_allowed(pos.saturating_sub(1))?;
-        let code = self
-            .schema
-            .block(&self.block_at(pos).block.type_name)
-            .is_some_and(|spec| spec.code_like);
+        let code = self.code_at(pos);
         let types = self.item_types(content, code)?;
         self.check_inline_edit(Range::new(pos, pos), &types)
     }
@@ -1095,9 +878,7 @@ impl Document {
         self.p_insert_text(pos, PAIR)?;
         self.mark_token(pos, &name, TokenRole::Open)?;
         self.mark_token(pos + 1, &name, TokenRole::Close)?;
-        let root = self.objects_root()?;
-        self.p_put_object(&root, &name, &Self::inline_object(attrs))?;
-        self.pending_object(&name);
+        self.p_put_side_object(&name, &Self::inline_object(attrs))?;
         let at = self.p_insert_items(pos + 1, content, taken)?;
         debug_assert_eq!(at, pos + 1 + content.len());
         Ok((id, at + 1))
@@ -1172,34 +953,28 @@ impl Document {
         let Some(parent) = Self::innermost_holding(&trees, range) else {
             return Ok(());
         };
-        if self.content_expr(parent.family()).is_none()
-            || !self.content_fits(&self.cache, &parent, None)
-        {
-            return Ok(());
-        }
-        let deleted = [range];
         let edit = ContentEdit {
-            deleted: &deleted,
+            deleted: &[range],
             at: range.start,
             insert,
         };
-        if self.content_fits(&self.cache, &parent, Some(&edit)) {
+        self.keeps_fitting(&parent, &edit)
+    }
+
+    fn keeps_fitting(&self, node: &InlineRef, edit: &ContentEdit<'_>) -> Result<()> {
+        if !self.content_fits(&self.cache, node, None)
+            || self.content_fits(&self.cache, node, Some(edit))
+        {
             return Ok(());
         }
-        Err(ModelError::InlineContent {
-            family: parent.family().to_owned(),
-            id: Some(parent.id),
-        })
+        Err(refused(node))
     }
 
     pub(crate) fn check_text_edit(&self, range: Range, text: &str) -> Result<()> {
         if !self.schema.has_content_rules() {
             return Ok(());
         }
-        let code = self
-            .schema
-            .block(&self.block_at(range.start).block.type_name)
-            .is_some_and(|spec| spec.code_like);
+        let code = self.code_at(range.start);
         let mut types = Vec::new();
         text_types(text, code, &mut types);
         self.check_inline_edit(range, &types)
@@ -1209,9 +984,7 @@ impl Document {
     /// an inline container type) may go in at the caret `pos`: whether
     /// the innermost node holding `pos` would still have content its
     /// expression takes (ProseMirror's `canReplaceWith(index, index,
-    /// type)`). True outside every node, in a node whose type has no
-    /// expression, and in one whose content is refused already
-    /// ([module docs](self), "Content").
+    /// type)`).
     pub fn inline_content_allows(&self, pos: usize, ty: &str) -> bool {
         self.check_inline_edit(Range::new(pos, pos), &[ty.to_owned()])
             .is_ok()
@@ -1227,15 +1000,7 @@ impl Document {
 
     /// The range a deletion of `range` should take so that no node's
     /// content is left refused by its type's expression: ProseMirror's
-    /// `deleteRange` ([module docs](self), "Content"). `range` itself
-    /// when the deletion leaves every node it touches with content its
-    /// type takes. When it would not, and it covers the whole content of
-    /// the innermost node holding it (open tokens of nodes inside aside),
-    /// a node whose type says [`WhenEmpty::Remove`] is taken whole, and
-    /// its parent asked in turn.
-    ///
-    /// A deletion that crosses a node's boundary is answered as it is:
-    /// what such a deletion keeps is the engine's.
+    /// `deleteRange` ([module docs](self), "Content").
     ///
     /// # Errors
     ///
@@ -1278,10 +1043,7 @@ impl Document {
                 .inline(parent.family())
                 .is_some_and(|spec: &InlineSpec| spec.when_empty == WhenEmpty::Remove);
             if !(removes && self.covers_content(&parent, range)) {
-                return Err(ModelError::InlineContent {
-                    family: parent.family().to_owned(),
-                    id: Some(parent.id),
-                });
+                return Err(refused(&parent));
             }
             range = parent.range();
         }
@@ -1370,28 +1132,16 @@ impl Document {
             let keep = fewest_kept(&candidates, |keep| {
                 fits(&without_positions(&pieces, &kept_positions(keep)))
             })
-            .ok_or_else(|| ModelError::InlineContent {
-                family: node.family().to_owned(),
-                id: Some(node.id.clone()),
-            })?;
+            .ok_or_else(|| refused(node))?;
             pieces = without_positions(&pieces, &kept_positions(&keep));
         }
-        if rules
-            && let Some(parent) = Self::innermost_holding(&trees, range)
-            && self.content_expr(parent.family()).is_some()
-            && self.content_fits(&self.cache, &parent, None)
-        {
+        if rules && let Some(parent) = Self::innermost_holding(&trees, range) {
             let edit = ContentEdit {
                 deleted: &pieces,
                 at: range.start,
                 insert: &[],
             };
-            if !self.content_fits(&self.cache, &parent, Some(&edit)) {
-                return Err(ModelError::InlineContent {
-                    family: parent.family().to_owned(),
-                    id: Some(parent.id),
-                });
-            }
+            self.keeps_fitting(&parent, &edit)?;
         }
         Ok((range, pieces))
     }
@@ -1403,10 +1153,7 @@ impl Document {
         if !self.content_fits(&self.cache, node, None) {
             return true;
         }
-        let code = self
-            .schema
-            .block(&self.block_at(node.open).block.type_name)
-            .is_some_and(|spec| spec.code_like);
+        let code = self.code_at(node.open);
         let (mut before, mut after) = (Vec::new(), Vec::new());
         for child in self.inline_children(node) {
             match child {
@@ -1455,27 +1202,15 @@ impl Document {
         let Some(parent) = Self::innermost_holding(&trees, node.range()) else {
             return Ok(());
         };
-        if self.content_expr(parent.family()).is_none()
-            || !self.content_fits(&self.cache, &parent, None)
-        {
-            return Ok(());
-        }
-        let deleted = [
-            Range::new(node.open, node.open + 1),
-            Range::new(node.close, node.close + 1),
-        ];
         let edit = ContentEdit {
-            deleted: &deleted,
+            deleted: &[
+                Range::new(node.open, node.open + 1),
+                Range::new(node.close, node.close + 1),
+            ],
             at: node.open,
             insert: &[],
         };
-        if self.content_fits(&self.cache, &parent, Some(&edit)) {
-            return Ok(());
-        }
-        Err(ModelError::InlineContent {
-            family: parent.family().to_owned(),
-            id: Some(parent.id),
-        })
+        self.keeps_fitting(&parent, &edit)
     }
 
     pub(crate) fn separate_split_inline(
@@ -1532,7 +1267,7 @@ impl Document {
                 },
             );
             let mut name = id.stored_name();
-            let end_of = |b: usize| self.cache.block_start(b) + 1 + self.cache.block_parts(b).1;
+            let end_of = |b: usize| self.cache.text_bounds(b).1;
             writes.push((
                 end_of(first),
                 open,
@@ -1594,31 +1329,12 @@ impl Document {
             }
         }
         for (name, attrs) in objects {
-            let root = self.objects_root()?;
-            self.p_put_object(&root, &name, &Self::inline_object(&attrs))?;
-            self.pending_object(&name);
+            self.p_put_side_object(&name, &Self::inline_object(&attrs))?;
         }
         Ok(made)
     }
 
     pub_for_internals_item! {
-        /// Wrap `range` in a new inline container of type `family`: a close
-        /// token after it and an open token before it, their role marks and
-        /// the attribute object, as one change and one undo entry. An empty
-        /// range inserts an empty node ([`Self::insert_inline`]).
-        ///
-        /// The range must be text of one block, and must not cross a node: a
-        /// node the range touches is either inside it whole or holds it
-        /// whole. Broken tokens in it are read as they were.
-        ///
-        /// # Errors
-        ///
-        /// As [`Self::insert_inline`], [`ModelError::InvalidRange`] for a
-        /// range past the end, [`ModelError::BadInlineEdit`] for one that
-        /// covers a block marker or crosses a node, and
-        /// [`ModelError::InlineContent`] when the new node's content (what
-        /// the range holds) or its parent's would be refused by an
-        /// expression.
         fn wrap_inline(
             &mut self,
             range: impl Into<Range>,
@@ -1672,52 +1388,25 @@ impl Document {
                 d.mark_token(range.end, &name, TokenRole::Close)?;
                 d.p_insert_text(range.start, SENTINEL_STR)?;
                 d.mark_token(range.start, &name, TokenRole::Open)?;
-                let root = d.objects_root()?;
-                d.p_put_object(&root, &name, &object)?;
-                d.pending_object(&name);
-                Ok(())
+                d.p_put_side_object(&name, &object).map(drop)
             })?;
             Ok(id)
         }
     }
 
     pub_for_internals_item! {
-        /// Take a node away and keep its content: [`InlineRepair::Unwrap`].
-        ///
-        /// # Errors
-        ///
-        /// As [`Self::repair_inline`].
         fn unwrap_inline(&mut self, id: &InstanceId) -> Result<()> {
             self.repair_inline(id, InlineRepair::Unwrap)
         }
     }
 
     pub_for_internals_item! {
-        /// Take a node away with its content: [`InlineRepair::Remove`].
-        ///
-        /// # Errors
-        ///
-        /// As [`Self::repair_inline`].
         fn remove_inline(&mut self, id: &InstanceId) -> Result<()> {
             self.repair_inline(id, InlineRepair::Remove)
         }
     }
 
     pub_for_internals_item! {
-        /// Restore, unwrap or remove an inline container instance, whole or
-        /// broken ([`InlineRepair`]), as one change and one undo entry. What
-        /// a host does with what [`Self::inline_problems`] reports; unwrap and
-        /// remove are also the ordinary way to take a whole node away.
-        ///
-        /// Each repair first takes the instance's mark off everything it
-        /// stores, as [`Self::remove_atom`] does, so a mark a concurrent
-        /// insert stretched over a neighbor cannot outlive the instance.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownInline`] for an id with no token and no
-        /// attribute object, [`ModelError::BadInlineEdit`] for a restore of a
-        /// dangling instance, and the store's error.
         fn repair_inline(&mut self, id: &InstanceId, how: InlineRepair) -> Result<()> {
             let trees = self.cache.inline_trees();
             let tokens = trees.tokens_of(id);
@@ -1749,22 +1438,8 @@ impl Document {
                     })
                 }
                 InlineRepair::Unwrap => {
-                    let mut deletions: Vec<usize> =
-                        [tokens.open, tokens.close].into_iter().flatten().collect();
-                    deletions.sort_unstable();
-                    self.record(|d| {
-                        if let Some(extent) = extent {
-                            d.p_mark(extent, &name, None)?;
-                        }
-                        for pos in deletions.into_iter().rev() {
-                            d.p_delete(pos, 1)?;
-                        }
-                        for root in &roots {
-                            d.p_delete_key(root, &name)?;
-                        }
-                        d.pending_object(&name);
-                        Ok(())
-                    })
+                    let tokens = [tokens.open, tokens.close].into_iter().flatten();
+                    self.remove_instances(vec![name], tokens.map(|pos| Range::new(pos, pos + 1)).collect())
                 }
                 InlineRepair::Remove => {
                     let (span, stray) = match trees.node(id) {
@@ -1778,36 +1453,8 @@ impl Document {
                     if let Some(span) = span {
                         names.extend(self.instances_within(&trees, id, span));
                     }
-                    let takes: Vec<(String, Option<Range>, Vec<ObjectId>)> = names
-                        .into_iter()
-                        .map(|name| {
-                            let extent = self.cache.stored_extent(&name, &self.schema);
-                            let roots = self.object_roots_holding(&name);
-                            (name, extent, roots)
-                        })
-                        .collect();
-                    let mut deletions: Vec<Range> = span
-                        .into_iter()
-                        .chain(stray.map(|pos| Range::new(pos, pos + 1)))
-                        .collect();
-                    deletions.sort_by_key(|range| range.start);
-                    self.record(|d| {
-                        for (name, extent, _) in &takes {
-                            if let Some(extent) = extent {
-                                d.p_mark(*extent, name, None)?;
-                            }
-                        }
-                        for range in deletions.into_iter().rev() {
-                            d.p_delete(range.start, range.len())?;
-                        }
-                        for (name, _, roots) in &takes {
-                            for root in roots {
-                                d.p_delete_key(root, name)?;
-                            }
-                            d.pending_object(name);
-                        }
-                        Ok(())
-                    })
+                    let stray = stray.map(|pos| Range::new(pos, pos + 1));
+                    self.remove_instances(names, span.into_iter().chain(stray).collect())
                 }
             }
         }
@@ -1871,39 +1518,16 @@ impl Document {
     /// An inline container's attributes: every one its spec declares, as
     /// stored or else at its default (one with neither is left out). A
     /// key the spec does not declare is read away. For a type the schema
-    /// does not declare, the stored keys as they are. A broken or
-    /// dangling instance's are read the same way.
+    /// does not declare, the stored keys as they are.
     pub fn inline_attrs(&self, id: &InstanceId) -> BTreeMap<String, AttrValue> {
-        let stored = self.object_scalars(&id.stored_name());
-        let Some(spec) = self.schema.inline(id.family()) else {
-            return stored;
-        };
-        spec.attrs
-            .iter()
-            .filter_map(|attr| {
-                let value = stored.get(&attr.key).or(attr.default.as_ref())?;
-                Some((attr.key.clone(), value.clone()))
-            })
-            .collect()
+        let specs = self
+            .schema
+            .inline(id.family())
+            .map(|spec| spec.attrs.as_slice());
+        self.object_attrs(&id.stored_name(), specs)
     }
 
     pub_for_internals_item! {
-        /// Set some of an inline container's attributes, each key on its
-        /// own, so a peer's concurrent change to another key survives the
-        /// merge. A key not named is left as it is; one already holding the
-        /// value is not written. Checked against the type's spec first.
-        ///
-        /// One change and one undo entry; for grouping it is a change to the
-        /// node's open token, as ProseMirror's `setNodeMarkup` of an inline
-        /// node is, so changes to one node in quick succession are one entry.
-        /// An instance whose attribute object is gone (only a merge with a
-        /// replica that removed it leaves that) has it made first.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownInline`] for an id with no token and no
-        /// attribute object, [`ModelError::Schema`] for attributes the spec
-        /// refuses, and the store's error.
         fn set_inline_attrs(
             &mut self,
             id: &InstanceId,
@@ -1918,33 +1542,19 @@ impl Document {
             self.schema
                 .validate_inline_attrs(id.family(), attrs, false)
                 .map_err(ModelError::Schema)?;
-            let stored = self.object_scalars(&name);
-            let changed: Vec<(&String, &AttrValue)> = attrs
-                .iter()
-                .filter(|(key, value)| fresh || stored.get(*key) != Some(*value))
-                .collect();
+            let changed = self.changed_attrs(&name, attrs);
             if changed.is_empty() && !fresh {
                 return Ok(());
             }
             self.record(|d| {
                 if fresh {
-                    let root = d.objects_root()?;
-                    d.p_put_object(&root, &name, &Self::inline_object(attrs))?;
+                    d.p_put_side_object(&name, &Self::inline_object(attrs))?;
                 } else {
-                    let object = d.object_map_for_write(&name)?;
-                    for (key, value) in &changed {
-                        d.p_put(&object, key, value.to_scalar())?;
-                    }
+                    d.p_put_attrs(&name, &changed)?;
+                    d.pending_object(&name);
                 }
-                d.pending_object(&name);
                 if let Some(open) = tokens.open {
-                    d.step_maps.push(Some(Touched {
-                        old: (open, open + 1),
-                        new: (open, open + 1),
-                        replace: false,
-                        outside: false,
-                        field: 0,
-                    }));
+                    d.step_maps.push(Some(Touched::kept((open, open + 1))));
                 }
                 Ok(())
             })
@@ -1953,10 +1563,6 @@ impl Document {
 
     /// Every inline container node of the document, in document order
     /// (by open token): the instances whose tokens pair.
-    ///
-    /// Read from the derived tree, which the span cache keeps per block
-    /// with each block's part of the claims until that block's text
-    /// changes, so asking again costs a copy.
     pub fn inline_nodes(&self) -> Vec<InlineRef> {
         self.cache.inline_trees().nodes()
     }
@@ -2050,9 +1656,7 @@ impl Document {
     /// is left of it: those whose tokens do not pair, and those with
     /// attributes and no token left (dangling); and every node whose
     /// children its type's content expression refuses
-    /// ([`InlineFault::Content`]). In document order of their first
-    /// token, dangling ones last, ties by id, so the order is the same on
-    /// every replica.
+    /// ([`InlineFault::Content`]).
     pub fn inline_problems(&self) -> Vec<InlineProblem> {
         self.inline_problems_from(&self.cache)
     }
@@ -2125,6 +1729,13 @@ impl Document {
     pub fn inline_problems_uncached(&self) -> Result<Vec<InlineProblem>> {
         let fresh = SpanCache::rebuild(self.store.as_ref(), &self.schema)?;
         Ok(self.inline_problems_from(&fresh))
+    }
+}
+
+fn refused(node: &InlineRef) -> ModelError {
+    ModelError::InlineContent {
+        family: node.family().to_owned(),
+        id: Some(node.id.clone()),
     }
 }
 

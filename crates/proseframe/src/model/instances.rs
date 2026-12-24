@@ -1,34 +1,5 @@
 //! The one **instance** concept: an instanced mark family, one mark per
 //! instance, and the instance's metadata outside the text.
-//!
-//! Two things are the same shape, and this module is that shape said
-//! once:
-//!
-//! - a **range annotation** — a comment, a highlight, a suggestion —
-//!   over a range of text ([`crate::model::annotations`]);
-//! - an **inline atom** — a citation, a mention, an inline image
-//!   ([`crate::model::atoms`]) — which is the same thing over exactly one
-//!   [`crate::model::atoms::SENTINEL`] character.
-//!
-//! Both are one Automerge mark named `<family>:<id>` of a family the
-//! schema declares instanced ([`crate::model::MarkSpec::annotated`] or
-//! [`crate::model::MarkSpec::atomic`]), plus a [`Payload`] beside the text under
-//! the same name. The family is the *kind*: a comment's family is
-//! `comment`, a citation's is `citation`. What differs is only the
-//! [`InstanceKind`]: an atomic instance is one character, a range
-//! instance is a span of them.
-//!
-//! An **inline container** ([`crate::model::inline`]) is the same shape
-//! over two characters: its mark covers its open token and its close
-//! token, each alone, and the mark's value says which is which
-//! ([`InstanceKind::Token`]).
-//!
-//! Because the shape is one shape, the derivations are one derivation:
-//! `Schema::instance_of` reads a stored name, the span cache
-//! derives every instance's range in one pass
-//! (`SpanCache::instance_ranges`), and [`crate::model::TextRun::instances`]
-//! carries them per run with their kind, so no reader needs the schema to
-//! tell a citation from a comment.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -37,9 +8,6 @@ use crate::model::objects::ObjectValue;
 use crate::model::schema::AttrValue;
 
 /// What one instance of an instanced mark family covers.
-///
-/// Exhaustive on purpose: it is the shape of a stored mark, and a reader
-/// that handles every shape should hear when a new one arrives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InstanceKind {
     /// A span of text: a comment, a highlight, a suggestion. The
@@ -50,9 +18,7 @@ pub enum InstanceKind {
     Atomic,
     /// Exactly one [`crate::model::atoms::SENTINEL`] character that is one
     /// of the two **boundary tokens** of an inline container
-    /// ([`crate::model::inline`]): its open or its close. The role is the
-    /// mark's stored value, so an open and a close of one instance are
-    /// two runs, never one.
+    /// ([`crate::model::inline`]): its open or its close.
     Token(TokenRole),
 }
 
@@ -117,14 +83,6 @@ impl TokenRole {
 
 /// Identity of one instance: its **family** (the schema's instanced mark
 /// name, which is also the instance's kind) and a unique instance id.
-///
-/// The two spell one stored name, `<family>:<id>`, which is *both* the
-/// Automerge mark's name and the side object's name — an instance is one
-/// thing under one name in both places.
-///
-/// [`crate::model::InstanceId`] and [`crate::model::InstanceId`] are this type; an atom
-/// and a range annotation differ in their [`InstanceKind`], which the
-/// schema decides, not in their identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstanceId {
     family: String,
@@ -151,8 +109,7 @@ impl InstanceId {
     /// Parse a stored `<family>:<id>` name: the inverse of
     /// [`Self::stored_name`], for a caller holding a mark name or an
     /// object name from outside the model (a plugin reading
-    /// [`crate::model::Change::objects`], an importer). `None` when there is no
-    /// `:` or either half is empty.
+    /// [`crate::model::Change::objects`], an importer).
     pub fn parse(stored: &str) -> Option<InstanceId> {
         let (family, id) = stored.split_once(':')?;
         (!family.is_empty() && !id.is_empty()).then(|| InstanceId::from_parts(family, id))
@@ -185,13 +142,6 @@ impl fmt::Display for InstanceId {
 /// An instance's metadata: a map of [`ObjectValue`]s, which is exactly
 /// what its side object holds (scalars, nested maps and lists of
 /// scalars).
-///
-/// One type for all of them — an atom's metadata, a range annotation's
-/// payload — because they are one thing stored one way.
-///
-/// The `text` key (`crate::model::atoms::TEXT_KEY`) is the one the model
-/// itself reads: an atom's fallback text wherever the real rendering is
-/// not available.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Payload(BTreeMap<String, ObjectValue>);
 
@@ -296,4 +246,14 @@ impl FromIterator<(String, ObjectValue)> for Payload {
     fn from_iter<I: IntoIterator<Item = (String, ObjectValue)>>(iter: I) -> Payload {
         Payload(iter.into_iter().collect())
     }
+}
+
+pub(crate) fn sort_by_place<T>(
+    items: &mut [T],
+    place: impl Fn(&T) -> (Option<crate::model::range::Range>, &InstanceId),
+) {
+    items.sort_by(|a, b| {
+        let ((ra, a), (rb, b)) = (place(a), place(b));
+        (ra.is_none(), ra.map(|r| r.start), a).cmp(&(rb.is_none(), rb.map(|r| r.start), b))
+    });
 }

@@ -3,58 +3,6 @@
 //! and Cmd/Ctrl-Shift-↑/↓ to move it by keyboard. Opt-in: nothing of it
 //! runs until a host installs [`BlockDrag`].
 //!
-//! # What is whose
-//!
-//! As every node drag in this crate, the look is the host's
-//! (`docs/tickets/proseframe-node-views.md`, "Drag presentation belongs to
-//! the host"). This module is the behavior, the same on every front end:
-//!
-//! - **Which block a handle is for.** The pointer's block's node: a block
-//!   at the top level, a container whole (a quote, a table, a host's
-//!   container), and a list item at any depth with what is nested under it
-//!   (`handle_node_at`). Over a block of a multi-block selection the
-//!   handle carries the whole selection.
-//!   [`BlockDragRules::handles`] lets a host leave a node without one (a
-//!   node that has a grip of its own).
-//! - **Where the handle is.** In the gutter just left of the node: its
-//!   right edge [`BlockDragTuning::handle_gap_px`] left of the node's own
-//!   left edge (a list item's marker included), centered on its first line
-//!   ([`Hover::handle`], document space).
-//! - **The gesture.** A press on the handle begins a gesture
-//!   ([`Host::begin_gesture`]); past [`BlockDragTuning::threshold_px`] the
-//!   run is lifted: collapsed where it stood, with room its size open
-//!   there, so nothing moves. Each move asks for the place under the run's
-//!   left edge ([`Host::boundary_at`], so moving right nests it into a
-//!   quote or a list item, moving left takes it out) and opens room there,
-//!   one gap per node ([`GapHeight::Node`]): the blocks move aside to show
-//!   the landing. No line. A place the run may not go
-//!   (the move is refused, or [`BlockDragRules::allows`] says no)
-//!   shows the page as it was: the room goes back home, and a release
-//!   there sends it home. A press with no drag selects the run.
-//! - **Release.** The run settles onto its landing ([`Settling`]), then a
-//!   front end commits ([`BlockDragState::finish`]): one
-//!   [`Command::MoveNodes`] and the presentation cleared in the same
-//!   update, so nothing visible changes (the landing is exact,
-//!   [`crate::view::presentation`]). Escape or a release off the page
-//!   flies it home. One undo step.
-//! - **Keyboard.** [`BlockDragTuning`]'s keys move the selection's run one
-//!   step: the run is presented at
-//!   its new place at once, the blocks it passes slide on the reflow
-//!   motion, and its image travels there on the same curve and time
-//!   ([`BlockDragTuning::rearrange_ms`]). A text selection keeps its place
-//!   in the moved text.
-//! - **Reduced motion** ([`Host::reduced_motion`]): every step is instant.
-//! - **Screen readers.** A lifted node is collapsed, not moved: it is read
-//!   where it stood until the drop. What happened is said in words
-//!   ([`BlockDragState::announcements`]) for a front end to announce.
-//!
-//! A front end draws [`BlockDragState::hover`]'s handle and the lifted
-//! run's images ([`crate::extension::layout::NodeImage`]) at the poses
-//! [`Held::pose`] and [`Settling::pose`] give, and calls
-//! [`BlockDragState::finish`] when [`Settling::arrived`] and the flow has
-//! settled. The GPUI front end's `proseframe::gpui::block_drag` does all of
-//! it with a look the host can tune or replace.
-//!
 //! # Attribution
 //!
 //! The behavior follows TipTap's DragHandle extension (a handle placed
@@ -96,25 +44,7 @@ impl Ease {
             return t;
         }
         let Ease(x1, y1, x2, y2) = self;
-        let bezier = |a: f32, b: f32, s: f32| {
-            let u = 1.0 - s;
-            3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
-        };
-        let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
-        let mut s = t;
-        for _ in 0..32 {
-            let x = bezier(x1, x2, s);
-            if (x - t).abs() < 1e-5 {
-                break;
-            }
-            if x < t {
-                lo = s;
-            } else {
-                hi = s;
-            }
-            s = (lo + hi) / 2.0;
-        }
-        bezier(y1, y2, s)
+        crate::view::bezier::cubic_bezier((x1, y1), (x2, y2), t)
     }
 }
 
@@ -598,9 +528,7 @@ impl BlockDragState {
 
     /// The run has landed (or a press came while it settled): the move
     /// to commit and the selection to put after it, with the state back
-    /// to idle. A front end runs the command, sets the selection and
-    /// clears the presentation **in one update**, so nothing visible
-    /// changes. `None` when nothing is settling or held.
+    /// to idle.
     pub fn finish(&mut self, doc: &Document, presentation: &Presentation) -> Option<Finish> {
         let phase = std::mem::take(&mut self.phase);
         let (lifted, to, travel) = match phase {
@@ -626,10 +554,7 @@ impl BlockDragState {
     pub fn finished(&mut self, finish: &Finish, moved: bool) {
         let what = finish.lifted.what.clone();
         if moved {
-            self.say(match finish.travel {
-                Travel::Dropped => format!("Moved {what}."),
-                Travel::Keyboard => format!("Moved {what}."),
-            });
+            self.say(format!("Moved {what}."));
             self.events.push(BlockDragEvent::Moved {
                 what,
                 travel: finish.travel,
@@ -679,14 +604,20 @@ fn run_blocks(doc: &Document, nodes: &[NodeRef]) -> Option<std::ops::Range<usize
     (start < end).then_some(start..end)
 }
 
+fn run_chain(
+    doc: &Document,
+    nodes: &[NodeRef],
+    blocks: &std::ops::Range<usize>,
+) -> Option<Vec<String>> {
+    let mut parents = doc.block(blocks.start)?.block.parents;
+    let chain_len = nodes.first().and_then(|n| n.level).unwrap_or(parents.len());
+    parents.truncate(chain_len);
+    Some(parents)
+}
+
 pub(crate) fn home(doc: &Document, nodes: &[NodeRef]) -> Option<Boundary> {
     let blocks = run_blocks(doc, nodes)?;
-    let first = doc.block(blocks.start)?;
-    let chain_len = match nodes.first()?.level {
-        Some(level) => level,
-        None => first.block.parents.len(),
-    };
-    let chain = &first.block.parents[..chain_len];
+    let chain = run_chain(doc, nodes, &blocks)?;
     crate::engine::moving::places_in(doc, blocks.start)
         .into_iter()
         .find(|place| place.chain == chain)
@@ -700,14 +631,9 @@ pub(crate) fn stays(doc: &Document, nodes: &[NodeRef], to: Boundary) -> bool {
     if to.index != blocks.start && to.index != blocks.end {
         return false;
     }
-    let Some(first) = doc.block(blocks.start) else {
+    let Some(chain) = run_chain(doc, nodes, &blocks) else {
         return true;
     };
-    let chain_len = match nodes.first().and_then(|n| n.level) {
-        Some(level) => level,
-        None => first.block.parents.len(),
-    };
-    let chain = &first.block.parents[..chain_len];
     crate::engine::moving::find_place(crate::engine::moving::places_in(doc, to.index), to)
         .is_some_and(|place| place.chain == chain)
 }
@@ -951,23 +877,13 @@ impl BlockDrag {
         let nodes = BlockDragState::presented_nodes(host.presentation(), &held.lifted.nodes);
         let moves = to.filter(|to| !stays(host.document(), &nodes, *to));
         if reduced {
-            let moved = moves.is_some_and(|to| {
-                host.execute(Command::MoveNodes {
-                    nodes: nodes.clone(),
-                    to,
-                })
-                .is_ok_and(|outcome| outcome.document_changed())
-            });
-            host.set_presentation(Presentation::new());
-            let mut state = self.state.borrow_mut();
-            state.phase = Phase::Idle;
+            self.state.borrow_mut().phase = Phase::Idle;
             let finish = Finish {
-                command: None,
+                command: moves.map(|to| Command::MoveNodes { nodes, to }),
                 lifted: held.lifted,
                 travel: Travel::Dropped,
             };
-            state.finished(&finish, moved);
-            host.notify();
+            apply_finish(host, &self.state, finish);
             return;
         }
         let mut state = self.state.borrow_mut();
@@ -1026,15 +942,10 @@ impl BlockDrag {
         };
         let reduced = self.state.borrow().reduced;
         if reduced {
-            let moved = host
-                .execute(Command::MoveNodes {
-                    nodes: nodes.clone(),
-                    to,
-                })
-                .is_ok_and(|outcome| outcome.document_changed());
-            if moved {
-                restore_selection(host, kept);
-            }
+            let command = Command::MoveNodes {
+                nodes: nodes.clone(),
+                to,
+            };
             let lifted = Lifted {
                 nodes,
                 offsets: Vec::new(),
@@ -1045,12 +956,11 @@ impl BlockDrag {
                 selection: kept,
             };
             let finish = Finish {
-                command: None,
+                command: Some(command),
                 lifted,
                 travel: Travel::Keyboard,
             };
-            self.state.borrow_mut().finished(&finish, moved);
-            host.notify();
+            apply_finish(host, &self.state, finish);
             return Handled::Consumed;
         }
         let Some(home) = home(host.document(), &nodes) else {

@@ -107,65 +107,85 @@ fn press(ed: &mut Editor, key: impl FnOnce(&mut Editor) -> Outcome) -> Outcome {
 
 const FOOTNOTE: &str = "See [fnote]f.";
 
-#[test]
-fn backspace_after_a_footnote_takes_it_whole_in_one_press() {
-    let mut ed = footnote_editor(|spec| spec, Selection::caret(11));
-    let id = the(ed.document(), "footnote").id;
-    press(&mut ed, backspace);
-    assert_eq!(show(ed.document()), "See .");
-    assert_eq!(ed.selection(), Selection::caret(5), "where the node stood");
-    assert_eq!(ed.document().undo_depth(), 1, "one press, one undo entry");
-    ed.execute(Command::Undo).unwrap();
-    assert_eq!(show(ed.document()), FOOTNOTE);
-    assert_eq!(
-        ed.document().inline_attrs(&id)["label"],
-        AttrValue::from("1")
-    );
-    check_inline(ed.document());
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    Caret(usize),
+    Node,
 }
 
-#[test]
-fn delete_before_a_footnote_takes_it_whole_in_one_press() {
-    let mut ed = footnote_editor(|spec| spec, Selection::caret(5));
-    press(&mut ed, delete);
-    assert_eq!(show(ed.document()), "See .");
-    assert_eq!(ed.selection(), Selection::caret(5));
-    assert_eq!(ed.document().undo_depth(), 1);
-    check_inline(ed.document());
-}
+type Spec = fn(InlineSpec) -> InlineSpec;
+type Key = fn(&mut Editor) -> Outcome;
+
+type Deletion<'a> = (Spec, usize, Key, &'a [(&'a str, At)]);
 
 #[test]
-fn a_footnote_that_selects_first_is_deleted_by_the_second_press() {
-    for (caret, key) in [(11, backspace as fn(&mut Editor) -> Outcome), (5, delete)] {
-        let mut ed = footnote_editor(
-            |spec| spec.delete_from_outside(DeleteFromOutside::SelectNode),
-            Selection::caret(caret),
-        );
+fn deleting_at_a_footnotes_edges_follows_its_spec() {
+    use At::{Caret, Node};
+    let plain: Spec = |spec| spec;
+    let select: Spec = |spec| spec.delete_from_outside(DeleteFromOutside::SelectNode);
+    let step_in: Spec = |spec| spec.delete_from_outside(DeleteFromOutside::StepIn);
+    let inner_select: Spec = |spec| spec.delete_at_inner_edge(InnerEdge::SelectNode);
+    let unwrap: Spec = |spec| spec.delete_at_inner_edge(InnerEdge::Unwrap);
+    let gone = ("See .", Caret(5));
+    let cases: [Deletion; 12] = [
+        (plain, 11, backspace, &[gone]),
+        (plain, 5, delete, &[gone]),
+        (select, 11, backspace, &[(FOOTNOTE, Node), gone]),
+        (select, 5, delete, &[(FOOTNOTE, Node), gone]),
+        (step_in, 11, backspace, &[("See [fnot]f.", Caret(9))]),
+        (step_in, 5, delete, &[("See [fote]f.", Caret(6))]),
+        (plain, 6, backspace, &[(FOOTNOTE, Caret(6))]),
+        (plain, 10, delete, &[(FOOTNOTE, Caret(10))]),
+        (inner_select, 6, backspace, &[(FOOTNOTE, Node), gone]),
+        (inner_select, 10, delete, &[(FOOTNOTE, Node), gone]),
+        (unwrap, 6, backspace, &[("See note.", Caret(5))]),
+        (unwrap, 10, delete, &[("See note.", Caret(9))]),
+    ];
+    for (n, (spec, caret, key, presses)) in cases.into_iter().enumerate() {
+        let mut ed = footnote_editor(spec, Selection::caret(caret));
         let node = the(ed.document(), "footnote");
-        press(&mut ed, key);
-        assert_eq!(show(ed.document()), FOOTNOTE, "the first press selects");
-        assert_eq!(ed.selection(), Selection::inline(&node));
-        assert_eq!(ed.document().undo_depth(), 0, "a selection is no change");
-        press(&mut ed, key);
-        assert_eq!(show(ed.document()), "See .");
-        assert_eq!(ed.selection(), Selection::caret(5));
+        let mut shown = FOOTNOTE;
+        let mut changes = 0;
+        let mut before = None;
+        for &(want, at) in presses {
+            let selected = ed.selection();
+            press(&mut ed, key);
+            assert_eq!(show(ed.document()), want, "case {n}");
+            let selection = match at {
+                Caret(pos) => Selection::caret(pos),
+                Node => Selection::inline(&node),
+            };
+            assert_eq!(ed.selection(), selection, "case {n}");
+            if want != shown {
+                changes += 1;
+                before = Some(selected);
+            }
+            shown = want;
+            check_inline(ed.document());
+        }
+        assert_eq!(
+            ed.document().undo_depth(),
+            changes,
+            "case {n}: one entry a change"
+        );
+        if changes == 0 {
+            continue;
+        }
         ed.execute(Command::Undo).unwrap();
-        assert_eq!(show(ed.document()), FOOTNOTE);
-        assert_eq!(ed.selection().node_pos(), Some(5), "the selection back");
+        assert_eq!(show(ed.document()), FOOTNOTE, "case {n}");
+        assert_eq!(
+            ed.document().inline_attrs(&node.id)["label"],
+            AttrValue::from("1")
+        );
+        if before == Some(Selection::inline(&node)) {
+            assert_eq!(
+                ed.selection().node_pos(),
+                Some(5),
+                "case {n}: the selection back"
+            );
+        }
+        check_inline(ed.document());
     }
-}
-
-#[test]
-fn a_footnote_that_is_stepped_into_loses_its_last_character_or_its_first() {
-    let step_in = |spec: InlineSpec| spec.delete_from_outside(DeleteFromOutside::StepIn);
-    let mut ed = footnote_editor(step_in, Selection::caret(11));
-    press(&mut ed, backspace);
-    assert_eq!(show(ed.document()), "See [fnot]f.");
-    assert_eq!(ed.selection(), Selection::caret(9), "inside, at the end");
-    let mut ed = footnote_editor(step_in, Selection::caret(5));
-    press(&mut ed, delete);
-    assert_eq!(show(ed.document()), "See [fote]f.");
-    assert_eq!(ed.selection(), Selection::caret(6), "inside, at the start");
 }
 
 #[test]
@@ -208,59 +228,6 @@ fn a_node_inside_a_node_is_selected_first_by_default_and_deleted_whole_when_it_c
     press(&mut ed, backspace);
     assert_eq!(show(ed.document()), "See [fa]f.", "not selectable: whole");
     assert_eq!(ed.selection(), Selection::caret(7));
-}
-
-#[test]
-fn the_inner_edge_is_a_barrier_by_default() {
-    for (caret, key) in [(6, backspace as fn(&mut Editor) -> Outcome), (10, delete)] {
-        let mut ed = footnote_editor(|spec| spec, Selection::caret(caret));
-        press(&mut ed, key);
-        assert_eq!(show(ed.document()), FOOTNOTE);
-        assert_eq!(ed.selection(), Selection::caret(caret));
-        assert_eq!(ed.document().undo_depth(), 0);
-    }
-}
-
-#[test]
-fn the_inner_edge_can_select_the_node() {
-    for (caret, key) in [(6, backspace as fn(&mut Editor) -> Outcome), (10, delete)] {
-        let mut ed = footnote_editor(
-            |spec| spec.delete_at_inner_edge(InnerEdge::SelectNode),
-            Selection::caret(caret),
-        );
-        let node = the(ed.document(), "footnote");
-        press(&mut ed, key);
-        assert_eq!(ed.selection(), Selection::inline(&node));
-        press(&mut ed, key);
-        assert_eq!(show(ed.document()), "See .");
-    }
-}
-
-#[test]
-fn the_inner_edge_can_unwrap_the_node_and_keep_what_it_held() {
-    for (caret, key, after) in [
-        (6, backspace as fn(&mut Editor) -> Outcome, 5),
-        (10, delete, 9),
-    ] {
-        let mut ed = footnote_editor(
-            |spec| spec.delete_at_inner_edge(InnerEdge::Unwrap),
-            Selection::caret(caret),
-        );
-        let id = the(ed.document(), "footnote").id;
-        press(&mut ed, key);
-        assert_eq!(show(ed.document()), "See note.");
-        assert_eq!(ed.selection(), Selection::caret(after));
-        assert!(ed.document().inline(&id).is_none());
-        assert_eq!(ed.document().inline_problems(), vec![], "nothing left over");
-        assert_eq!(ed.document().undo_depth(), 1);
-        ed.execute(Command::Undo).unwrap();
-        assert_eq!(show(ed.document()), FOOTNOTE);
-        assert_eq!(
-            ed.document().inline_attrs(&id)["label"],
-            AttrValue::from("1")
-        );
-        check_inline(ed.document());
-    }
 }
 
 fn references_schema(group: impl Fn(InlineSpec) -> InlineSpec) -> Schema {

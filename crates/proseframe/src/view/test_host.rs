@@ -1,33 +1,6 @@
 //! [`TestHost`]: a front end with no window, for driving an extension in
 //! a test.
 //!
-//! An extension written against this crate runs on every front end, and
-//! it can be tested without any of them: a `TestHost` owns the engine,
-//! the layout and everything a view carries between events, and drives
-//! them through the same doors a toolkit's adapter calls
-//! ([`crate::adapter::front_end::View`]): its pointer, key, text and wheel
-//! events go through [`crate::adapter::front_end::View::event`]'s
-//! sequence, its input method through
-//! [`crate::adapter::front_end::View::ime`], and each frame is drawn
-//! through [`crate::adapter::front_end::View::frame`], as a still
-//! ([`crate::adapter::front_end::Area::still`]), onto a
-//! [`crate::adapter::front_end::Surface`] that writes a list of what was
-//! drawn ([`Drawn`]) instead of pixels. Text is shaped by the monospace
-//! [`MonoShaper`] (ten pixels a character) unless a test brings its own
-//! shaper, so every rectangle in a failure reads as a number of
-//! characters.
-//!
-//! Document space is window space here: the column's top-left is
-//! `(0, 0)`, so a pointer event's coordinates are the document-space
-//! points an extension measured and drew at.
-//!
-//! The state and the sequencing are [`FrontEnd`]'s, which a `TestHost`
-//! keeps beside its engine and layout and dereferences to
-//! (`host.theme`, `host.focused`, `host.extension::<E>()`); what is its
-//! own is the recording surface, the fixed clock and window, and the
-//! conveniences a test wants. A feature goes on with
-//! [`TestHost::add_feature`], as it goes on a document and its views.
-//!
 //! ```
 //! # #[cfg(feature = "automerge")] {
 //! use proseframe::document::Feature;
@@ -76,8 +49,8 @@ use crate::view::frame::Prepared;
 use crate::view::front_end::{Bound, FrontEnd};
 use crate::view::layout::{DocumentLayout, Rect};
 use crate::view::seam::{
-    Area, Event, ImeAnswer, ImeEvent, ImeQuery, Platform as Window, Pointer, Recording, Seam,
-    Toolkit, Written, text_inks,
+    Accessible, Area, Event, ImeAnswer, ImeEvent, ImeQuery, Platform as Window, Pointer, Recording,
+    Seam, Toolkit, Written, text_inks,
 };
 use crate::view::shaper::{MonoShaper, Shaper};
 use crate::view::theme::Color;
@@ -85,12 +58,6 @@ use crate::view::typography::Typography;
 
 /// A front end with no window: one document, its extensions, and a log of
 /// what each frame draws.
-///
-/// Everything a view carries between events beside the engine and the
-/// layout is the [`FrontEnd`] it dereferences to. Its clock is a
-/// [`ManualClock`] at zero, so every event happens at the same instant
-/// unless a test replaces [`FrontEnd::clock`] with a clock it keeps a
-/// handle to.
 #[derive(Debug)]
 pub struct TestHost {
     /// The engine.
@@ -261,11 +228,7 @@ impl TestHost {
         self.door(true, |_, b, kit| Seam::measure(b, width, kit)).0
     }
 
-    /// Animate hiding and showing ([`Bound::set_reflow`]). The host
-    /// paints glyphs one by one into its log ([`Drawn::Glyph`]), so it
-    /// animates; it starts with reduced motion on, which snaps, so a test
-    /// of the motion also turns that off
-    /// (`host.set_reduced_motion(false)`).
+    /// Animate hiding and showing ([`Bound::set_reflow`]).
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_reflow(&mut self, on: bool) {
@@ -302,24 +265,18 @@ impl TestHost {
         self.frame(false).0
     }
 
-    fn frame(
-        &mut self,
-        accessible: bool,
-    ) -> (Vec<Drawn>, Option<crate::view::accessible::A11ySnapshot>) {
+    fn frame(&mut self, accessible: bool) -> (Vec<Drawn>, Option<Accessible>) {
         let mut area = Area::new((0.0, 0.0), self.size);
         area.still = true;
         area.accessible = accessible;
         let mut surface = Recording::new(self.core.theme());
         let (painted, _) = self.door(true, |seam, b, kit| seam.frame(b, area, kit, &mut surface));
-        (surface.into_log(), painted.accessible.map(|a| a.snapshot))
+        (surface.into_log(), painted.accessible)
     }
 
     /// The image of `node` ([`DocumentLayout::node_image`]) drawn where
     /// `transform` puts it, recorded as [`TestHost::draw`] records a frame:
-    /// what a host's lifted card paints. The recording painter only moves
-    /// what it records, so it draws an image at its own scale and unrotated
-    /// and refuses any other ([`crate::adapter::front_end::paint::ImageTransform::check`]).
-    /// `Ok` with nothing drawn for a node not found.
+    /// what a host's lifted card paints.
     ///
     /// # Errors
     ///
@@ -336,11 +293,16 @@ impl TestHost {
         };
         let frame = self.prepare().frame;
         let mut surface = Recording::new(*self.layout.theme());
-        crate::view::seam::paint_image(
+        let scene = crate::view::seam::Scene {
+            frame,
+            origin: transform.translate,
+            shaper: self.shaper.as_ref(),
+        };
+        crate::view::seam::draw_image(
             &image,
-            (frame, transform.translate, transform.opacity),
+            transform.opacity,
+            scene,
             self.layout.typography(),
-            self.shaper.as_ref(),
             &mut surface,
         );
         Ok(surface.into_log())
@@ -369,7 +331,21 @@ impl TestHost {
     /// front end builds them ([`Bound::a11y_snapshot`]), placed at the
     /// window's `(0, 0)`.
     pub fn a11y_snapshot(&mut self) -> crate::view::accessible::A11ySnapshot {
-        self.frame(true).1.unwrap_or_default()
+        self.frame(true).1.map(|a| a.snapshot).unwrap_or_default()
+    }
+
+    /// One frame's accessibility, as a toolkit's adapter is handed it,
+    /// whose `tree` (with `egui` or a GPUI feature) builds its AccessKit
+    /// tree.
+    ///
+    /// # Panics
+    ///
+    /// If the frame took no snapshot, which a frame asked for one always
+    /// does.
+    pub fn accessible(&mut self) -> Accessible {
+        self.frame(true)
+            .1
+            .expect("a frame asked for its accessibility")
     }
 
     /// [`Self::a11y_snapshot`] with no block laid out: every block read
@@ -422,9 +398,7 @@ impl TestHost {
     /// The nodes a view is registered for that one frame exposes
     /// ([`Prepared::nodes`], drawing nothing): each one's frame, text
     /// frame and insets in document space (which is this host's window
-    /// space), whether it is selected, its first and last rows. These are
-    /// the nodes a window would host live elements for this frame, and the
-    /// only ones.
+    /// space), whether it is selected, its first and last rows.
     pub fn node_frames(&mut self) -> Vec<crate::view::node::ExposedNode> {
         self.prepare().nodes
     }
@@ -433,7 +407,7 @@ impl TestHost {
     /// ([`crate::adapter::front_end::View::event`]): a move reaches the
     /// extensions wherever it is, and then the view while it is over the
     /// view or drags; a press over the view and a release reach the
-    /// extensions and then the view. Answers what the event came to.
+    /// extensions and then the view.
     pub fn pointer(&mut self, input: PointerInput) -> Delivered {
         let mut pointer = Pointer::new(input.kind, input.window_point);
         pointer.button = match input.kind {
@@ -524,11 +498,7 @@ impl TestHost {
     /// them ([`crate::extension::shaper::StyledRun::ink`] over the runs the
     /// block was shaped from, in the palette it was shaped in):
     /// `(character range in the block's text, ink)`, in order, with
-    /// neighbors of the same ink merged. `None` until the block is laid
-    /// out ([`TestHost::draw`] lays out what is on screen).
-    ///
-    /// The monospace shaper draws no glyphs, so this is where a test sees
-    /// the color an extension gave text ([`extension::TextColors`]).
+    /// neighbors of the same ink merged.
     pub fn text_inks(&self, block: usize) -> Option<Vec<(std::ops::Range<usize>, Color)>> {
         let layout = self.layout.block_layout(block)?;
         Some(text_inks(layout, self.layout.theme()))

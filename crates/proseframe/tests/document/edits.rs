@@ -6,7 +6,9 @@ use proseframe::document::testing::Chosen;
 use proseframe::document::{Access, Edit, EditOptions, Error, Initial};
 use proseframe::engine::drawn::{DrawnPreview, TextEnd};
 use proseframe::engine::{Command, Outcome, Rejection};
-use proseframe::model::{self, DocumentId, Mark, MarkSpec, ModelError, Schema, builtin, testing};
+use proseframe::model::{
+    self, BlockType, DocumentId, Mark, MarkSpec, ModelError, Schema, builtin, testing,
+};
 use proseframe::store::{Map, StoreError, Value};
 use proseframe::view::clock::Clock;
 
@@ -58,6 +60,52 @@ fn an_edit_with_no_undo_entry_whose_closure_fails_is_rolled_back_whole() {
         assert!(matches!(refused, Err(Error::Model(_))), "{options:?}");
         assert_eq!(texts(&doc), ["abc"], "{options:?}");
         assert_eq!(doc.read(|r| r.undo_depth()).unwrap(), 1, "{options:?}");
+    }
+}
+
+#[test]
+fn an_edit_whose_closure_fails_leaves_no_object_field_block_or_saved_range_behind() {
+    for options in [
+        EditOptions::undoable("Rename"),
+        EditOptions::outside_undo("Mark"),
+        EditOptions::maintenance("Repair"),
+    ] {
+        let (doc, _clock) = handle(&["ab", "cd"]);
+        doc.edit(EditOptions::maintenance("Set up"), |w| {
+            w.object("kept").create()?;
+            let words = w.read().find("cd").unwrap();
+            w.save_range("kept", &words)
+        })
+        .unwrap();
+        doc.edit(EditOptions::undoable("Name"), |w| {
+            w.object("kept").put(&["name"], "Ines")
+        })
+        .unwrap();
+        let state = || {
+            doc.read(|r| {
+                let name = r.object_get(&["kept", "name"]);
+                (r.object_names(), name, r.spans(), r.saved_ranges())
+            })
+            .unwrap()
+        };
+        let before = state();
+        let refused = doc.edit(options.clone(), |w| {
+            for (name, level) in [("Ada", 2), ("Bea", 3)] {
+                w.object(name).create()?;
+                w.object(name).put(&["name"], name)?;
+                w.object("kept").put(&["name"], name)?;
+                let first = w.read().first_block().id().clone();
+                w.set_block(&first, BlockType::heading(level)?)?;
+                let words = w.read().find("ab").unwrap();
+                w.save_range("kept", &words)?;
+                w.save_range(name, &words)?;
+            }
+            w.insert(&w.read().start().after(99)?, "y")
+        });
+        assert!(matches!(refused, Err(Error::Model(_))), "{options:?}");
+        assert_eq!(state(), before, "{options:?}");
+        assert!(undo(&doc));
+        assert_eq!(state().1, None, "{options:?}");
     }
 }
 

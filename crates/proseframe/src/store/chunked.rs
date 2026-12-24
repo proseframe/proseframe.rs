@@ -45,6 +45,32 @@ impl<K: Eq + Hash> Index<K> for HashMap<K, u32> {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Counters(Vec<u32>);
+
+const NONE: u32 = u32::MAX;
+
+impl Index<u64> for Counters {
+    fn get(&self, n: &u64) -> Option<u32> {
+        let key = *self.0.get(usize::try_from(*n).ok()?)?;
+        (key != NONE).then_some(key)
+    }
+
+    fn set(&mut self, n: u64, key: u32) {
+        let n = n as usize;
+        if n >= self.0.len() {
+            self.0.resize(n + 1, NONE);
+        }
+        self.0[n] = key;
+    }
+
+    fn unset(&mut self, n: &u64) {
+        if let Some(slot) = self.0.get_mut(*n as usize) {
+            *slot = NONE;
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Chunk<E> {
     key: u32,
@@ -182,7 +208,7 @@ impl<E: Item> Chunked<E> {
             .take(n)
     }
 
-    #[cfg(feature = "yrs")]
+    #[cfg(any(test, feature = "yrs"))]
     pub(crate) fn width_before(&self, pos: usize) -> u64 {
         if pos >= self.len {
             return self.widths.prefix(self.chunks.len());
@@ -191,7 +217,7 @@ impl<E: Item> Chunked<E> {
         self.widths.prefix(c) + u64::from(width_of(&self.chunks[c].elems[..off]))
     }
 
-    #[cfg(feature = "yrs")]
+    #[cfg(any(test, feature = "yrs"))]
     pub(crate) fn pos_at_width(&self, offset: u64) -> usize {
         let (c, rem) = self.widths.seek(offset);
         if c >= self.chunks.len() {
@@ -311,5 +337,132 @@ impl<E: Item> Chunked<E> {
             self.reindex();
         }
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Debug)]
+    struct Unit<const W: bool, I> {
+        key: u64,
+        width: u32,
+        index: std::marker::PhantomData<I>,
+    }
+
+    impl<const W: bool, I> PartialEq for Unit<W, I> {
+        fn eq(&self, other: &Self) -> bool {
+            (self.key, self.width) == (other.key, other.width)
+        }
+    }
+
+    impl<const W: bool, I: Index<u64> + Clone + Debug + Default> Item for Unit<W, I> {
+        type Key = u64;
+        type Index = I;
+        const WIDE: bool = W;
+
+        fn key(&self) -> u64 {
+            self.key
+        }
+
+        fn width(&self) -> u32 {
+            self.width
+        }
+    }
+
+    fn unit<const W: bool, I>(key: u64) -> Unit<W, I> {
+        Unit {
+            key,
+            width: if key % 7 == 3 { 2 } else { 1 },
+            index: std::marker::PhantomData,
+        }
+    }
+
+    fn splices_match_a_plain_vector<const W: bool, I>()
+    where
+        I: Index<u64> + Clone + Debug + Default,
+    {
+        let mut seq: Chunked<Unit<W, I>> = Chunked::default();
+        let mut model: Vec<Unit<W, I>> = Vec::new();
+        let mut next = 0u64;
+        let mut state = 7u64;
+        let mut rnd = |n: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) as usize) % n.max(1)
+        };
+        let at =
+            |seq: &Chunked<Unit<W, I>>, key: u64| seq.find(&key, |e| e.key == key).map(|f| f.0);
+        for step in 0..3000 {
+            let len = model.len();
+            if rnd(3) > 0 || len == 0 {
+                let n = 1 + rnd(if step % 97 == 0 { 1500 } else { 20 });
+                let pos = rnd(len + 1);
+                let new: Vec<Unit<W, I>> = (next..next + n as u64).map(unit).collect();
+                next += n as u64;
+                seq.insert(pos, new.clone());
+                model.splice(pos..pos, new);
+            } else {
+                let pos = rnd(len);
+                let n = 1 + rnd((len - pos).min(if step % 89 == 0 { 2000 } else { 30 }));
+                let gone = seq.remove(pos..pos + n);
+                assert_eq!(gone, model.drain(pos..pos + n).collect::<Vec<_>>());
+                for u in &gone {
+                    assert_eq!(at(&seq, u.key), None, "a removed key is not found");
+                }
+            }
+            assert_eq!(seq.len(), model.len());
+            assert!(seq.iter().eq(model.iter()));
+            let p = rnd(model.len() + 1);
+            if W {
+                let width: u64 = model[..p].iter().map(|u| u64::from(u.width)).sum();
+                assert_eq!(seq.width_before(p), width);
+                assert_eq!(seq.pos_at_width(width), p);
+            }
+            if p < model.len() {
+                assert_eq!(seq.get(p), Some(&model[p]));
+                assert_eq!(at(&seq, model[p].key), Some(p));
+                let end = (p + 600).min(model.len());
+                assert!(seq.range(p..end).eq(model[p..end].iter()));
+            } else {
+                assert!(seq.get(p).is_none());
+                assert_eq!(seq.range(p..p + 5).count(), 0);
+            }
+        }
+        let rebuilt = Chunked::from_elems(seq.iter().cloned().collect());
+        assert!(rebuilt.iter().eq(seq.iter()));
+    }
+
+    #[test]
+    fn splices_match_a_plain_vector_with_dense_keys() {
+        splices_match_a_plain_vector::<false, Counters>();
+    }
+
+    #[test]
+    fn splices_match_a_plain_vector_with_widths_and_hashed_keys() {
+        splices_match_a_plain_vector::<true, HashMap<u64, u32>>();
+    }
+
+    #[test]
+    fn a_change_in_place_touches_only_the_range() {
+        let mut seq: Chunked<Unit<false, Counters>> =
+            Chunked::from_elems((0..1000).map(unit).collect());
+        for e in seq.range_mut(250..700) {
+            e.width = 0;
+        }
+        let zeroed: Vec<usize> = seq
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.width == 0)
+            .map(|(p, _)| p)
+            .collect();
+        assert_eq!(zeroed, (250..700).collect::<Vec<_>>());
+        assert_eq!(
+            seq.range_mut(990..2000).count(),
+            10,
+            "clamped to the length"
+        );
     }
 }

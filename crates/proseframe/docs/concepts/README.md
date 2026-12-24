@@ -79,7 +79,7 @@ These terms describe the document and the editor. The linked pages explain the l
 | instance, payload | A mark named `family:id` and its metadata in a side object. |
 | caret, cursor | A collapsed selection and a stable element reference, respectively. |
 | command, outcome, rejection | An editor action, its result and a reason it cannot run. |
-| engine plugin, view extension | A command hook and a feature that draws or handles input in the view. |
+| plugin, view extension | A document's rules on commands, and a feature that draws or handles input in the view. |
 | merge, fork, replica | Combine changes, copy a document for another actor, and that copy. |
 
 [Schema: blocks and marks](schema.md) explains types and parent chains. [Inline atoms, block atoms and annotations](atoms-and-annotations.md) explains instances and side objects. [Tables](tables.md) explains the cell grid. [Undo, history and merging](undo-and-merging.md) explains undo groups and replicas. [The view and front-end adapters](view-and-front-ends.md) explains shaping, painting and extension types.

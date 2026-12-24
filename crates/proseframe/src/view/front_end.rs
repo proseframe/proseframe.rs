@@ -94,9 +94,6 @@ impl FrontEnd {
     pub const SETTLE_PASSES: usize = 8;
 
     crate::model::pub_for_internals_item! {
-        /// A document opened for a front end: the engine over it, configured
-        /// by `config`; its layout in `typography`, in step with it; and the
-        /// front end's state ([`FrontEnd::new`]).
         pub fn open(
             document: Document,
             config: SurfaceConfig,
@@ -114,10 +111,6 @@ impl FrontEnd {
     }
 
     crate::model::pub_for_internals_item! {
-        /// The state of a front end over `editor` and `layout`: focused,
-        /// editable, the view owning input, the light theme, scale 1, motion
-        /// not reduced, the wall clock, the blink at the layout's caret
-        /// interval and the keymap's platform.
         pub fn new(editor: &Editor, layout: &DocumentLayout) -> FrontEnd {
             let clock = SystemClock::new();
             let mut blink = Blink::with_interval(layout.typography().caret.blink_interval);
@@ -176,9 +169,7 @@ impl FrontEnd {
 
     /// The height the last frame fitted the view to, while it fits its
     /// content ([`Prepared::fitted`]); `None` while it fills its host, and
-    /// before the first frame. While a motion of hiding and showing runs
-    /// (the `reflow` feature), the height it drew in between;
-    /// `FrontEnd::settled_height` is the one it is moving to.
+    /// before the first frame.
     pub fn fitted_height(&self) -> Option<f32> {
         self.fitted_height
     }
@@ -197,11 +188,7 @@ impl FrontEnd {
     /// last call changed it ([`FrontEnd::settled_height`]), while the
     /// motion of hiding and showing is on: once when a motion starts (the
     /// height it ends at), beside the height of each frame it draws, which
-    /// [`FrontEnd::take_height_change`] reports. A host that lays out
-    /// around a note box and wants to know at once where it ends up asks
-    /// this; one that follows the box frame by frame asks the other.
-    /// Always `None` with the motion off, and while the view fills its
-    /// host. GPUI announces it as `EditorEvent::SettledHeightChanged`.
+    /// [`FrontEnd::take_height_change`] reports.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn take_settled_height_change(&mut self) -> Option<f32> {
@@ -227,9 +214,7 @@ impl FrontEnd {
 
     /// The motion's state, to change: its numbers
     /// ([`crate::view::reflow::Driver::tuning_mut`]), its clock, a host's
-    /// progress, finishing it. Turning it on or off is
-    /// [`Bound::set_reflow`] (or a front end's `set_reflow`), which tells
-    /// the layout too.
+    /// progress, finishing it.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn reflow_mut(&mut self) -> &mut crate::view::reflow::Driver {
@@ -238,21 +223,7 @@ impl FrontEnd {
 
     /// The view's new height, when the frames since the last call changed
     /// it, for a host that lays out around a view fitted to its content
-    /// (the rows below a note box move as it grows). Once per change: the
-    /// first frame's height, then each frame that drew a different one,
-    /// which while a motion of hiding and showing runs is every frame of
-    /// it (the `reflow` feature; `FrontEnd::take_settled_height_change`
-    /// says apart where it ends).
-    /// What changes it is anything that changes the content's height at
-    /// the view's width (an edit that adds or removes a line, a new width,
-    /// a typography or an empty hint) or the bounds; an edit that changes
-    /// no line does not. Always `None` while the view fills its host.
-    ///
-    /// A notification of its own rather than part of
-    /// [`FrontEnd::take_document_changes`]: most document changes leave the
-    /// height alone, and a height changes for reasons that are not
-    /// document changes at all. A front end asks after every frame and
-    /// announces the answer (GPUI's `EditorEvent::HeightChanged`).
+    /// (the rows below a note box move as it grows).
     pub fn take_height_change(&mut self) -> Option<f32> {
         let now = self.fitted_height?;
         if self.announced_height == Some(now) {
@@ -265,10 +236,7 @@ impl FrontEnd {
     /// The transactions that changed the document since the last call (or
     /// since this state was made), for a front end's "on change"
     /// notification: GPUI's `EditorEvent::Changed`, egui's
-    /// `Response::changed`. What counts as one is
-    /// [`DocumentLayout::document_changes`]: document edits only, one per
-    /// transaction, never a selection move. A front end asks after every
-    /// event it delivers and every frame, and announces each.
+    /// `Response::changed`.
     pub fn take_document_changes(&mut self, layout: &DocumentLayout) -> u64 {
         let now = layout.document_changes();
         let new = now.saturating_sub(self.announced_changes);
@@ -277,8 +245,6 @@ impl FrontEnd {
     }
 
     crate::model::pub_for_internals_item! {
-        /// This state joined to the engine and the layout the front end keeps
-        /// beside it, for the calls that need all three.
         pub fn bind<'a>(
             &'a mut self,
             editor: &'a mut Editor,
@@ -362,8 +328,7 @@ impl FrontEnd {
     /// Keep the caret drawn, steady, while the view does not hold focus,
     /// or stop. For a host whose own field takes the keyboard for a moment
     /// on the document's behalf, where the document's caret still says
-    /// where the result goes: a search popover opened at the caret. Off
-    /// by default; with focus back the caret blinks as before.
+    /// where the result goes: a search popover opened at the caret.
     pub fn set_caret_kept(&mut self, kept: bool) {
         self.caret_kept = kept;
     }
@@ -380,11 +345,6 @@ impl FrontEnd {
     /// Hold the caret steady, as a zero blink interval does: drawn
     /// whenever it would be, and no timer asked for. Off again, it blinks
     /// at the typography's interval from the next frame.
-    /// For a host-wide "don't blink the caret" setting (an accessibility
-    /// preference, or a headless capture that must not depend on where in
-    /// the blink it lands). Off by default: the caret blinks at the
-    /// typography's interval. The GPUI adapter sets it every render from
-    /// the app's `CaretBlink` global (`proseframe::gpui::CaretBlink`).
     pub fn set_caret_steady(&mut self, steady: bool) {
         self.caret_steady = steady;
         if steady {
@@ -424,13 +384,10 @@ impl FrontEnd {
     }
 
     /// What the paint borrows from this front end for one frame
-    /// ([`crate::adapter::front_end::paint::Hooks::parts`]): the extensions, the
+    /// ([`crate::adapter::front_end::paint::draw`]): the extensions, the
     /// frame's `annotations` ([`Prepared::annotations`]), the layout's
     /// typography, and whether the caret is drawn
-    /// ([`FrontEnd::caret_visible`] with `window_focused`). Its
-    /// [`nodes`](crate::adapter::front_end::paint::PaintParts::nodes) are empty: a front
-    /// end that paints node views sets them to the frame's
-    /// ([`Prepared::nodes`]).
+    /// ([`FrontEnd::caret_visible`] with `window_focused`).
     pub fn paint_parts<'a>(
         &'a mut self,
         layout: &'a DocumentLayout,
@@ -464,11 +421,7 @@ impl FrontEnd {
         self.editable && self.text_input
     }
 
-    /// Whether this view is a text input: on by default. A view that is
-    /// not one is drawn, hovered and named to assistive technology as a
-    /// view of a read-only document, and takes no typing, keys or input
-    /// method, while the document itself stays writable to code and to
-    /// its other views. It still selects, navigates and copies.
+    /// Whether this view is a text input: on by default.
     pub fn set_text_input(&mut self, on: bool) {
         self.text_input = on;
     }
@@ -515,11 +468,7 @@ impl FrontEnd {
 
     /// Where each event reads the time it happens at, which the engine
     /// groups undo by ([`crate::view::clock`]) and the caret blinks by
-    /// ([`FrontEnd::blink`]). The wall clock unless replaced; the session's
-    /// clock for a view of a shared document ([`crate::adapter::front_end::Mount::open`]), where each
-    /// event takes the time the session sampled for it. A host that edits
-    /// the engine directly tells it the time first
-    /// (`editor.set_time_ms(core.clock().now_ms())`).
+    /// ([`FrontEnd::blink`]).
     pub fn clock(&self) -> &dyn Clock {
         &*self.clock
     }
@@ -576,7 +525,6 @@ impl FrontEnd {
     }
 
     crate::model::pub_for_internals_item! {
-        /// The interaction state (affinity, goal column, drag, resize).
         pub fn edit_state(&self) -> &EditState {
             &self.edit
         }
@@ -654,13 +602,7 @@ impl FrontEnd {
     /// Begin a gesture owned by the installed extension of type `E`
     /// ([`Gesture`]): what a hosted element's own press calls (a grip in a
     /// node), since the element may be gone (scrolled off, collapsed)
-    /// before the drag ends and its own listeners with it. From now until
-    /// the release, Escape or [`FrontEnd::end_gesture`], every move and the
-    /// release reach `E`'s [`Extension::gesture`] wherever the pointer is,
-    /// and the view takes no press and makes no selection. The adapter
-    /// focuses the view, so Escape arrives (a front end's
-    /// `begin_gesture::<E>` does). Answers false, and begins nothing, when
-    /// no extension of type `E` is installed.
+    /// before the drag ends and its own listeners with it.
     pub fn begin_gesture<E: Extension>(
         &mut self,
         gesture: Gesture,
@@ -720,15 +662,6 @@ impl Bound<'_> {
     }
 
     crate::model::pub_for_internals_item! {
-        /// Merge a peer's changes into the document on screen (`peer` is a
-        /// replica of this document), and bring the layout up to date with
-        /// them. The selection follows the text it was on, and nothing
-        /// scrolls: it is not this user's edit.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::DocumentMismatch`](crate::model::ModelError::DocumentMismatch) for a peer
-        /// that is not a replica of this document, and the store's error.
         pub fn merge(&mut self, peer: &mut Document) -> crate::model::Result<crate::engine::Outcome> {
             let mut parts = self.parts();
             parts.stamp();
@@ -758,45 +691,12 @@ impl Bound<'_> {
                 },
             )
         }
-
-        fn split<'s>(
-            &'s mut self,
-            shaper: &'s dyn Shaper,
-        ) -> (&'s mut Controller, Parts<'s>, Session<'s>) {
-            let now_ms = self.core.event_ms(self.editor);
-            let core = &mut *self.core;
-            core.control.set_fitted(core.sizing.fit().is_some());
-            (
-                &mut core.control,
-                Parts {
-                    editor: self.editor,
-                    layout: self.layout,
-                    edit: &mut core.edit,
-                    blink: &mut core.blink,
-                    reveal: &mut core.reveal,
-                    now_ms,
-                },
-                Session {
-                    extensions: &mut core.extensions,
-                    state: &mut core.state,
-                    cache: &mut core.clipboard,
-                    shaper,
-                },
-            )
-        }
     }
 
     /// One frame of the pipeline for a view of `size` logical pixels,
     /// drawing nothing ([`crate::extension::frame`]). The caret
     /// blinks at the interval the layout's typography gives it, unless it
     /// is held steady ([`FrontEnd::set_caret_steady`]).
-    ///
-    /// Separable from painting, so a front end that is asked for its size
-    /// before it draws can measure with this alone.
-    ///
-    /// A view fitted to its content is drawn at `size` as well: pass the
-    /// size [`Bound::frame_size`] answers. The height it fitted is kept
-    /// for [`FrontEnd::take_height_change`].
     pub fn prepare(&mut self, shaper: &dyn Shaper, size: (f32, f32)) -> Prepared {
         self.drop_refused_composition();
         #[cfg(feature = "reflow")]
@@ -837,6 +737,35 @@ impl Bound<'_> {
         #[cfg(feature = "reflow")]
         let prepared = self.reflow_frame(prepared, shaper, before);
         prepared
+    }
+
+    fn with_control<R>(
+        &mut self,
+        shaper: &dyn Shaper,
+        f: impl FnOnce(&mut Controller, Parts<'_>, Session<'_>, Posture) -> R,
+    ) -> R {
+        let posture = self.core.posture();
+        let now_ms = self.core.event_ms(self.editor);
+        let core = &mut *self.core;
+        core.control.set_fitted(core.sizing.fit().is_some());
+        f(
+            &mut core.control,
+            Parts {
+                editor: self.editor,
+                layout: self.layout,
+                edit: &mut core.edit,
+                blink: &mut core.blink,
+                reveal: &mut core.reveal,
+                now_ms,
+            },
+            Session {
+                extensions: &mut core.extensions,
+                state: &mut core.state,
+                cache: &mut core.clipboard,
+                shaper,
+            },
+            posture,
+        )
     }
 
     #[cfg(feature = "reflow")]
@@ -883,14 +812,7 @@ impl Bound<'_> {
             let table_firsts: Vec<(crate::model::TableId, Option<usize>)> = layout
                 .tables()
                 .iter()
-                .map(|table| {
-                    let first = table
-                        .cells
-                        .iter()
-                        .filter_map(|cell| cell.blocks.first().copied())
-                        .min();
-                    (table.id.clone(), first)
-                })
+                .map(|table| (table.id.clone(), table.first_block()))
                 .collect();
             let layout: &crate::view::layout::DocumentLayout = layout;
             let mut frame = crate::view::reflow::frame_presented(
@@ -925,11 +847,7 @@ impl Bound<'_> {
     /// the next change of what is hidden on, the text moves to its new
     /// place rather than snapping, the caret and the selection are hidden
     /// while it does, and a key, a click, a scroll or the input method
-    /// finishes the motion before it is handled. Off by default; the
-    /// platform's reduced motion snaps, and so does a front end that
-    /// cannot paint glyphs one by one
-    /// ([`crate::extension::shaper::Shaper::paints_glyphs`]). The numbers and
-    /// the clock are [`FrontEnd::reflow_mut`]'s.
+    /// finishes the motion before it is handled.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn set_reflow(&mut self, on: bool) {
@@ -940,9 +858,7 @@ impl Bound<'_> {
     /// next frame ([`DocumentLayout::animate_next_edit`]): a host that
     /// edits the document itself calls this first, and the page slides
     /// and fades from what it was to what the edit made of it, text moved
-    /// between paragraphs included. Nothing with the motion off
-    /// ([`Bound::set_reflow`]); typing and the view's own commands never
-    /// animate.
+    /// between paragraphs included.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn animate_next_edit(&mut self) {
@@ -970,8 +886,7 @@ impl Bound<'_> {
     /// The height a view fitted to its content is drawn at now while a
     /// motion of hiding and showing moves it: the height before the change
     /// until its first frame, the height in between after. `None` while
-    /// nothing moves the height. What a front end asks its framework for
-    /// instead of the measured height ([`Bound::frame_size`] does).
+    /// nothing moves the height.
     #[cfg(feature = "reflow")]
     #[cfg_attr(docsrs, doc(cfg(feature = "reflow")))]
     pub fn reflow_height(&self) -> Option<f32> {
@@ -1011,9 +926,9 @@ impl Bound<'_> {
                 ..Response::default()
             };
             if scrolled && self.core.control.gesture().is_some() {
-                let posture = self.core.posture();
-                let (control, parts, session) = self.split(shaper);
-                let moved = control.gesture_scrolled(parts, session, posture, pasteboard);
+                let moved = self.with_control(shaper, |control, parts, session, posture| {
+                    control.gesture_scrolled(parts, session, posture, pasteboard)
+                });
                 response.redraw |= moved.redraw;
                 response.animate |= moved.animate;
             }
@@ -1026,9 +941,9 @@ impl Bound<'_> {
             shaper: &dyn Shaper,
             pasteboard: &mut dyn Pasteboard,
         ) -> Response {
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.cancel_gesture(parts, session, posture, pasteboard)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.cancel_gesture(parts, session, posture, pasteboard)
+            })
         }
     }
 
@@ -1050,11 +965,7 @@ impl Bound<'_> {
     /// nothing (`crate::view::fit::measure`): every block laid out at the
     /// column `width` gives, in the theme and at the scale of the last
     /// frame (or of [`FrontEnd::set_theme`] and [`FrontEnd::set_scale`]
-    /// since), kept between the bounds of [`FrontEnd::sizing`]. While the
-    /// view fills its host the content's height is answered unbounded.
-    ///
-    /// What a front end calls when its framework asks for its size, and
-    /// what a host calls to lay out around a note before it is drawn.
+    /// since), kept between the bounds of [`FrontEnd::sizing`].
     pub fn measure(&mut self, shaper: &dyn Shaper, width: f32) -> Fitted {
         let fitted = fit::measure(
             self.editor,
@@ -1094,9 +1005,7 @@ impl Bound<'_> {
 
     /// Frames until the scroll has settled, and the settled one: for a
     /// front end that draws **one** image and has no later frame to
-    /// converge in ([`Prepared::scroll_settled`]). The caret reveal, if
-    /// one was asked for, is asked for again before each repeat, so the
-    /// sequence is the one a window would have run.
+    /// converge in ([`Prepared::scroll_settled`]).
     ///
     /// # Panics
     ///
@@ -1125,12 +1034,7 @@ impl Bound<'_> {
     /// Where document `(0, 0)` lands for a view whose top-left is `at` and
     /// which is `width` wide, once a frame has fixed its `viewport`
     /// ([`Prepared::viewport`]): the column centered in the view, its top
-    /// the typography's padding less the scroll the frame settled on. The
-    /// controller is told, so pointer events are resolved against it until
-    /// the next frame is placed.
-    ///
-    /// This is the one piece of per-frame arithmetic between document
-    /// space and the adapter's coordinates.
+    /// the typography's padding less the scroll the frame settled on.
     pub fn place(&mut self, at: (f32, f32), width: f32, viewport: Viewport) -> (f32, f32) {
         let padding = self.layout.typography().padding;
         let origin = (
@@ -1151,9 +1055,9 @@ impl Bound<'_> {
             self.finish_reflow();
             self.settle_composition_elsewhere();
             self.core.marked = None;
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.key_down(key, parts, session, posture, pasteboard)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.key_down(key, parts, session, posture, pasteboard)
+            })
         }
 
         #[cfg_attr(not(feature = "internals"), allow(dead_code, reason = "the doors deliver each half"))]
@@ -1164,11 +1068,7 @@ impl Bound<'_> {
             pasteboard: &mut dyn Pasteboard,
         ) -> Response {
             let mut response = self.pointer_anywhere(input, shaper, pasteboard);
-            let r = self.pointer_on_view(input, shaper, pasteboard);
-            response.consumed |= r.consumed;
-            response.redraw |= r.redraw;
-            response.focus |= r.focus;
-            response.animate |= r.animate;
+            response.merge(self.pointer_on_view(input, shaper, pasteboard));
             response
         }
 
@@ -1181,9 +1081,9 @@ impl Bound<'_> {
             if input.kind != PointerKind::Move {
                 return Response::ignored();
             }
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.pointer_move_any(input, parts, session, posture, pasteboard)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.pointer_move_any(input, parts, session, posture, pasteboard)
+            })
         }
 
         fn pointer_on_view(
@@ -1196,13 +1096,11 @@ impl Bound<'_> {
                 self.finish_reflow();
                 self.core.marked = None;
             }
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            match input.kind {
+            self.with_control(shaper, |control, parts, session, posture| match input.kind {
                 PointerKind::Down => control.mouse_down(input, parts, session, posture, pasteboard),
                 PointerKind::Move => control.mouse_move(input, parts, session, posture),
                 PointerKind::Up => control.mouse_up(input, parts, session, posture, pasteboard),
-            }
+            })
         }
 
         fn paste(
@@ -1211,22 +1109,22 @@ impl Bound<'_> {
             shaper: &dyn Shaper,
         ) -> (Response, Option<Copied>) {
             self.finish_reflow();
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.paste(payload, parts, session, posture)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.paste(payload, parts, session, posture)
+            })
         }
 
         fn copy(&mut self, shaper: &dyn Shaper) -> (Response, Option<Copied>) {
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.copy(parts, session, posture)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.copy(parts, session, posture)
+            })
         }
 
         fn cut(&mut self, shaper: &dyn Shaper) -> (Response, Option<Copied>) {
             self.finish_reflow();
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            control.cut(parts, session, posture)
+            self.with_control(shaper, |control, parts, session, posture| {
+                control.cut(parts, session, posture)
+            })
         }
 
         fn autoscroll(&mut self, shaper: &dyn Shaper) -> Option<Response> {
@@ -1239,9 +1137,9 @@ impl Bound<'_> {
                 self.core.control.gesture().is_some(),
                 self.core.state.scroll_y(),
             );
-            let posture = self.core.posture();
-            let (control, parts, session) = self.split(shaper);
-            let response = control.autoscroll_step(now, parts, session, posture);
+            let response = self.with_control(shaper, |control, parts, session, posture| {
+                control.autoscroll_step(now, parts, session, posture)
+            });
             #[cfg(feature = "reflow")]
             if before.0 && self.core.state.scroll_y() != before.1 {
                 self.core.reflow.take_over_scroll();

@@ -26,10 +26,9 @@ use std::rc::Rc;
 use std::{env, process};
 
 use gpui::{
-    App, Bounds, Context, Entity, Pixels, Render, ScrollHandle, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, div, point, prelude::*, px, rgb, size,
+    App, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    rgb,
 };
-use gpui_platform::application;
 use proseframe::document::{Access, Error, Feature, Initial, Kit, Session};
 use proseframe::engine::{Command, Granularity, Keystroke, SurfaceConfig};
 use proseframe::extension::{Extension, Handled, Host, ViewGeometry};
@@ -57,31 +56,12 @@ fn main() {
     }
     println!("store: {store}");
 
-    application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds {
-            origin: point(px(160.0), px(100.0)),
-            size: size(px(440.0), px(720.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("note boxes".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|cx| Notes::new(&store, cx)),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    proseframe_examples::run(
+        "note boxes",
+        (160.0, 100.0),
+        (440.0, 720.0),
+        move |_, cx| cx.new(|cx| Notes::new(&store, cx)),
+    );
 }
 
 fn created(store: &str, e: Error) -> ! {

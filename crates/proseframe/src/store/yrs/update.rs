@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::panic::catch_unwind;
 use std::sync::Arc;
 
 use yrs::block::{
@@ -7,9 +8,10 @@ use yrs::block::{
 };
 use yrs::encoding::read::{Cursor, Read};
 use yrs::types::TypeRef;
-use yrs::updates::decoder::{Decoder, DecoderV1};
-use yrs::{Any, ClientID, ID, OffsetKind};
+use yrs::updates::decoder::{Decode, Decoder, DecoderV1};
+use yrs::{Any, ClientID, ID, Update};
 
+use crate::store::StoreError;
 use crate::store::read::MAX_NESTING;
 
 pub(super) enum Parent {
@@ -22,17 +24,31 @@ pub(super) struct Item {
     pub origin: Option<ID>,
     pub right_origin: Option<ID>,
     pub parent: Parent,
-    /// The key, for an entry of a map-like type.
     pub parent_sub: Option<Arc<str>>,
     pub content: ItemContent,
+}
+
+fn clocks_of(content: &ItemContent) -> Option<u32> {
+    let clocks = match content {
+        ItemContent::Deleted(deleted) => return Some(*deleted),
+        ItemContent::String(text) => text.encode_utf16().count(),
+        ItemContent::Any(values) => values.len(),
+        ItemContent::JSON(values) => values.len(),
+        _ => 1,
+    };
+    u32::try_from(clocks).ok()
+}
+
+const MOST_CLOCKS: u32 = 1 << 31;
+
+fn end_of(clock: u32, len: u32) -> Option<u32> {
+    clock.checked_add(len).filter(|end| *end < MOST_CLOCKS)
 }
 
 pub(super) struct Block {
     pub client: ClientID,
     pub start: u32,
-    /// Clock units, as Yrs counts them (UTF-16 units for text).
     pub len: u32,
-    /// `None` for a garbage-collected run or a skip.
     pub item: Option<Item>,
 }
 
@@ -51,13 +67,31 @@ pub(super) fn read(bytes: &[u8]) -> Option<Vec<Block>> {
     read_parts(bytes).map(|(blocks, _)| blocks)
 }
 
+pub(super) fn decode(bytes: &[u8]) -> crate::store::Result<Update> {
+    match catch_unwind(|| Update::decode_v1(bytes)) {
+        Ok(Ok(update)) => Ok(update),
+        Ok(Err(e)) => Err(StoreError::InvalidData(format!("not a Yjs update: {e}"))),
+        Err(_) => Err(StoreError::InvalidData(
+            "bytes Yrs could not read: it panicked reading them".into(),
+        )),
+    }
+}
+
 pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
+    catch_unwind(|| blocks_and_deletes(bytes)).ok().flatten()
+}
+
+fn blocks_and_deletes(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
     let mut decoder = DecoderV1::new(Cursor::new(bytes));
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
     let clients: u32 = decoder.read_var().ok()?;
     for _ in 0..clients {
         let n: u32 = decoder.read_var().ok()?;
         let client = read_client(&mut decoder)?;
+        if !seen.insert(client) {
+            return None;
+        }
         let mut clock: u32 = decoder.read_var().ok()?;
         for _ in 0..n {
             let info = decoder.read_info().ok()?;
@@ -88,7 +122,7 @@ pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
                         (parent, sub)
                     };
                     let content = ItemContent::decode(&mut decoder, info).ok()?;
-                    let len = content.len(OffsetKind::Utf16);
+                    let len = clocks_of(&content)?;
                     (
                         len,
                         Some(Item {
@@ -107,7 +141,7 @@ pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
                 len,
                 item,
             });
-            clock = clock.checked_add(len)?;
+            clock = end_of(clock, len)?;
         }
     }
     let deletes_at = bytes.len() - decoder.read_to_end().ok()?.len();
@@ -117,8 +151,9 @@ pub(super) fn read_parts(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
         read_client(&mut decoder)?;
         let ranges: u32 = decoder.read_var().ok()?;
         for _ in 0..ranges {
-            let _clock: u32 = decoder.read_var().ok()?;
-            let _len: u32 = decoder.read_var().ok()?;
+            let clock: u32 = decoder.read_var().ok()?;
+            let len: u32 = decoder.read_var().ok()?;
+            end_of(clock, len)?;
         }
     }
     Some((out, deletes_at))
@@ -136,17 +171,39 @@ enum Holder {
 
 const ROOT_NAME: &str = super::ROOT_NAME;
 
-pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
-    let mut by_client: HashMap<ClientID, Vec<usize>> = HashMap::new();
-    for (k, b) in blocks.iter().enumerate() {
-        by_client.entry(b.client).or_default().push(k);
+pub(super) struct BlockIndex<'a> {
+    blocks: &'a [Block],
+    by_client: HashMap<ClientID, Vec<usize>>,
+}
+
+impl<'a> BlockIndex<'a> {
+    pub(super) fn new(blocks: &'a [Block]) -> BlockIndex<'a> {
+        let mut by_client: HashMap<ClientID, Vec<usize>> = HashMap::new();
+        for (k, b) in blocks.iter().enumerate() {
+            by_client.entry(b.client).or_default().push(k);
+        }
+        BlockIndex { blocks, by_client }
     }
-    let find = |id: &ID| -> Option<usize> {
-        let list = by_client.get(&id.client)?;
+
+    pub(super) fn find(&self, id: &ID) -> Option<usize> {
+        let list = self.by_client.get(&id.client)?;
+        let blocks = self.blocks;
         let at = list.partition_point(|&k| blocks[k].start + blocks[k].len <= id.clock);
         let k = *list.get(at)?;
         (blocks[k].start <= id.clock).then_some(k)
-    };
+    }
+}
+
+pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
+    let json =
+        |b: &&Block| matches!(&b.item, Some(item) if matches!(item.content, ItemContent::JSON(_)));
+    if let Some(b) = blocks.iter().find(json) {
+        let at = ID::new(b.client, b.start);
+        return Err(format!(
+            "item {at} is of a kind Yrs does not write back as it read it"
+        ));
+    }
+    let index = BlockIndex::new(blocks);
     let mut holders: Vec<Option<Holder>> = vec![None; blocks.len()];
     let mut on_chain = vec![false; blocks.len()];
     for start in 0..blocks.len() {
@@ -169,7 +226,7 @@ pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
                 }
                 Parent::Named(_) => break Holder::Unknown,
                 Parent::Type(id) => {
-                    let Some(p) = find(id) else {
+                    let Some(p) = index.find(id) else {
                         break Holder::Unknown;
                     };
                     match blocks[p].item.as_ref().map(|i| &i.content) {
@@ -184,7 +241,10 @@ pub(super) fn check_shape(blocks: &[Block]) -> Result<(), String> {
                     }
                 }
                 Parent::FromOrigin => {
-                    let next = item.origin.or(item.right_origin).and_then(|id| find(&id));
+                    let next = item
+                        .origin
+                        .or(item.right_origin)
+                        .and_then(|id| index.find(&id));
                     let Some(next) = next else {
                         break Holder::Unknown;
                     };

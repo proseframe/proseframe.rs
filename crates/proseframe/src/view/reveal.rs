@@ -27,9 +27,7 @@ pub struct Revealed {
     pub relayout: bool,
     /// What this frame brought into view, in document space: the caret's
     /// rectangle or the range's, grown by the typography's reveal margin
-    /// above and below. `None` when nothing asked. A view that fits its
-    /// content hands it to its host's scroller
-    /// ([`crate::extension::frame::Prepared::host_reveal`]).
+    /// above and below. `None` when nothing asked.
     pub target: Option<Rect>,
 }
 
@@ -89,12 +87,6 @@ impl Reveal {
 
     /// After a selection change: if the caret **changed cell**, ask for
     /// that cell too.
-    ///
-    /// Tab and Shift-Tab move between cells through the engine
-    /// (`Editor::table_binding`), so the view only learns about it from
-    /// the caret. Revealing the caret's whole cell rather than the caret
-    /// brings the cell it landed in on screen, which is what the move
-    /// meant — but only when the cell actually changed.
     pub fn note_selection(&mut self, editor: &Editor) {
         let cell = editor
             .document()
@@ -108,9 +100,6 @@ impl Reveal {
     /// Do this frame's reveal. `caret_rect` is the caret's rectangle in
     /// document space, or `None` when there is no caret to reveal
     /// (the extensions own input, or the view is read-only).
-    ///
-    /// `scroll` is where the page is scrolled to and how far it can go.
-    /// The order and the rules are in the module documentation.
     pub fn apply(
         &mut self,
         editor: &Editor,
@@ -217,24 +206,7 @@ fn range_rect(
 }
 
 crate::model::pub_for_internals_item! {
-    /// The bounding rectangle of a set of rectangles; `None` when empty.
     pub fn union_rect(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
-        let mut out: Option<Rect> = None;
-        for r in rects {
-            out = Some(match out {
-                None => r,
-                Some(acc) => {
-                    let x = acc.x.min(r.x);
-                    let y = acc.y.min(r.y);
-                    Rect::new(
-                        x,
-                        y,
-                        acc.right().max(r.right()) - x,
-                        acc.bottom().max(r.bottom()) - y,
-                    )
-                }
-            });
-        }
-        out
+        rects.into_iter().reduce(|acc, r| acc.union(&r))
     }
 }

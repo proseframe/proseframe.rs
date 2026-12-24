@@ -18,7 +18,6 @@ const COMMENT: &str = "comment";
 const DIVIDER: &str = "divider";
 const NAME: &str = "name";
 const HELLO: [&str; 2] = ["hello world", "second line"];
-const ISSUE_165: &str = "gave it other marks than the store reads";
 
 fn schema() -> Schema {
     let mut schema = schema_with_annotations(&[COMMENT]);
@@ -493,7 +492,6 @@ proptest! {
             return Ok(());
         }
         let result = props::caught(|| run(&steps));
-        prop_assume!(!matches!(&result, Err(e) if e.contains(ISSUE_165)));
         prop_assert!(result.is_ok(), "{}", result.unwrap_err());
     }
 
@@ -598,6 +596,11 @@ fn concurrent_marks_block_types_splits_and_joins_merge_into_one_reading() {
             (1, 5, bold()),
             (3, 0, text("X")),
             &[r#"doc(p(strong("heXllo"), " world"), p("second line"))"#],
+        ),
+        (
+            (1, 5, bold()),
+            (4, 5, bold()),
+            &[r#"doc(p(strong("hello wo"), "rld"), p("second line"))"#],
         ),
         (
             (1, 5, bold()),
@@ -755,6 +758,41 @@ fn undo_of_a_move_takes_back_with_it_what_a_teammate_typed_into_the_moved_block(
         settled(&mut team),
         "doc(p(\"the second! line\"), p(\"hello world\"))"
     );
+}
+
+#[test]
+fn undo_puts_letters_back_beside_a_paragraph_a_teammate_moved_away() {
+    if !testing::skip_unless_merge() {
+        return;
+    }
+    let back = || Command::DeleteBackward(Granularity::Grapheme);
+    let moved = r#"p("second line"), p("hello world")"#;
+    for (pos, len, mine, undone) in [
+        (1, 1, back(), r#"p("h"), "#),
+        (3, 4, back(), r#"p("llo "), "#),
+        (1, 1, Command::InsertText("J".into()), r#"p("h"), "#),
+        (13, 3, back(), ""),
+    ] {
+        let mut team = team(&HELLO, 2);
+        at(&mut team[0], pos, len);
+        team[0].execute(mine.clone()).unwrap();
+        let first = Command::MoveNode {
+            node: NodeRef::block(0),
+            to: Boundary::new(2, 0),
+        };
+        assert!(team[1].execute(first).unwrap().is_applied());
+        pull(&mut team, 0, 1).unwrap();
+        let merged = render(team[0].document(), None);
+        team[0].execute(Command::Undo).unwrap();
+        whole(&team[0]).unwrap();
+        assert_eq!(
+            settled(&mut team),
+            format!("doc({undone}{moved})"),
+            "{pos} {mine:?}"
+        );
+        team[0].execute(Command::Redo).unwrap();
+        assert_eq!(settled(&mut team), merged, "{pos} {mine:?}, redone");
+    }
 }
 
 #[test]

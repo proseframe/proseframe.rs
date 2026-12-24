@@ -10,48 +10,6 @@
 //! (MIT, Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com>
 //! and others). See `NOTICE` and `SCHEMA.md` §10e for what was ported,
 //! what was changed and why.
-//!
-//! # The shape
-//!
-//! Positions stay one integer into one Automerge text object; a table adds
-//! no nested text object and no new position algebra. Concretely:
-//!
-//! - A **cell's content is ordinary text blocks** — paragraphs, headings,
-//!   list items — carrying the attributes [`TABLE_ATTR`], [`ROW_ATTR`] and
-//!   [`COL_ATTR`], with the [`crate::model::builtin::TABLE`] container in their
-//!   `parents` chain. A cell holding three paragraphs is three blocks
-//!   sharing one `(table, row, col)` triple. Everything that already works
-//!   on a block — Enter, Backspace, marks, annotations, atoms, undo —
-//!   works inside a cell unchanged.
-//! - `rowspan` and `colspan` are cell attributes ([`ROWSPAN_ATTR`],
-//!   [`COLSPAN_ATTR`]), there from the first commit: merged cells are
-//!   standard behavior, not an extension.
-//! - A **side object** named `table:<id>` ([`crate::model::objects`]) holds the
-//!   Automerge **lists** `rows` and `cols` of ids, so two replicas that
-//!   each insert a row keep both, plus a `widths` map of per-column
-//!   widths. The lists are the grid's shape; the blocks are its contents.
-//! - A cell naming a row or column no longer in the order lists is
-//!   **orphaned** — derived, reported, never repaired by writing, exactly
-//!   as a dangling annotation is.
-//!
-//! # The cell-start rule
-//!
-//! A cell's blocks are every block carrying its triple, **in document
-//! order**; the cell *starts* at the first of them. Cells are normally
-//! laid out row-major in the text sequence, but a concurrent edit can put
-//! a cell's block anywhere, so every derivation goes through
-//! [`TableMap`], never through position order.
-//!
-//! # Cell attributes outside a table
-//!
-//! The cell attributes are only legal on a block whose parent chain holds
-//! a table container: the schema refuses them anywhere else
-//! ([`crate::model::SchemaError::CellAttrOutsideTable`]) and refuses a block
-//! inside a table container that does not carry all three of `table`,
-//! `row` and `col` ([`crate::model::SchemaError::MissingAttr`]). A block that
-//! *leaves* a cell therefore has to shed them, and
-//! [`crate::model::Block::without_cell_attrs`] is the one way to do it; the
-//! engine calls it wherever a block moves out of a table.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -86,21 +44,6 @@ pub const COLSPAN_ATTR: &str = "colspan";
 pub const HEADER_ATTR: &str = "header";
 
 pub_for_internals_item! {
-    /// The cell attribute carrying **the width of the column the cell starts
-    /// in**, in pixels, while the cell is traveling.
-    ///
-    /// A stored table keeps one width per column in its side object
-    /// ([`WIDTHS_KEY`]), which is why two rows can never disagree about one.
-    /// A cell on the clipboard or in HTML has no side object to keep it in,
-    /// so the width rides on the cell that starts the column -- which is
-    /// prosemirror-tables' `colwidth`, and takes that name, narrowed to the
-    /// one value this model can have. A paste puts it back in the side
-    /// object and takes it off the blocks, so a cell **in a document** never
-    /// carries one.
-    ///
-    /// It is `colwidth` and not `width` because `width` is already the
-    /// `image` block's own attribute, and a cell attribute never shadows a
-    /// block type's (`Schema::validate_block`).
     pub const WIDTH_ATTR: &str = "colwidth";
 }
 
@@ -119,34 +62,13 @@ pub(crate) const REQUIRED_CELL_ATTRS: [&str; 3] = [TABLE_ATTR, ROW_ATTR, COL_ATT
 /// The most slots (rows times columns) a table made in one step may
 /// have: [`crate::document::Edit::insert_table`], the engine's `InsertTable`, a table
 /// a paste creates, and a paste into a table that grows it.
-///
-/// A grid costs what its slots cost, whatever its cells hold: the map
-/// keeps one entry per slot and a slot no cell reaches is filled with an
-/// empty cell. Without a bound, the dimensions a host passes on from a
-/// user, or the spans a few bytes of HTML ask for, could demand any
-/// number of them. prosemirror-tables has no such bound; this is a
-/// departure, and it is as large as real tables need: a 2,000-row
-/// spreadsheet of 26 columns is 52,000. Over it, `InsertTable` is
-/// refused (and [`crate::Document::can`] says so) and a pasted table arrives as its
-/// cells' blocks without the grid, the way a table pasted into a cell
-/// does. A peer's edits are not bounded by it: a merged document is
-/// whatever the two replicas wrote.
 pub const MAX_TABLE_CELLS: usize = 100_000;
 
 pub_for_internals_item! {
-    /// The widest a column's stored width may be, in pixels: what
-    /// [`Document::set_column_width`] and a paste store at most, and what the
-    /// view reads a wider one (a peer's) as.
-    ///
-    /// A width is what a resize drag or a pasted `colwidth` said. One of
-    /// `i64::MAX`, laid out in `f32`, made a table some 10^19 pixels wide in
-    /// which every other column rounded to nothing.
     pub const MAX_COLUMN_WIDTH: i64 = 100_000;
 }
 
 pub_for_internals_item! {
-    /// True when `key` is one of the cell attributes, which no block type
-    /// declares and every block inside a table container may carry.
     pub fn is_cell_attr(key: &str) -> bool {
         CELL_ATTRS.contains(&key)
     }
@@ -169,11 +91,6 @@ pub(crate) fn cell_attr_default(key: &str) -> Option<AttrValue> {
 impl crate::model::blocks::Block {
     /// This block with every cell attribute removed: what a block that
     /// leaves a table becomes.
-    ///
-    /// The table container is *not* removed — a caller that lifts a block
-    /// out of a table takes the parent off itself — because the two are
-    /// separate decisions and only the attributes are the model's to
-    /// clean up.
     #[must_use]
     pub fn without_cell_attrs(mut self) -> crate::model::blocks::Block {
         self.attrs.retain(|key, _| !is_cell_attr(key));
@@ -225,6 +142,47 @@ impl crate::model::blocks::Block {
             .and_then(AttrValue::as_bool)
             .unwrap_or(false)
     }
+
+    pub(crate) fn cell_key(&self) -> Option<(&str, &str, &str)> {
+        Some((self.cell_table()?, self.cell_row()?, self.cell_col()?))
+    }
+
+    pub(crate) fn restate_spans(&mut self, rowspan: usize, colspan: usize) {
+        if self.attr(ROWSPAN_ATTR).is_some() || self.attr(COLSPAN_ATTR).is_some() {
+            self.set_spans(rowspan, colspan);
+        }
+    }
+
+    pub(crate) fn set_spans(&mut self, rowspan: usize, colspan: usize) {
+        for (key, span) in [(ROWSPAN_ATTR, rowspan), (COLSPAN_ATTR, colspan)] {
+            if span > 1 {
+                self.attrs
+                    .insert(key.to_owned(), AttrValue::Int(span as i64));
+            } else {
+                self.attrs.remove(key);
+            }
+        }
+    }
+}
+
+pub(crate) fn group_cells<'a>(
+    blocks: impl IntoIterator<Item = (usize, &'a Block)>,
+) -> BTreeMap<&'a str, Vec<StoredCell>> {
+    let mut cells: BTreeMap<&str, Vec<StoredCell>> = BTreeMap::new();
+    for (index, block) in blocks {
+        let Some((table, row, col)) = block.cell_key() else {
+            continue;
+        };
+        cells.entry(table).or_default().push(StoredCell {
+            row: row.to_owned(),
+            col: col.to_owned(),
+            rowspan: block.cell_rowspan(),
+            colspan: block.cell_colspan(),
+            header: block.cell_header(),
+            blocks: vec![index],
+        });
+    }
+    cells
 }
 
 /// Identity of one table: the bare id its cells carry in [`TABLE_ATTR`]
@@ -239,7 +197,6 @@ pub(crate) const ROWS_KEY: &str = "rows";
 pub(crate) const COLS_KEY: &str = "cols";
 
 pub_for_internals_item! {
-    /// The key of the per-column width map in a table's side object.
     pub const WIDTHS_KEY: &str = "widths";
 }
 
@@ -287,8 +244,6 @@ impl fmt::Display for TableId {
 pub(crate) type AxisId = String;
 
 pub_for_internals_item! {
-    /// Every table's memoized grid, by id: what
-    /// [`Contents::table_maps`](crate::model::Contents::table_maps) hands out.
     pub type TableMaps = BTreeMap<TableId, Arc<TableMap>>;
 }
 
@@ -319,11 +274,6 @@ fn fresh_id() -> String {
 
 impl Document {
     /// Every table the document holds, by id, sorted.
-    ///
-    /// A table *is* its side object, so this is a read of the object names and costs no pass over
-    /// the blocks. A table whose cells have all been deleted is still here, with an empty grid,
-    /// until [`TableWriter::remove`](crate::document::TableWriter::remove) takes the object too —
-    /// the same rule a dangling annotation follows.
     pub fn tables(&self) -> Vec<TableId> {
         self.object_names()
             .iter()
@@ -351,13 +301,6 @@ impl Document {
     }
 
     /// One table's normalized grid ([`TableMap`]).
-    ///
-    /// Memoized: the first call after a change builds the map of *every*
-    /// table in one pass over the blocks, and the maps are handed out
-    /// until a change that could have moved a grid drops them, exactly
-    /// as the span cache memoizes the atom claims. A document nobody
-    /// asks about tables pays nothing, and neither does typing outside
-    /// every table.
     pub fn table(&self, id: &TableId) -> Option<Arc<TableMap>> {
         self.table_maps().get(id).cloned()
     }
@@ -540,29 +483,6 @@ struct MovedBlock {
 
 impl Document {
     pub_for_internals_item! {
-        /// Insert an empty `rows` x `cols` table, its first cell's marker at
-        /// `pos`, as one undo entry.
-        ///
-        /// The cells are ordinary blocks of the schema's default type inside
-        /// the table container, laid out row-major, plus the side object
-        /// holding the two order lists. `pos` means what a position means to
-        /// [`Document::split_block`], because that is how the cells go in:
-        /// a marker position puts the table between two blocks, and a
-        /// position inside a block's text cuts that block in two around it.
-        ///
-        /// Nothing is added after the table. **Where** a table belongs and
-        /// whether a document needs a block after one so a caret can leave
-        /// are the caller's questions, not the model's; the engine's
-        /// `Command::InsertTable` answers the first as TipTap's
-        /// `insertTable` does.
-        ///
-        /// [`ModelError::BadTableEdit`] for no rows or no columns, and for
-        /// more than [`MAX_TABLE_CELLS`] cells.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidPosition`] for a position past the end, [`ModelError::BadTableEdit`]
-        /// for an empty or oversized grid, and the store's error.
         fn insert_table(&mut self, pos: usize, rows: usize, cols: usize) -> Result<TableId> {
             if pos > self.len() {
                 return Err(ModelError::InvalidPosition(pos));
@@ -601,7 +521,7 @@ impl Document {
                 let chain = [d.table_container_name()];
                 for row in &row_ids {
                     for col in &col_ids {
-                        let cell = d.cell_block(&chain, &id, row, col);
+                        let cell = d.cell_block(&chain, &id, row, col, false);
                         d.open_block_at(cursor, cell)?;
                         cursor += 1;
                     }
@@ -613,18 +533,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Create a table's side object with the row and column order lists
-        /// and the widths it is given, and no cells.
-        ///
-        /// What a **paste** needs: the cell blocks arrive with the rest of
-        /// the fragment's blocks, and the table they belong to has to exist
-        /// before they land or every one of them is an orphan. Nothing else
-        /// should call it -- [`Document::insert_table`] is the way to make a
-        /// table with cells in it.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the table already exists, and the store's error.
         fn create_table(
             &mut self,
             id: &TableId,
@@ -683,12 +591,23 @@ impl Document {
         Ok(())
     }
 
-    fn cell_block(&self, chain: &[String], id: &TableId, row: &str, col: &str) -> Block {
-        Block::new(self.schema.default_block_name())
+    fn cell_block(
+        &self,
+        chain: &[String],
+        id: &TableId,
+        row: &str,
+        col: &str,
+        header: bool,
+    ) -> Block {
+        let block = Block::new(self.schema.default_block_name())
             .with_parents(chain.iter().cloned())
             .with_attr(TABLE_ATTR, id.as_str())
             .with_attr(ROW_ATTR, row)
-            .with_attr(COL_ATTR, col)
+            .with_attr(COL_ATTR, col);
+        if header {
+            return block.with_attr(HEADER_ATTR, true);
+        }
+        block
     }
 
     fn table_container_name(&self) -> String {
@@ -700,23 +619,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Remove a table: every block of every cell **in the grid**, the
-        /// cell attributes of every orphan, and the side object. One undo
-        /// entry.
-        ///
-        /// An orphan is a cell no slot of the grid holds (§10e rule 2), so
-        /// its text was never on screen as part of the table and deleting
-        /// the table is not an instruction to delete it. Its blocks stay,
-        /// stripped of the attributes and the container that made them
-        /// cells of a table that no longer exists — which for a zero-sized
-        /// table (rule 6, never deleted by the derivation) is every cell it
-        /// has.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no
-        /// table, [`ModelError::UnknownCell`] for a row, column
-        /// or cell the table does not hold, and the store's error.
         fn remove_table(&mut self, id: &TableId) -> Result<()> {
             let map = self.map_of(id)?;
             let mut blocks: Vec<usize> = map
@@ -760,165 +662,102 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert a row at index `at` (`at == height` appends), as one undo
-        /// entry. Answers the new row's id.
-        ///
-        /// A cell whose rowspan crosses the new row grows by one rather than
-        /// being cut; each new cell takes the header role of its **own
-        /// column's** neighbor in the reference row, unless that would make
-        /// a second header row at the top or the bottom (prosemirror-tables'
-        /// `addRow`, which reads the type of `map.map[index + refRow *
-        /// width]` inside the loop over the columns).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no table, [`ModelError::UnknownCell`] for an
-        /// index past the end, and the store's error.
         fn insert_row(&mut self, id: &TableId, at: usize) -> Result<AxisId> {
-            let map = self.map_of(id)?;
-            if at > map.height() {
-                return Err(ModelError::UnknownCell(format!("row index {at}")));
-            }
-            let row_id = fresh_id();
-            let name = id.object_name();
-            let reference = reference_axis(at, map.height(), |i| map.row_is_header(i));
-            let (mut cursor, chain) = self.cell_place(&map, at.min(map.height()), 0);
-
-            let mut grow: Vec<(CellRef, usize)> = Vec::new();
-            let mut make: Vec<(String, bool)> = Vec::new();
-            let mut col = 0;
-            while col < map.width() {
-                let cell = map.cell_at(at.min(map.height().saturating_sub(1)), col);
-                let crosses = at > 0 && at < map.height() && map.slot(at, col) == map.slot(at - 1, col);
-                if crosses && let Some(cell) = cell {
-                    grow.push((cell.cell.clone(), cell.rowspan() + 1));
-                    col += cell.colspan();
-                    continue;
-                }
-                let header = reference.is_some_and(|offset| {
-                    let row = at.saturating_add_signed(offset);
-                    map.cell_at(row, col).is_some_and(|c| c.header)
-                });
-                make.push((map.cols()[col].clone(), header));
-                col += 1;
-            }
-
-            self.grouped_cells(|d| {
-                d.list_insert(&[name.as_str(), ROWS_KEY], at, row_id.as_str())?;
-                for (cell, rowspan) in &grow {
-                    d.write_cell_attr(id, cell, ROWSPAN_ATTR, AttrValue::Int(*rowspan as i64))?;
-                }
-                for (col, header) in &make {
-                    let mut block = d.cell_block(&chain, id, &row_id, col);
-                    if *header {
-                        block = block.with_attr(HEADER_ATTR, true);
-                    }
-                    d.open_block_at(cursor, block)?;
-                    cursor += 1;
-                }
-                Ok(())
-            })?;
-            Ok(row_id)
+            self.insert_line(id, Axis::Horizontal, at)
         }
     }
 
     pub_for_internals_item! {
-        /// Insert a column at index `at` (`at == width` appends), as one
-        /// undo entry. Answers the new column's id.
-        ///
-        /// prosemirror-tables' `addColumn`: a cell whose colspan crosses the
-        /// new column grows by one, and each new cell takes the header role
-        /// of its **own row's** neighbor in the reference column -- so a
-        /// column added beside a header row has a header cell in that row
-        /// and body cells under it, rather than one role for all of itself.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no table, [`ModelError::UnknownCell`] for an
-        /// index past the end, and the store's error.
-        #[cfg_attr(
-            feature = "internals",
-            expect(
-                clippy::missing_panics_doc,
-                reason = "the expects state invariants of the table map; no argument reaches them"
-            )
-        )]
         fn insert_column(&mut self, id: &TableId, at: usize) -> Result<AxisId> {
-            let map = self.map_of(id)?;
-            if at > map.width() {
-                return Err(ModelError::UnknownCell(format!("column index {at}")));
-            }
-            let col_id = fresh_id();
-            let name = id.object_name();
-            let reference = reference_axis(at, map.width(), |i| map.column_is_header(i));
-
-            let mut grow: Vec<(CellRef, usize)> = Vec::new();
-            let mut make: Vec<(usize, Block)> = Vec::new();
-            let mut row = 0;
-            while row < map.height() {
-                let crosses = at > 0 && at < map.width() && map.slot(row, at) == map.slot(row, at - 1);
-                if crosses {
-                    let cell = map.cell_at(row, at).expect("in the grid");
-                    grow.push((cell.cell.clone(), cell.colspan() + 1));
-                    row += cell.rowspan();
-                    continue;
-                }
-                let (pos, chain) = self.cell_place(&map, row, at);
-                let header = reference.is_some_and(|offset| {
-                    let col = at.saturating_add_signed(offset);
-                    map.cell_at(row, col).is_some_and(|c| c.header)
-                });
-                let mut block = self.cell_block(&chain, id, &map.rows()[row], &col_id);
-                if header {
-                    block = block.with_attr(HEADER_ATTR, true);
-                }
-                make.push((pos, block));
-                row += 1;
-            }
-
-            self.grouped_cells(|d| {
-                d.list_insert(&[name.as_str(), COLS_KEY], at, col_id.as_str())?;
-                for (cell, colspan) in &grow {
-                    d.write_cell_attr(id, cell, COLSPAN_ATTR, AttrValue::Int(*colspan as i64))?;
-                }
-                d.open_cells(make)
-            })?;
-            Ok(col_id)
+            self.insert_line(id, Axis::Vertical, at)
         }
     }
 
+    fn insert_line(&mut self, id: &TableId, axis: Axis, at: usize) -> Result<AxisId> {
+        let rows = axis == Axis::Horizontal;
+        let map = self.map_of(id)?;
+        let (what, span_attr, list_key, extent, across) = if rows {
+            ("row", ROWSPAN_ATTR, ROWS_KEY, map.height(), map.width())
+        } else {
+            ("column", COLSPAN_ATTR, COLS_KEY, map.width(), map.height())
+        };
+        if at > extent {
+            return Err(ModelError::UnknownCell(format!("{what} index {at}")));
+        }
+        let slot = |line: usize, k: usize| if rows { (line, k) } else { (k, line) };
+        let cell_at = |line: usize, k: usize| {
+            let (row, col) = slot(line, k);
+            map.cell_at(row, col)
+        };
+        let line_id = fresh_id();
+        let reference = reference_axis(at, extent, |i| {
+            if rows {
+                map.row_is_header(i)
+            } else {
+                map.column_is_header(i)
+            }
+        });
+        let row_start = rows.then(|| self.cell_place(&map, at, 0));
+
+        let mut grow: Vec<(CellRef, usize)> = Vec::new();
+        let mut make: Vec<(usize, Block)> = Vec::new();
+        let mut k = 0;
+        while k < across {
+            let (row, col) = slot(at, k);
+            let crosses = at > 0 && at < extent && {
+                let (above, before) = slot(at - 1, k);
+                map.slot(row, col) == map.slot(above, before)
+            };
+            if crosses && let Some(cell) = cell_at(at, k) {
+                let (span, step) = if rows {
+                    (cell.rowspan(), cell.colspan())
+                } else {
+                    (cell.colspan(), cell.rowspan())
+                };
+                grow.push((cell.cell.clone(), span + 1));
+                k += step;
+                continue;
+            }
+            let header = reference.is_some_and(|offset| {
+                cell_at(at.saturating_add_signed(offset), k).is_some_and(|c| c.header)
+            });
+            let (pos, chain) = match &row_start {
+                Some((start, chain)) => (start + make.len(), chain.clone()),
+                None => self.cell_place(&map, row, col),
+            };
+            let (row_id, col_id) = if rows {
+                (line_id.as_str(), map.cols()[col].as_str())
+            } else {
+                (map.rows()[row].as_str(), line_id.as_str())
+            };
+            make.push((pos, self.cell_block(&chain, id, row_id, col_id, header)));
+            k += 1;
+        }
+
+        let name = id.object_name();
+        self.grouped_cells(|d| {
+            d.list_insert(&[name.as_str(), list_key], at, line_id.as_str())?;
+            for (cell, span) in &grow {
+                d.write_cell_attr(id, cell, span_attr, AttrValue::Int(*span as i64))?;
+            }
+            if !rows {
+                return d.open_cells(make);
+            }
+            for (pos, block) in make {
+                d.open_block_at(pos, block)?;
+            }
+            Ok(())
+        })?;
+        Ok(line_id)
+    }
+
     pub_for_internals_item! {
-        /// Remove a row: its id leaves the order list, cells that span into
-        /// it lose a row, cells that *start* in it and continue below move
-        /// down, and the rest of its blocks go. One undo entry.
-        ///
-        /// prosemirror-tables' `removeRow`, except that "move the cell down"
-        /// is a change of the cell's `row` attribute rather than a copy of
-        /// its content, so nothing the cell holds — its marks, its
-        /// annotations, its atoms — is deleted and re-created.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no
-        /// table, [`ModelError::UnknownCell`] for a row, column
-        /// or cell the table does not hold, [`ModelError::BadTableEdit`] for the last row, and the
-        /// store's error.
         fn remove_row(&mut self, id: &TableId, row: &str) -> Result<()> {
             self.remove_line(id, Axis::Horizontal, row)
         }
     }
 
     pub_for_internals_item! {
-        /// Remove a column, the mirror of [`Document::remove_row`]. A cell
-        /// that starts in it and spans right moves right; its stored width
-        /// goes with the column.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no
-        /// table, [`ModelError::UnknownCell`] for a row, column
-        /// or cell the table does not hold, [`ModelError::BadTableEdit`] for the last column, and the
-        /// store's error.
         fn remove_column(&mut self, id: &TableId, col: &str) -> Result<()> {
             self.remove_line(id, Axis::Vertical, col)
         }
@@ -1005,44 +844,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// prosemirror-tables' `fixTable` (`src/fixtables.ts:78-157`), the
-        /// part of it a **deletion** leaves work for: after a delete that
-        /// took some of a table's cells the grid has slots nothing is stored
-        /// for, and this makes the table rectangular again. One undo entry;
-        /// nothing at all when the grid has no such slot.
-        ///
-        /// The reference's table is positional — a row *is* a list of cells
-        /// and the map works out which column each of them is in — so a
-        /// cell a delete removed simply leaves its row shorter, and
-        /// `fixTable` inserts the cells the row is missing, "using a
-        /// heuristic for whether to add the cells at the start or end of the
-        /// rows (if it looks like a 'bite' was taken out of the table, add
-        /// cells at the start of the row after the bite. Otherwise add them
-        /// at the end)". Here a cell names its column by id, so "the row is
-        /// shorter" has to be said outright: **a row's stored cells, in
-        /// document order, take consecutive columns**, after the new cells
-        /// when those go at the start of the row and before them when they
-        /// go at the end, each entry skipping the columns a cell above
-        /// already covers. That is the same layout the reference's
-        /// `TableMap` derives from the row's children.
-        ///
-        /// Two things the reference gets from its tree and this has to do:
-        /// a **row** with no stored cell anywhere in it is removed (in the
-        /// reference the `<tr>` was inside the deleted range and went with
-        /// it), and so is a **column** no row has a cell in (a table's width
-        /// is the widest row it has). A table with no cell left is removed
-        /// whole, side object and all.
-        ///
-        /// Each new cell takes the header role of the first stored cell of
-        /// its row, which is the reference's `row.firstChild`'s `tableRole`.
-        /// Spans are left alone: `collision`, `overlong_rowspan` and
-        /// `colwidth mismatch` are repaired in the reference by writing the
-        /// clamped value back, and this model never writes a derivation back
-        /// (`SCHEMA.md` §10e).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no table, and the store's error.
         fn fix_table(&mut self, id: &TableId) -> Result<()> {
             let map = self.map_of(id)?;
             let stored: Vec<CellRef> = map
@@ -1203,10 +1004,7 @@ impl Document {
                 let map = d.map_of(id)?;
                 let (pos, chain) = d.cell_place(&map, *row, *col);
                 drop(map);
-                let mut block = d.cell_block(&chain, id, &rows[*row], &cols[*col]);
-                if *header {
-                    block = block.with_attr(HEADER_ATTR, true);
-                }
+                let block = d.cell_block(&chain, id, &rows[*row], &cols[*col], *header);
                 d.open_block_at(pos, block)?;
             }
             Ok(())
@@ -1222,11 +1020,11 @@ impl Document {
                     continue;
                 };
                 let (pos, chain) = self.cell_place(&map, row, col);
-                let mut block = self.cell_block(&chain, id, &map.rows()[row], &map.cols()[col]);
-                if cell.header {
-                    block = block.with_attr(HEADER_ATTR, true);
-                }
-                make.push((pos, block));
+                let (row_id, col_id) = (&map.rows()[row], &map.cols()[col]);
+                make.push((
+                    pos,
+                    self.cell_block(&chain, id, row_id, col_id, cell.header),
+                ));
             }
         }
         drop(map);
@@ -1237,47 +1035,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Merge every cell of the rectangle spanning `anchor` and `head`
-        /// into the rectangle's top-left cell. One undo entry; answers the
-        /// surviving cell.
-        ///
-        /// Refused when a cell crosses the rectangle's edge
-        /// (prosemirror-tables' `cellsOverlapRectangle`) or when the
-        /// rectangle is one cell.
-        ///
-        /// The content is **moved**, as `mergeCells` moves it: the rectangle
-        /// is read row by row, each cell once, and the content of every cell
-        /// after the top-left one that is not empty goes, block by block, to
-        /// the end of the survivor's, or replaces the survivor's own when
-        /// that is empty. A cell is empty when it holds one text block with
-        /// no text and no wrapper (`isEmpty`); an empty cell's block goes. So
-        /// a merged cell's blocks follow one another in the text, as one
-        /// cell's do, and caret motion and joins treat them as one cell.
-        ///
-        /// A block that already stands right after the survivor's content
-        /// only changes cell. Any other is written anew there, its text with
-        /// every mark it carried, an annotation's and an atom's included, so
-        /// the instances in it are the same ones, and is taken from where it
-        /// stood: what a peer types into it concurrently is not carried
-        /// along, and lands where the old copy stood.
-        ///
-        /// The merged cell keeps the top-left cell's role, as `mergeCells`
-        /// keeps that cell's node and only replaces its content: whichever
-        /// block now starts the cell takes the survivor's header flag.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no
-        /// table, [`ModelError::UnknownCell`] for a row, column
-        /// or cell the table does not hold, [`ModelError::BadTableEdit`] as above, and the store's
-        /// error.
-        #[cfg_attr(
-            feature = "internals",
-            expect(
-                clippy::missing_panics_doc,
-                reason = "the expects state invariants of the table map; no argument reaches them"
-            )
-        )]
         fn merge_cells(
             &mut self,
             id: &TableId,
@@ -1490,18 +1247,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Split a merged cell back into one cell per slot it covered, its
-        /// content staying in the top-left one. One undo entry.
-        ///
-        /// prosemirror-tables' `splitCell`. Refused when the cell spans
-        /// nothing.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no
-        /// table, [`ModelError::UnknownCell`] for a row, column
-        /// or cell the table does not hold, [`ModelError::BadTableEdit`] for a cell that spans nothing,
-        /// and the store's error.
         fn split_cell(&mut self, id: &TableId, cell: &CellRef) -> Result<()> {
             let map = self.map_of(id)?;
             let info = map
@@ -1521,11 +1266,8 @@ impl Document {
                         continue;
                     }
                     let (pos, chain) = self.cell_place(&map, row, col);
-                    let mut block = self.cell_block(&chain, id, &map.rows()[row], &map.cols()[col]);
-                    if header {
-                        block = block.with_attr(HEADER_ATTR, true);
-                    }
-                    make.push((pos, block));
+                    let (row_id, col_id) = (&map.rows()[row], &map.cols()[col]);
+                    make.push((pos, self.cell_block(&chain, id, row_id, col_id, header)));
                 }
             }
 
@@ -1538,25 +1280,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Split a cell in two along a grid line that crosses it: the cell
-        /// keeps its content and the span up to the line, and a fresh empty
-        /// cell takes the rest. One undo entry.
-        ///
-        /// prosemirror-tables' `isolateHorizontal` and `isolateVertical`
-        /// (`src/copypaste.ts:238-316`), which a paste over a rectangle of
-        /// cells runs on each of the rectangle's four edges so that nothing
-        /// it is about to write over reaches outside it.
-        ///
-        /// `at` is the index of the line: a **row** index for
-        /// [`Axis::Horizontal`], a **column** index for [`Axis::Vertical`].
-        /// Refused when the line does not cross the cell.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no
-        /// table, [`ModelError::UnknownCell`] for a row, column
-        /// or cell the table does not hold, [`ModelError::BadTableEdit`] for a line that does not cross
-        /// the cell, and the store's error.
         fn divide_cell(
             &mut self,
             id: &TableId,
@@ -1603,15 +1326,12 @@ impl Document {
 
             self.grouped_cells(|d| {
                 d.write_cell_attr(id, cell, kept.0, AttrValue::Int(kept.1 as i64))?;
-                let mut block = d.cell_block(&chain, id, &row_id, &col_id);
+                let mut block = d.cell_block(&chain, id, &row_id, &col_id, header);
                 if rest.1 > 1 {
                     block = block.with_attr(rest.0, rest.1 as i64);
                 }
                 if span_along.1 > 1 {
                     block = block.with_attr(span_along.0, span_along.1 as i64);
-                }
-                if header {
-                    block = block.with_attr(HEADER_ATTR, true);
                 }
                 d.open_block_at(pos, block)?;
                 Ok(())
@@ -1620,20 +1340,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Set (or, with `None`, clear) a column's stored width.
-        ///
-        /// One value per column in the side object, not one per cell: two
-        /// rows cannot disagree about a column's width here, which is the
-        /// whole `colwidth mismatch` problem class prosemirror-tables has to
-        /// repair.
-        ///
-        /// A width is kept between one pixel and `MAX_COLUMN_WIDTH`.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no
-        /// table, [`ModelError::UnknownCell`] for a row, column
-        /// or cell the table does not hold, and the store's error.
         fn set_column_width(&mut self, id: &TableId, col: &str, width: Option<i64>) -> Result<()> {
             let width = width.map(|width| width.clamp(1, MAX_COLUMN_WIDTH));
             let map = self.map_of(id)?;
@@ -1659,29 +1365,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Set one of a cell's own attributes -- [`HEADER_ATTR`],
-        /// [`ROWSPAN_ATTR`] or [`COLSPAN_ATTR`] -- on its **first block**, the
-        /// cell-start rule, as one undo entry.
-        ///
-        /// The rest of `CELL_ATTRS` are refused: `table`, `row` and `col`
-        /// are the cell's identity, which only the table operations change
-        /// (a cell given another `col` would leave the grid with its first
-        /// block alone), and `colwidth` is never on a block in a document.
-        ///
-        /// A span is the cell's extent, so it must fit: the new extent stays
-        /// inside the grid and covers no slot another stored cell holds, or
-        /// the edit is refused ([`ModelError::BadTableEdit`]). The slots a
-        /// smaller span gives up get empty cells of the cell's role, as
-        /// [`Document::split_cell`] gives them. prosemirror-tables'
-        /// `setCellAttr` writes any value and leaves its `fixTables` to cut
-        /// back what does not fit, which in this model would be a stored
-        /// span the grid clamps and `validate` reports.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownTable`] for an id with no table, [`ModelError::UnknownCell`] for a cell
-        /// the table does not hold, [`ModelError::BadTableEdit`] for an attribute other than those
-        /// three or a span that does not fit, and the store's error.
         fn set_cell_attr(
             &mut self,
             id: &TableId,
@@ -1743,12 +1426,9 @@ impl Document {
         if wanted.bottom > map.height() || wanted.right > map.width() {
             return refused("the span reaches past the table");
         }
-        let inside = |r: &CellRect, row: usize, col: usize| {
-            (r.top..r.bottom).contains(&row) && (r.left..r.right).contains(&col)
-        };
         for row in wanted.top..wanted.bottom {
             for col in wanted.left..wanted.right {
-                if !inside(&rect, row, col)
+                if !rect.contains(row, col)
                     && map.cell_at(row, col).is_some_and(|other| !other.phantom)
                 {
                     return refused("the span reaches over another cell");
@@ -1763,15 +1443,12 @@ impl Document {
             let mut make: Vec<(usize, Block)> = Vec::new();
             for row in rect.top..rect.bottom {
                 for col in rect.left..rect.right {
-                    if inside(&wanted, row, col) {
+                    if wanted.contains(row, col) {
                         continue;
                     }
                     let (pos, chain) = d.cell_place(&map, row, col);
-                    let mut block = d.cell_block(&chain, id, &map.rows()[row], &map.cols()[col]);
-                    if header {
-                        block = block.with_attr(HEADER_ATTR, true);
-                    }
-                    make.push((pos, block));
+                    let (row_id, col_id) = (&map.rows()[row], &map.cols()[col]);
+                    make.push((pos, d.cell_block(&chain, id, row_id, col_id, header)));
                 }
             }
             drop(map);
@@ -1951,8 +1628,7 @@ impl Document {
                     .and_then(|c| c.blocks.first().copied())
                     .unwrap_or(index)
             {
-                block.attrs.remove(ROWSPAN_ATTR);
-                block.attrs.remove(COLSPAN_ATTR);
+                block.set_spans(1, 1);
             }
             self.set_block_type(index, block)?;
         }

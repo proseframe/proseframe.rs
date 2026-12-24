@@ -8,8 +8,8 @@ use proseframe::store::yrs::YrsStore;
 use proseframe::store::{Scalar, StoreError};
 use yrs::updates::decoder::Decode;
 use yrs::{
-    Any, Array, ArrayPrelim, Doc, Map as _, MapPrelim, Out, ReadTxn, StateVector, Text, TextPrelim,
-    Transact, Update,
+    Any, Array, ArrayPrelim, Doc, Map as _, MapPrelim, MapRef, OffsetKind, Options, Out, ReadTxn,
+    StateVector, Text, TextPrelim, Transact, Transaction, TransactionMut, Update,
 };
 
 #[test]
@@ -122,7 +122,7 @@ fn an_update_that_retypes_the_text_as_an_array_is_refused() {
 #[test]
 #[ignore = "run by an_update_that_retypes_the_text_as_an_array_is_refused, in a child process"]
 fn retyped_text_body() {
-    let bytes = unhex(RETYPED_TEXT);
+    let bytes = crate::saves::unhex(RETYPED_TEXT);
     assert!(matches!(
         YrsStore::load(&bytes),
         Err(StoreError::InvalidData(_))
@@ -209,9 +209,9 @@ fn an_update_whose_items_do_not_fit_their_types_is_refused() {
 #[test]
 fn an_update_naming_a_client_wider_than_53_bits_is_refused() {
     let wide = "808080808080808010";
-    let gc_block = unhex(&["0101", wide, "00", "0001", "00"]);
-    let deleted = unhex(&["00", "01", wide, "01", "00", "01"]);
-    let narrow = unhex(&["0101", "05", "00", "0001", "00"]);
+    let gc_block = crate::saves::unhex(&["0101", wide, "00", "0001", "00"]);
+    let deleted = crate::saves::unhex(&["00", "01", wide, "01", "00", "01"]);
+    let narrow = crate::saves::unhex(&["0101", "05", "00", "0001", "00"]);
     assert!(
         YrsStore::load(&narrow).is_ok(),
         "the same block of client 5"
@@ -222,14 +222,6 @@ fn an_update_naming_a_client_wider_than_53_bits_is_refused() {
             Err(StoreError::InvalidData(_))
         ));
     }
-}
-
-fn unhex(parts: &[&str]) -> Vec<u8> {
-    let s: String = parts.concat();
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-        .collect()
 }
 
 const RETYPED_TEXT: &[&str] = &[
@@ -285,14 +277,10 @@ fn a_nested_text_in_a_marker_costs_spans_only_its_own_key() {
 
 #[test]
 fn a_document_nested_deeper_than_a_store_writes_one_is_refused() {
-    let mut store = YrsStore::new();
-    let l = layout(&mut store);
-    let mut at = l.objects.clone();
-    while let Ok(next) = store.put_object(&at, "in", proseframe::adapter::store::Kind::Map) {
-        at = next;
-    }
-    let loaded = YrsStore::load(&store.save().unwrap()).unwrap();
-    assert!(loaded.hydrate(&l.objects).is_ok());
+    crate::saves::the_deepest_object_a_store_writes_survives_a_save_and_a_load(
+        Box::new(YrsStore::new()),
+        |bytes| Box::new(YrsStore::load(bytes).unwrap()),
+    );
 
     let doc = Doc::new();
     let root = doc.get_or_insert_map("root");
@@ -420,4 +408,104 @@ fn a_deleted_list_items_cursor_answers_where_it_was_among_a_peers_items() {
         Ok(2),
         "after the s, before the t"
     );
+}
+
+#[test]
+fn a_merge_that_replaces_the_sequence_logs_one_reset() {
+    use proseframe::adapter::store::{Kind, ObjectId, Patch, PatchAction};
+    let mut a = YrsStore::new();
+    layout(&mut a);
+    a.insert_text(1, "hello").unwrap();
+    a.commit();
+    let mut b = a.fork().unwrap();
+    b.delete_key(&ObjectId::root(), At::Key("content")).unwrap();
+    b.put_object(&ObjectId::root(), "content", Kind::Text)
+        .unwrap();
+    b.insert_text(0, "new").unwrap();
+    b.commit();
+    a.begin_log();
+    a.merge(b.as_mut()).unwrap();
+    a.insert_text(0, "x").unwrap();
+    assert_eq!(
+        a.take_patches(),
+        vec![Patch {
+            obj: ObjectId::root(),
+            path: Vec::new(),
+            action: PatchAction::Reset,
+        }]
+    );
+    assert_eq!(text(&a), "xnew");
+}
+
+#[test]
+fn a_key_a_peer_wrote_and_removed_within_one_merge_is_reported_removed() {
+    use proseframe::adapter::store::{Kind, ObjectId, PatchAction};
+    type Write = fn(&MapRef, &mut TransactionMut<'_>);
+    let scalar: Write = |map, txn| {
+        map.insert(txn, "k", 2);
+    };
+    let object: Write = |map, txn| {
+        map.insert(txn, "k", MapPrelim::from([("inner", 2)]));
+    };
+    for (what, write) in [("a scalar", scalar), ("an object", object)] {
+        for held_before in [true, false] {
+            for collects in [true, false] {
+                let case =
+                    format!("{what}, key held before {held_before}, peer collects {collects}");
+                let mut a = YrsStore::new();
+                let l = layout(&mut a);
+                a.insert_text(1, "hello").unwrap();
+                let list = a.put_object(&l.objects, "list", Kind::List).unwrap();
+                a.list_insert(&list, 0, Scalar::from("one")).unwrap();
+                let map = a.put_object(&l.objects, "map", Kind::Map).unwrap();
+                if held_before {
+                    a.put(&map, "k", Scalar::from("old")).unwrap();
+                    a.delete_key(&map, At::Key("k")).unwrap();
+                }
+                a.commit();
+
+                let peer = Doc::with_options(Options {
+                    skip_gc: !collects,
+                    offset_kind: OffsetKind::Utf16,
+                    ..Options::default()
+                });
+                let update = Update::decode_v1(&bare_update(&mut a)).unwrap();
+                peer.transact_mut().apply_update(update).unwrap();
+                let root = peer.get_or_insert_map("root");
+                let at = |txn: &Transaction<'_>| {
+                    let Some(Out::YMap(objects)) = root.get(txn, "objects") else {
+                        panic!("objects");
+                    };
+                    let (map, list) = (objects.get(txn, "map"), objects.get(txn, "list"));
+                    let (Some(Out::YMap(map)), Some(Out::YArray(list)), Some(Out::YText(text))) =
+                        (map, list, root.get(txn, "content"))
+                    else {
+                        panic!("what a wrote");
+                    };
+                    (map, list, text)
+                };
+                let (peer_map, peer_list, peer_text) = at(&peer.transact());
+                write(&peer_map, &mut peer.transact_mut());
+                peer_list.push_back(&mut peer.transact_mut(), "two");
+                let end = peer_text.len(&peer.transact());
+                peer_text.insert(&mut peer.transact_mut(), end, "!");
+                peer_map.remove(&mut peer.transact_mut(), "k");
+                peer_list.remove(&mut peer.transact_mut(), 1);
+                peer_text.remove_range(&mut peer.transact_mut(), end, 1);
+
+                a.begin_log();
+                a.merge(&mut YrsStore::load(&encode(&peer)).unwrap())
+                    .unwrap();
+                let removed: Vec<(ObjectId, String)> = a
+                    .take_patches()
+                    .into_iter()
+                    .map(|patch| match patch.action {
+                        PatchAction::DeleteMap { key } => (patch.obj, key),
+                        other => panic!("{case}: {other:?}"),
+                    })
+                    .collect();
+                assert_eq!(removed, [(map, "k".to_owned())], "{case}");
+            }
+        }
+    }
 }

@@ -1,112 +1,11 @@
 //! A document store on Yrs, the Rust port of Yjs: [`YrsStore`], behind
 //! the `yrs` feature (off by default).
-//!
-//! **The Yrs store is experimental.** We built it to prove Proseframe
-//! really works with a document store it was not shaped around, as the
-//! store socket ([`crate::store::Store`]) promises, but the core team
-//! doesn't actively develop it. Contributors are welcome to take it on.
-//! It passes the store conformance kit (`store::testing`) and
-//! the model, engine and view test suites run on it
-//! (`PROSEFRAME_STORE=yrs`).
-//!
-//! It keeps Proseframe's own document layout in Yrs (below); it does not
-//! read or write the `XmlFragment` documents y-prosemirror makes. What it
-//! costs next to Automerge: a save is several times larger (deleted
-//! content is kept for the history reads, and each mark is a format item
-//! holding a map); a merge that meets concurrent edits or marks walks
-//! the whole text once (Yrs's delta); typing costs a Yrs position lookup
-//! that walks the text from its start; and `abandon` puts back what the
-//! transaction deleted as copies under new ids (see Transactions). Yrs
-//! 0.28's text removal drops the marks of a block marker when text
-//! before it is deleted with a format in force, so the store deletes
-//! text by its items' ids instead.
-//!
-//! The rest of this header says how the store is built.
-//!
-//! # Layout in Yrs
-//!
-//! The socket's root map is a Yrs root map named `root`. Maps and lists
-//! under it are nested `Y.Map` / `Y.Array` types; the one sequence is a
-//! nested `Y.Text` (at `content` in a model's layout). A block marker is
-//! a `Y.Map` embedded in the text (one position, as in Yjs). Scalars are
-//! Yjs `Any` values, with the ones Yjs cannot carry faithfully (big
-//! `Int`, `Uint`, `Counter`, `Timestamp`) tagged (`convert`).
-//!
-//! # Ids
-//!
-//! A Yjs item id is `(client, clock)`, one clock per UTF-16 unit of text
-//! (and per format item). A character's id is the id of its first UTF-16
-//! unit, written `clock@client`; a marker's and every object's id is the
-//! id of the item that holds its type. The actor is the client id. Yrs
-//! keeps its items private, so ids are read the only public way that
-//! gives them per item: `diff_range` against an empty snapshot, which
-//! reports every visible item as "added" with its id.
-//!
-//! # Positions
-//!
-//! Yrs counts text in UTF-16 units (`OffsetKind::Utf16`; it has no code
-//! point mode). The adapter keeps a cache of the sequence (element id,
-//! character or marker, marks, UTF-16 widths; `seq`) and converts
-//! every position through it. The adapter's own writes update the cache
-//! in place: an insert learns its item's id from the transaction (the
-//! client's clock before it, or one Yrs position lookup when Yrs also
-//! wrote format items) and splices; a delete removes a range; a format
-//! sets one mark name over a range. A merge splices the cache from
-//! Yrs's events (`merge`); a load and an abandon that had something to
-//! put back read the whole cache again (one with nothing written since
-//! the last commit reads nothing).
-//! In test builds (`cfg(test)` or the `testing` feature),
-//! `set_cache_check` (or `YRS_CHECK_CACHE=1`) compares the cache with a
-//! full read after every write.
-//!
-//! List element ids are kept the same way, per list, built on first read
-//! and updated by the adapter's list writes.
-//!
-//! # Marks
-//!
-//! A mark is a Yjs format attribute whose value carries the mark's value
-//! (or a clearing) *and* the expansion of the call that set it. Yjs
-//! formatting has neither expansion nor a clearing distinct from absence,
-//! so text inserted is given its marks explicitly
-//! (`insert_with_attributes`) by the socket's neighbor rule, computed
-//! here from the cache, as the in-memory store computes it.
-//!
-//! # Transactions
-//!
-//! A Yrs `TransactionMut` borrows the document, so every socket call is
-//! its own Yrs transaction; the socket's transaction is the adapter's:
-//! a journal of inverse edits for `abandon` and a dirty flag for the
-//! version. Yjs cannot roll back: `abandon` applies the inverse edits as
-//! new Yjs ops, so restored content has **new ids**, and `abandon`
-//! answers each old id with its copy's ([`crate::store::Replaced`]); a
-//! replica sees the abandoned ops and then their undoing. A version is a
-//! 16-byte handle made at each commit that did something
-//! (`versions`), so an abandoned transaction does not move it even
-//! though Yjs saw ops; the snapshot it names (state vector plus the
-//! deletes made up to it) stays inside the store.
-//!
-//! # Field texts
-//!
-//! A field text ([`Store::text_object_create`]) is a `Y.Text` nested in a
-//! side object's `Y.Map`, as another Yjs client would keep a caption. Its
-//! characters' ids are read as the sequence's are, from `diff_range`
-//! against an empty snapshot (one walk of the field, which is short); its
-//! positions are code points, converted against its string, and a cursor
-//! resolves through Yjs's relative positions, refused unless it lands in
-//! the field's own branch. A merge describes each text object that
-//! changed on its own: the sequence as above, a field text from a diff of
-//! the field between the snapshots before and after the update.
-//!
-//! # History
-//!
-//! The document is made with `skip_gc`, so deleted items keep their
-//! content and a version (a snapshot) can be read back: the `history`
-//! capability is claimed.
 
 #![forbid(unsafe_code)]
 
 mod convert;
 mod diff;
+mod formats;
 mod merge;
 mod sealed;
 mod seq;
@@ -115,7 +14,7 @@ mod versions;
 
 use std::any::Any as StdAny;
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -123,7 +22,7 @@ use crate::store::socket::{PersistentStore, ReplicatedStore, Tier};
 use crate::store::{
     At, Capabilities, Cursor, Delivery, Element, ElementId, Entry, Expand, Kind, Map, MarkSet,
     ObjectId, Patch, PatchAction, PathKey, Receipt, Replaced, Result, Scalar, Segment, Side, Store,
-    StoreError, Value, Version,
+    StoreError, Version,
 };
 use yrs::block::{EmbedPrelim, ItemContent, Prelim};
 use yrs::branch::{Branch, BranchPtr};
@@ -139,7 +38,7 @@ use yrs::{
     Update,
 };
 
-use crate::store::common::{self, ElemKind, StoredMark};
+use crate::store::common::{self, ElemKind, Parent, PatchLog, StoredMark, Tree};
 use convert::{MarkVal, Marks, any_to_mark, any_to_scalar, id_str, mark_to_any, parse_id};
 use seq::{Elem, Seq};
 use versions::Versions;
@@ -152,10 +51,9 @@ const CONTENT: &str = "content";
 static CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Turn on (or off) the check that compares the incremental caches (the
-/// sequence and the list ids) with a full read after every write, and
+/// sequence and the parent index) with a full read after every write, and
 /// panics on the first difference. Slow: O(document) per write. Setting
-/// `YRS_CHECK_CACHE` in the environment turns it on too. Test builds
-/// only (`cfg(test)` or the `testing` feature).
+/// `YRS_CHECK_CACHE` in the environment turns it on too.
 #[cfg(any(test, feature = "testing"))]
 pub fn set_cache_check(on: bool) {
     CHECK.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -190,6 +88,10 @@ impl StoredMark for MarkVal {
     fn expand(&self) -> Expand {
         self.expand
     }
+
+    fn shown(&self) -> Option<&Scalar> {
+        self.value.as_ref()
+    }
 }
 
 fn attrs_exact(seq: &Seq, pos: usize, marks: &Marks) -> Attrs {
@@ -206,95 +108,18 @@ fn attrs_exact(seq: &Seq, pos: usize, marks: &Marks) -> Attrs {
     attrs
 }
 
-#[derive(Clone, Debug)]
-enum Saved {
-    Scalar(Scalar),
-    Map(ObjectId, Vec<(String, Saved)>),
-    List(ObjectId, Vec<(Option<ID>, Saved)>),
-    Text,
-    Field(ObjectId, Vec<(char, ID)>),
+#[derive(Clone, Copy)]
+enum Upto<'a> {
+    Now,
+    Everything,
+    At(&'a Snapshot),
 }
 
-#[derive(Clone, Debug)]
-enum SavedElem {
-    Char(char, Arc<Marks>, ID),
-    Block(ObjectId, Vec<(String, Saved)>, Arc<Marks>),
-}
-
-#[derive(Default)]
-struct Restored {
-    objects: HashMap<ObjectId, ObjectId>,
-    replaced: Vec<Replaced>,
-}
-
-impl Restored {
-    fn object(&mut self, old: &ObjectId, new: &ObjectId) {
-        self.objects.insert(old.clone(), new.clone());
-        self.replaced.push(Replaced::Object {
-            old: old.clone(),
-            new: new.clone(),
-        });
-    }
-
-    fn element(&mut self, old: ID, new: &ElementId) {
-        self.replaced.push(Replaced::Element {
-            old: ElementId::from(id_str(&old)),
-            new: new.clone(),
-        });
-    }
-
-    fn follow(&self, id: &ObjectId) -> ObjectId {
-        let mut cur = id.clone();
-        while let Some(next) = self.objects.get(&cur) {
-            cur = next.clone();
-        }
-        cur
-    }
-}
-
-#[derive(Clone, Debug)]
-enum Inverse {
-    Remove {
-        pos: usize,
-        len: usize,
-    },
-    Reinsert {
-        pos: usize,
-        elems: Vec<SavedElem>,
-    },
-    Reformat {
-        pos: usize,
-        name: String,
-        prev: Vec<Option<MarkVal>>,
-    },
-    RestoreKey {
-        obj: ObjectId,
-        key: String,
-        prev: Option<Saved>,
-    },
-    ListRemove {
-        obj: ObjectId,
-        index: usize,
-    },
-    ListReinsert {
-        obj: ObjectId,
-        index: usize,
-        item: Saved,
-        old: Option<ID>,
-    },
-    FieldSplice {
-        text: ObjectId,
-        at: usize,
-        inserted: usize,
-        removed: Vec<(char, ID)>,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Parent {
-    Map(ObjectId, String),
-    List(ObjectId),
-    Content,
+#[derive(Debug)]
+struct Begun {
+    state: Vec<u8>,
+    deleted: IdSet,
+    dirty: bool,
 }
 
 struct MarkerPrelim;
@@ -359,6 +184,14 @@ fn list_write_index(arr: &ArrayRef, len: usize, index: usize) -> Result<usize> {
     }
 }
 
+fn char_ids(base: ID, s: &str) -> impl Iterator<Item = (char, ID)> + '_ {
+    s.chars().scan(base.clock, move |clock, c| {
+        let id = ID::new(base.client, *clock);
+        *clock += c.len_utf16() as u32;
+        Some((c, id))
+    })
+}
+
 fn utf16_at(s: &str, at: usize) -> u32 {
     s.chars().take(at).map(|c| c.len_utf16() as u32).sum()
 }
@@ -374,6 +207,13 @@ fn code_points_at(s: &str, units: u32) -> usize {
     s.chars().count()
 }
 
+fn deletes_only(ids: &IdSet) -> Vec<u8> {
+    let mut encoder = EncoderV1::new();
+    encoder.write_var(0u32);
+    ids.encode(&mut encoder);
+    encoder.to_vec()
+}
+
 fn yerr(e: impl std::fmt::Display) -> StoreError {
     StoreError::Invariant(format!("yrs refused: {e}"))
 }
@@ -385,47 +225,27 @@ pub struct YrsStore {
     root: MapRef,
     seq: Option<TextRef>,
     cache: RefCell<Option<Seq>>,
-    lists: RefCell<HashMap<ObjectId, Vec<ID>>>,
     parents: HashMap<ObjectId, Parent>,
     versions: Versions,
     dirty: bool,
-    journal: Vec<Inverse>,
-    replaying: bool,
-    logging: bool,
-    reset: bool,
-    patches: Vec<Patch>,
-    #[cfg(test)]
-    last_merge: &'static str,
+    begun: Option<Begun>,
+    meant: Vec<formats::Meant>,
+    marks_cleared: BTreeSet<String>,
+    log: PatchLog,
 }
 
 impl YrsStore {
     fn list_delete(&mut self, obj: &ObjectId, index: usize) -> Result<()> {
         let arr = self.array_ref(obj)?;
-        let out = {
-            let txn = self.doc.transact();
-            arr.get(&txn, index as u32)
-        };
-        let Some(out) = out else {
+        let len = arr.len(&self.doc.transact()) as usize;
+        if index >= len {
             if arr.as_ref().is_deleted() {
                 return Ok(());
             }
             return Err(StoreError::InvalidIndex(index));
-        };
-        let item = self.save_out(&out);
-        let old = if self.replaying {
-            None
-        } else {
-            self.with_list_ids(obj, &arr, |ids| ids.get(index).copied())
-        };
-        let len = arr.len(&self.doc.transact()) as usize;
+        }
         self.write(|txn| arr.remove(txn, index as u32));
-        self.list_deleted(obj, &arr, len, index);
-        self.touch(Inverse::ListReinsert {
-            obj: obj.clone(),
-            index,
-            item,
-            old,
-        });
+        self.dirty = true;
         self.emit(obj, PatchAction::DeleteSeq { index, len: 1 });
         Ok(())
     }
@@ -454,15 +274,6 @@ impl YrsStore {
     /// Yjs v1 update from the empty state, as another Yjs writer makes
     /// one.
     ///
-    /// Bytes from outside are checked before Yrs reads them, and
-    /// `InvalidData` answers bytes that are not such a document: a save
-    /// whose checksum does not match (damaged since it was written),
-    /// bytes that do not decode, an update whose items do not fit the
-    /// types they sit in, or a text holding a string embedded as an
-    /// object, which reads the same as typed text. An embed of any other
-    /// kind in the text (what other Yjs editors write for an image) reads
-    /// as one U+FFFC character.
-    ///
     /// # Errors
     ///
     /// [`StoreError::InvalidData`] for bytes that are not such a document.
@@ -480,10 +291,12 @@ impl YrsStore {
     fn from_update(bytes: &[u8], client: u64, versions: Option<Versions>) -> Result<YrsStore> {
         let doc = make_doc(client);
         {
-            let update = Update::decode_v1(bytes)
-                .map_err(|e| StoreError::InvalidData(format!("not a Yjs update: {e}")))?;
-            let mut txn = doc.transact_mut();
-            txn.apply_update(update)
+            let update = update::decode(bytes)?;
+            let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                doc.transact_mut().apply_update(update)
+            }));
+            applied
+                .map_err(|_| StoreError::InvalidData("an update Yrs panicked applying".into()))?
                 .map_err(|e| StoreError::InvalidData(format!("Yrs refused the update: {e}")))?;
         }
         Ok(YrsStore::from_doc(doc, versions))
@@ -517,17 +330,13 @@ impl YrsStore {
             root,
             seq: None,
             cache: RefCell::new(None),
-            lists: RefCell::new(HashMap::new()),
             parents: HashMap::new(),
             versions,
             dirty: false,
-            journal: Vec::new(),
-            replaying: false,
-            logging: false,
-            reset: false,
-            patches: Vec::new(),
-            #[cfg(test)]
-            last_merge: "",
+            begun: None,
+            meant: Vec::new(),
+            marks_cleared: BTreeSet::new(),
+            log: PatchLog::default(),
         };
         store.refresh_seq();
         store.rebuild_parents();
@@ -535,10 +344,44 @@ impl YrsStore {
     }
 
     fn write<R>(&mut self, f: impl FnOnce(&mut TransactionMut) -> R) -> R {
+        if self.begun.is_none() {
+            self.begun = Some(Begun {
+                state: self.full_update(),
+                deleted: IdSet::new(),
+                dirty: self.dirty,
+            });
+        }
+        self.apply(f)
+    }
+
+    fn apply<R>(&mut self, f: impl FnOnce(&mut TransactionMut) -> R) -> R {
         let mut txn = self.doc.transact_mut();
         let out = f(&mut txn);
-        self.versions.note_deletes(txn.delete_set());
+        let deleted = txn.delete_set();
+        self.versions.note_deletes(deleted);
+        if let Some(begun) = &mut self.begun
+            && !deleted.is_empty()
+        {
+            begun.deleted.merge_with(deleted.clone());
+        }
         out
+    }
+
+    fn reload_at(&mut self, begun: Begun) {
+        self.versions.forget_deletes(&begun.deleted);
+        let doc = make_doc(self.client().get());
+        {
+            let update = Update::decode_v1(&begun.state).expect("an update this store encoded");
+            doc.transact_mut()
+                .apply_update(update)
+                .expect("the store's own state at the transaction's start");
+        }
+        self.root = doc.get_or_insert_map(ROOT_NAME);
+        self.doc = doc;
+        self.refresh_seq();
+        self.parents.clear();
+        self.rebuild_parents();
+        self.dirty = begun.dirty;
     }
 
     fn client(&self) -> ClientID {
@@ -571,7 +414,6 @@ impl YrsStore {
 
     fn invalidate(&self) {
         *self.cache.borrow_mut() = None;
-        self.lists.borrow_mut().clear();
     }
 
     fn seq_cache(&self) -> Ref<'_, Seq> {
@@ -634,32 +476,44 @@ impl YrsStore {
         let all = self.doc.transact().snapshot().delete_set;
         let noted = self.versions.deleted();
         assert!(
-            merge::covers(&all, noted) && merge::covers(noted, &all),
+            all.diff(noted).is_empty() && noted.diff(&all).is_empty(),
             "yrs delete set out of step after {after}"
         );
-        let kept: Vec<ObjectId> = self.lists.borrow().keys().cloned().collect();
-        for obj in kept {
-            if let Ok(arr) = self.array_ref(&obj)
-                && !arr.as_ref().is_deleted()
-            {
-                self.check_list(&obj, &arr, after);
-            }
-        }
     }
 
     fn build_seq(&self) -> Seq {
-        let Some(text) = &self.seq else {
-            return Seq::default();
+        match &self.seq {
+            Some(text) => Seq::from_elems(self.text_elems(text, Upto::Now)),
+            None => Seq::default(),
+        }
+    }
+
+    fn all_ids(&self) -> Vec<ID> {
+        match &self.seq {
+            Some(text) => self
+                .text_elems(text, Upto::Everything)
+                .iter()
+                .map(|e| e.id)
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    fn text_elems(&self, text: &TextRef, upto: Upto<'_>) -> Vec<Elem> {
+        let snapshot = match upto {
+            Upto::Now => self.snapshot_now(),
+            Upto::Everything => convert::everything(self.doc.transact().state_vector()),
+            Upto::At(snapshot) => snapshot.clone(),
         };
-        let mut txn = self.doc.transact_mut();
-        let now = txn.snapshot();
-        let diffs = text.diff_range(
-            &mut txn,
-            Some(&now),
-            Some(&Snapshot::default()),
-            YChange::identity,
-        );
-        drop(txn);
+        let diffs = {
+            let mut txn = self.doc.transact_mut();
+            text.diff_range(
+                &mut txn,
+                Some(&snapshot),
+                Some(&Snapshot::default()),
+                YChange::identity,
+            )
+        };
         let mut elems = Vec::new();
         let mut at = 0u32;
         for d in diffs {
@@ -672,81 +526,35 @@ impl YrsStore {
                     })
                     .unwrap_or_default(),
             );
-            match (&d.insert, d.ychange.as_ref()) {
+            let elem = |id, kind| Elem {
+                id,
+                kind,
+                marks: Arc::clone(&marks),
+            };
+            match (&d.insert, d.ychange) {
                 (Out::Any(Any::String(s)), Some(change)) => {
-                    let base = change.id;
-                    let mut off = 0u32;
-                    for c in s.chars() {
-                        elems.push(Elem {
-                            id: ID::new(base.client, base.clock + off),
-                            kind: ElemKind::Char(c),
-                            marks: Arc::clone(&marks),
-                        });
-                        off += c.len_utf16() as u32;
-                    }
-                    at += off;
+                    elems.extend(char_ids(change.id, s).map(|(c, id)| elem(id, ElemKind::Char(c))));
+                    at += s.encode_utf16().count() as u32;
                 }
                 (Out::YMap(m), _) => {
                     if let BranchID::Nested(id) = m.as_ref().id() {
-                        elems.push(Elem {
-                            id,
-                            kind: ElemKind::Block(ObjectId::from(id_str(&id))),
-                            marks,
-                        });
+                        elems.push(elem(id, ElemKind::Block(ObjectId::from(id_str(&id)))));
                     }
                     at += 1;
                 }
-                _ => {
+                _ if matches!(upto, Upto::Now) => {
                     let id = text
                         .sticky_index(&self.doc.transact(), at, Assoc::After)
                         .and_then(|s| s.id().copied());
                     if let Some(id) = id {
-                        elems.push(Elem {
-                            id,
-                            kind: ElemKind::Char(OBJECT_REPLACEMENT),
-                            marks,
-                        });
+                        elems.push(elem(id, ElemKind::Char(OBJECT_REPLACEMENT)));
                     }
                     at += 1;
-                }
-            }
-        }
-        Seq::from_elems(elems)
-    }
-
-    fn all_ids(&self) -> Vec<ID> {
-        let Some(text) = &self.seq else {
-            return Vec::new();
-        };
-        let mut txn = self.doc.transact_mut();
-        let all = convert::everything(txn.state_vector());
-        let diffs = text.diff_range(
-            &mut txn,
-            Some(&all),
-            Some(&Snapshot::default()),
-            YChange::identity,
-        );
-        drop(txn);
-        let mut out = Vec::new();
-        for d in diffs {
-            match (&d.insert, d.ychange.as_ref()) {
-                (Out::Any(Any::String(s)), Some(change)) => {
-                    let base = change.id;
-                    let mut off = 0u32;
-                    for c in s.chars() {
-                        out.push(ID::new(base.client, base.clock + off));
-                        off += c.len_utf16() as u32;
-                    }
-                }
-                (Out::YMap(m), _) => {
-                    if let BranchID::Nested(id) = m.as_ref().id() {
-                        out.push(id);
-                    }
                 }
                 _ => {}
             }
         }
-        out
+        elems
     }
 
     fn branch_of(&self, obj: &ObjectId) -> Option<BranchPtr> {
@@ -789,61 +597,19 @@ impl YrsStore {
         ))
     }
 
-    fn touch(&mut self, inverse: Inverse) {
-        self.dirty = true;
-        if !self.replaying {
-            self.journal.push(inverse);
-        }
-    }
-
     fn emit(&mut self, obj: &ObjectId, action: PatchAction) {
-        if self.logging && !self.replaying && !self.reset {
+        if self.log.wants() {
             let patch = common::patch_at(self, obj, action);
-            self.patches.push(patch);
-        }
-    }
-
-    fn save_out(&self, out: &Out) -> Saved {
-        match out {
-            Out::YMap(m) => {
-                let txn = self.doc.transact();
-                let entries: Vec<(String, Out)> =
-                    m.iter(&txn).map(|(k, v)| (k.to_owned(), v)).collect();
-                drop(txn);
-                Saved::Map(
-                    obj_id_of(m.as_ref()),
-                    entries
-                        .iter()
-                        .map(|(k, v)| (k.clone(), self.save_out(v)))
-                        .collect(),
-                )
-            }
-            Out::YArray(a) => {
-                let txn = self.doc.transact();
-                let items: Vec<Out> = a.iter(&txn).collect();
-                drop(txn);
-                let id = obj_id_of(a.as_ref());
-                let ids = self.with_list_ids(&id, a, <[ID]>::to_vec);
-                Saved::List(
-                    id,
-                    items
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| (ids.get(i).copied(), self.save_out(v)))
-                        .collect(),
-                )
-            }
-            Out::YText(t) if !self.is_seq(t) => {
-                Saved::Field(obj_id_of(t.as_ref()), self.field_elems(t))
-            }
-            Out::YText(_) => Saved::Text,
-            Out::Any(a) => Saved::Scalar(any_to_scalar(a)),
-            other => Saved::Scalar(Scalar::Str(format!("{other:?}"))),
+            self.log.push(patch);
         }
     }
 
     fn is_seq(&self, t: &TextRef) -> bool {
         self.seq_id().as_ref() == Some(&obj_id_of(t.as_ref()))
+    }
+
+    fn was_seq(&self, out: Option<&Out>) -> bool {
+        matches!(out, Some(Out::YText(t)) if self.is_seq(t))
     }
 
     fn field_ref(&self, text: &ObjectId) -> Result<TextRef> {
@@ -862,26 +628,19 @@ impl YrsStore {
     }
 
     fn field_elems(&self, t: &TextRef) -> Vec<(char, ID)> {
-        let now = self.snapshot_now();
-        let mut txn = self.doc.transact_mut();
-        let diffs = t.diff_range(
-            &mut txn,
-            Some(&now),
-            Some(&Snapshot::default()),
-            YChange::identity,
-        );
-        drop(txn);
-        let mut out = Vec::new();
-        for d in diffs {
-            if let (Out::Any(Any::String(s)), Some(change)) = (&d.insert, d.ychange.as_ref()) {
-                let mut off = 0u32;
-                for c in s.chars() {
-                    out.push((c, ID::new(change.id.client, change.id.clock + off)));
-                    off += c.len_utf16() as u32;
-                }
-            }
-        }
-        out
+        self.text_elems(t, Upto::Now)
+            .into_iter()
+            .filter_map(|e| match e.kind {
+                ElemKind::Char(c) => Some((c, e.id)),
+                ElemKind::Block(_) => None,
+            })
+            .collect()
+    }
+
+    fn offset_of(&self, id: ID, branch: &Branch) -> Option<u32> {
+        let txn = self.doc.transact();
+        let off = StickyIndex::from_id(id, Assoc::After).get_offset(&txn)?;
+        (off.branch.id() == branch.id()).then_some(off.index)
     }
 
     fn raw_field_splice(
@@ -913,32 +672,12 @@ impl YrsStore {
         }
         let n = insert.chars().count();
         Ok(match base {
-            Some(base) => {
-                let mut clock = base.clock;
-                insert
-                    .chars()
-                    .map(|c| {
-                        let id = ID::new(client, clock);
-                        clock += c.len_utf16() as u32;
-                        id
-                    })
-                    .collect()
-            }
+            Some(base) => char_ids(base, insert).map(|(_, id)| id).collect(),
             None => self.field_elems(t)[at..at + n]
                 .iter()
                 .map(|(_, id)| *id)
                 .collect(),
         })
-    }
-
-    fn saved_marker(&self, id: &ObjectId) -> Vec<(String, Saved)> {
-        match self.map_ref(id) {
-            Ok(m) => match self.save_out(&Out::YMap(m)) {
-                Saved::Map(_, entries) => entries,
-                _ => Vec::new(),
-            },
-            Err(_) => Vec::new(),
-        }
     }
 
     fn rebuild_parents(&mut self) {
@@ -1024,17 +763,11 @@ impl YrsStore {
             )));
         };
         let marks = Arc::new(marks.clone());
-        let mut clock = base.clock;
-        let elems = text
-            .chars()
-            .map(|c| {
-                let e = Elem {
-                    id: ID::new(client, clock),
-                    kind: ElemKind::Char(c),
-                    marks: Arc::clone(&marks),
-                };
-                clock += c.len_utf16() as u32;
-                e
+        let elems = char_ids(base, text)
+            .map(|(c, id)| Elem {
+                id,
+                kind: ElemKind::Char(c),
+                marks: Arc::clone(&marks),
             })
             .collect();
         self.seq_mut().insert(pos, elems);
@@ -1092,10 +825,7 @@ impl YrsStore {
             }
             ids
         };
-        let mut encoder = EncoderV1::new();
-        encoder.write_var(0u32);
-        ids.encode(&mut encoder);
-        let update = Update::decode_v1(&encoder.to_vec()).map_err(yerr)?;
+        let update = Update::decode_v1(&deletes_only(&ids)).map_err(yerr)?;
         let missed = self.write(|txn| {
             txn.apply_update(update)
                 .map(|()| ids.diff(txn.delete_set()))
@@ -1131,208 +861,20 @@ impl YrsStore {
         Ok(())
     }
 
-    fn restore_saved(
-        &mut self,
-        obj: &ObjectId,
-        key: &str,
-        saved: &Saved,
-        redirect: &mut Restored,
-    ) -> Result<()> {
-        match saved {
-            Saved::Scalar(s) => {
-                self.put_any(obj, key, s.clone())?;
-                Ok(())
-            }
-            Saved::Text => {
-                if obj.is_root() && self.seq.is_none() {
-                    self.put_object(obj, key, Kind::Text)?;
-                }
-                Ok(())
-            }
-            Saved::Field(old, chars) => {
-                let new = self.text_object_create(obj, key)?;
-                redirect.object(old, &new);
-                let text: String = chars.iter().map(|(c, _)| c).collect();
-                let t = self.field_ref(&new)?;
-                let fresh = self.raw_field_splice(&t, 0, 0, &text)?;
-                for ((_, old), new) in chars.iter().zip(fresh) {
-                    redirect.element(*old, &ElementId::from(id_str(&new)));
-                }
-                Ok(())
-            }
-            Saved::Map(old, entries) => {
-                let new = self.put_object(obj, key, Kind::Map)?;
-                redirect.object(old, &new);
-                for (k, v) in entries {
-                    self.restore_saved(&new, k, v, redirect)?;
-                }
-                Ok(())
-            }
-            Saved::List(old, items) => {
-                let new = self.put_object(obj, key, Kind::List)?;
-                redirect.object(old, &new);
-                for (i, (id, item)) in items.iter().enumerate() {
-                    self.restore_item(&new, i, item, *id, redirect)?;
-                }
-                Ok(())
-            }
-        }
-    }
-
-    fn restore_item(
-        &mut self,
-        list: &ObjectId,
-        index: usize,
-        saved: &Saved,
-        old: Option<ID>,
-        redirect: &mut Restored,
-    ) -> Result<()> {
-        match saved {
-            Saved::Scalar(s) => {
-                let new = self.list_insert(list, index, s.clone())?;
-                if let Some(old) = old {
-                    redirect.element(old, &new);
-                }
-                Ok(())
-            }
-            Saved::Map(old, entries) => {
-                let new = self.list_insert_object(list, index, Kind::Map)?;
-                redirect.object(old, &new);
-                for (k, v) in entries {
-                    self.restore_saved(&new, k, v, redirect)?;
-                }
-                Ok(())
-            }
-            Saved::List(old, items) => {
-                let new = self.list_insert_object(list, index, Kind::List)?;
-                redirect.object(old, &new);
-                for (i, (id, item)) in items.iter().enumerate() {
-                    self.restore_item(&new, i, item, *id, redirect)?;
-                }
-                Ok(())
-            }
-            Saved::Text | Saved::Field(..) => Ok(()),
-        }
-    }
-
-    fn apply_inverse(&mut self, inverse: Inverse, redirect: &mut Restored) -> Result<()> {
-        match inverse {
-            Inverse::Remove { pos, len } => {
-                self.raw_delete(pos, len)?;
-                Ok(())
-            }
-            Inverse::Reinsert { pos, elems } => {
-                let mut p = pos;
-                let mut k = 0;
-                while k < elems.len() {
-                    match &elems[k] {
-                        SavedElem::Char(_, marks, _) => {
-                            let mut run = String::new();
-                            let mut olds = Vec::new();
-                            while let Some(SavedElem::Char(c, m, old)) = elems.get(k) {
-                                if m != marks {
-                                    break;
-                                }
-                                run.push(*c);
-                                olds.push(*old);
-                                k += 1;
-                            }
-                            let n = run.chars().count();
-                            let base = self.raw_insert(p, &run, marks)?;
-                            let mut clock = base.clock;
-                            for (c, old) in run.chars().zip(olds) {
-                                let new = ElementId::from(id_str(&ID::new(base.client, clock)));
-                                redirect.element(old, &new);
-                                clock += c.len_utf16() as u32;
-                            }
-                            p += n;
-                        }
-                        SavedElem::Block(old, entries, marks) => {
-                            let new = self.raw_insert_marker(p, marks)?;
-                            redirect.object(old, &new);
-                            for (key, v) in entries {
-                                self.restore_saved(&new, key, v, redirect)?;
-                            }
-                            p += 1;
-                            k += 1;
-                        }
-                    }
-                }
-                Ok(())
-            }
-            Inverse::Reformat { pos, name, prev } => {
-                let mut s = 0;
-                while s < prev.len() {
-                    let mut e = s + 1;
-                    while e < prev.len() && prev[e] == prev[s] {
-                        e += 1;
-                    }
-                    self.raw_format(pos + s..pos + e, &name, prev[s].as_ref())?;
-                    s = e;
-                }
-                Ok(())
-            }
-            Inverse::RestoreKey { obj, key, prev } => {
-                let obj = redirect.follow(&obj);
-                match prev {
-                    None => {
-                        self.delete_key(&obj, At::Key(&key))?;
-                        Ok(())
-                    }
-                    Some(saved) => self.restore_saved(&obj, &key, &saved, redirect),
-                }
-            }
-            Inverse::ListRemove { obj, index } => {
-                let obj = redirect.follow(&obj);
-                self.list_delete(&obj, index)?;
-                Ok(())
-            }
-            Inverse::ListReinsert {
-                obj,
-                index,
-                item,
-                old,
-            } => {
-                let obj = redirect.follow(&obj);
-                self.restore_item(&obj, index, &item, old, redirect)
-            }
-            Inverse::FieldSplice {
-                text,
-                at,
-                inserted,
-                removed,
-            } => {
-                let text = redirect.follow(&text);
-                let t = self.field_ref(&text)?;
-                let back: String = removed.iter().map(|(c, _)| c).collect();
-                let fresh = self.raw_field_splice(&t, at, inserted, &back)?;
-                for ((_, old), new) in removed.iter().zip(fresh) {
-                    redirect.element(*old, &ElementId::from(id_str(&new)));
-                }
-                Ok(())
-            }
-        }
-    }
-
     fn put_any(&mut self, obj: &ObjectId, key: &str, value: Scalar) -> Result<()> {
         let map = self.map_ref(obj)?;
         let prev = {
             let txn = self.doc.transact();
             map.get(&txn, key)
         };
-        let prev = prev.map(|o| self.save_out(&o));
         let any = convert::scalar_to_any(&value);
         self.write(|txn| {
             map.insert(txn, key, any);
         });
-        if obj.is_root() && matches!(prev, Some(Saved::Text)) {
+        if self.was_seq(prev.as_ref()) {
             self.refresh_seq();
         }
-        self.touch(Inverse::RestoreKey {
-            obj: obj.clone(),
-            key: key.to_owned(),
-            prev,
-        });
+        self.dirty = true;
         self.emit(
             obj,
             PatchAction::PutMap {
@@ -1341,19 +883,6 @@ impl YrsStore {
             },
         );
         Ok(())
-    }
-
-    fn hydrate_out(&self, out: &Out) -> Result<Value> {
-        match out {
-            Out::Any(a) => Ok(Value::Scalar(any_to_scalar(a))),
-            Out::YMap(m) => self.hydrate(&obj_id_of(m.as_ref())),
-            Out::YArray(a) => self.hydrate(&obj_id_of(a.as_ref())),
-            Out::YText(t) if !self.is_seq(t) => Ok(Value::Text(t.get_string(&self.doc.transact()))),
-            Out::YText(_) => Err(StoreError::Unsupported(
-                "hydrating the text sequence; read it with spans()",
-            )),
-            other => Ok(Value::Scalar(Scalar::Str(format!("{other:?}")))),
-        }
     }
 
     fn read_list_ids(&self, arr: &ArrayRef) -> Vec<ID> {
@@ -1378,68 +907,11 @@ impl YrsStore {
             .collect()
     }
 
-    fn with_list_ids<R>(&self, obj: &ObjectId, arr: &ArrayRef, f: impl FnOnce(&[ID]) -> R) -> R {
-        let len = arr.len(&self.doc.transact()) as usize;
-        let kept = self
-            .lists
-            .borrow()
-            .get(obj)
-            .is_some_and(|ids| ids.len() == len);
-        if !kept {
-            let ids = self.read_list_ids(arr);
-            self.lists.borrow_mut().insert(obj.clone(), ids);
-        }
-        let lists = self.lists.borrow();
-        f(&lists[obj])
-    }
-
-    fn list_inserted(&mut self, obj: &ObjectId, arr: &ArrayRef, len: usize, index: usize, id: ID) {
-        let lists = self.lists.get_mut();
-        match lists.get_mut(obj) {
-            _ if arr.as_ref().is_deleted() => {
-                lists.remove(obj);
-            }
-            Some(ids) if ids.len() == len => ids.insert(index, id),
-            _ => {
-                lists.remove(obj);
-            }
-        }
-        self.check_list(obj, arr, "a list insert");
-    }
-
-    fn list_deleted(&mut self, obj: &ObjectId, arr: &ArrayRef, len: usize, index: usize) {
-        let lists = self.lists.get_mut();
-        match lists.get_mut(obj) {
-            Some(ids) if ids.len() == len && index < len => {
-                ids.remove(index);
-            }
-            _ => {
-                lists.remove(obj);
-            }
-        }
-        self.check_list(obj, arr, "a list delete");
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    fn check_list(&self, obj: &ObjectId, arr: &ArrayRef, after: &str) {
-        if !check_on() {
-            return;
-        }
-        let Some(kept) = self.lists.borrow().get(obj).cloned() else {
-            return;
-        };
-        let read = self.read_list_ids(arr);
-        assert_eq!(kept, read, "yrs list ids out of step after {after}");
-    }
-
     #[cfg(not(any(test, feature = "testing")))]
     fn check_seq(&self, _after: &str) {}
 
     #[cfg(not(any(test, feature = "testing")))]
     fn check_indexes(&self, _after: &str) {}
-
-    #[cfg(not(any(test, feature = "testing")))]
-    fn check_list(&self, _obj: &ObjectId, _arr: &ArrayRef, _after: &str) {}
 
     fn view_of(&self, version: &Version) -> Result<versions::VersionView> {
         self.versions.view(version).ok_or(StoreError::Unsupported(
@@ -1475,6 +947,31 @@ impl YrsStore {
     }
 }
 
+impl Tree for YrsStore {
+    fn parent(&self, obj: &ObjectId) -> Option<&Parent> {
+        if self.branch_of(obj)?.is_deleted() {
+            return None;
+        }
+        self.parents.get(obj)
+    }
+
+    fn list_index(&self, list: &ObjectId, obj: &ObjectId) -> Option<usize> {
+        let id = parse_id(obj.as_str())?;
+        let arr = self.array_ref(list).ok()?;
+        self.read_list_ids(&arr).iter().position(|e| *e == id)
+    }
+
+    fn marker_index(&self, marker: &ObjectId) -> Option<(ObjectId, usize)> {
+        let id = parse_id(marker.as_str())?;
+        let index = self.seq_cache().position_of(&id)?;
+        Some((self.seq_id()?, index))
+    }
+
+    fn objects(&self) -> usize {
+        self.parents.len()
+    }
+}
+
 impl Store for YrsStore {
     fn len(&self) -> usize {
         self.seq_cache().len()
@@ -1482,7 +979,7 @@ impl Store for YrsStore {
 
     fn element_at(&self, pos: usize) -> Option<(Element, ElementId)> {
         let seq = self.seq_cache();
-        seq.get(pos).map(|e| (e.element(), e.element_id()))
+        seq.get(pos).map(|e| (e.kind.element(), e.element_id()))
     }
 
     fn element_ids(&self, range: Range<usize>) -> Vec<ElementId> {
@@ -1495,33 +992,24 @@ impl Store for YrsStore {
     fn insert_text(&mut self, pos: usize, text: &str) -> Result<Vec<ElementId>> {
         let marks = {
             let seq = self.seq_cache();
-            if pos > seq.len() {
-                return Err(StoreError::InvalidPosition(pos));
-            }
+            common::check_position(pos, seq.len())?;
             if text.is_empty() {
                 return Ok(Vec::new());
             }
             inherited_at(&seq, pos)
         };
-        let n = text.chars().count();
         let base = self.raw_insert(pos, text, &marks)?;
-        let mut clock = base.clock;
-        let ids = text
-            .chars()
-            .map(|c| {
-                let id = ElementId::from(id_str(&ID::new(base.client, clock)));
-                clock += c.len_utf16() as u32;
-                id
-            })
+        let ids = char_ids(base, text)
+            .map(|(_, id)| ElementId::from(id_str(&id)))
             .collect();
-        self.touch(Inverse::Remove { pos, len: n });
+        self.dirty = true;
         if let Some(seq_id) = self.seq_id() {
             self.emit(
                 &seq_id,
                 PatchAction::SpliceText {
                     index: pos,
                     text: text.to_owned(),
-                    marks: convert::visible(&marks),
+                    marks: common::visible(&marks),
                 },
             );
         }
@@ -1529,29 +1017,12 @@ impl Store for YrsStore {
     }
 
     fn delete(&mut self, pos: usize, len: usize) -> Result<()> {
-        if pos.checked_add(len).is_none_or(|end| end > self.len()) {
-            return Err(StoreError::InvalidRange(pos..pos.saturating_add(len)));
-        }
+        common::check_span(pos, len, self.len())?;
         if len == 0 {
             return Ok(());
         }
-        let saved = if self.replaying {
-            Vec::new()
-        } else {
-            let removed: Vec<Elem> = self.seq_cache().range(pos..pos + len).cloned().collect();
-            removed
-                .into_iter()
-                .map(|e| match e.kind {
-                    ElemKind::Char(c) => SavedElem::Char(c, e.marks, e.id),
-                    ElemKind::Block(id) => {
-                        let entries = self.saved_marker(&id);
-                        SavedElem::Block(id, entries, e.marks)
-                    }
-                })
-                .collect()
-        };
         self.raw_delete(pos, len)?;
-        self.touch(Inverse::Reinsert { pos, elems: saved });
+        self.dirty = true;
         if let Some(seq_id) = self.seq_id() {
             self.emit(&seq_id, PatchAction::DeleteSeq { index: pos, len });
         }
@@ -1565,14 +1036,12 @@ impl Store for YrsStore {
     ) -> Result<(ObjectId, Vec<(String, ObjectId)>)> {
         let marks = {
             let seq = self.seq_cache();
-            if pos > seq.len() {
-                return Err(StoreError::InvalidPosition(pos));
-            }
+            common::check_position(pos, seq.len())?;
             inherited_at(&seq, pos)
         };
         crate::store::read::check_marker_depth(map)?;
         let marker = self.raw_insert_marker(pos, &marks)?;
-        self.touch(Inverse::Remove { pos, len: 1 });
+        self.dirty = true;
         if let Some(seq_id) = self.seq_id() {
             self.emit(
                 &seq_id,
@@ -1591,7 +1060,7 @@ impl Store for YrsStore {
 
     fn spans(&self) -> Vec<Segment> {
         let seq = self.seq_cache();
-        let elems = seq.iter().map(|e| (&e.kind, convert::visible(&e.marks)));
+        let elems = seq.iter().map(|e| (&e.kind, common::visible(&e.marks)));
         common::spans(self, elems)
     }
 
@@ -1602,9 +1071,7 @@ impl Store for YrsStore {
         value: Option<Scalar>,
         expand: Expand,
     ) -> Result<()> {
-        if range.start > range.end || range.end > self.len() {
-            return Err(StoreError::InvalidRange(range));
-        }
+        common::check_range(&range, self.len())?;
         if range.is_empty() {
             return Ok(());
         }
@@ -1612,17 +1079,8 @@ impl Store for YrsStore {
             value: value.clone(),
             expand,
         };
-        let prev = self
-            .seq_cache()
-            .range(range.clone())
-            .map(|e| e.marks.get(name).cloned())
-            .collect();
         self.raw_format(range.clone(), name, Some(&mv))?;
-        self.touch(Inverse::Reformat {
-            pos: range.start,
-            name: name.to_owned(),
-            prev,
-        });
+        self.dirty = true;
         if let Some(seq_id) = self.seq_id() {
             self.emit(
                 &seq_id,
@@ -1637,7 +1095,7 @@ impl Store for YrsStore {
     fn marks_at(&self, pos: usize) -> MarkSet {
         self.seq_cache()
             .get(pos)
-            .map(|e| convert::visible(&e.marks))
+            .map(|e| common::visible(&e.marks))
             .unwrap_or_default()
     }
 
@@ -1647,47 +1105,7 @@ impl Store for YrsStore {
     }
 
     fn path_of(&self, obj: &ObjectId) -> Option<Vec<(ObjectId, PathKey)>> {
-        if obj.is_root() {
-            return Some(Vec::new());
-        }
-        let mut chain = Vec::new();
-        let mut cur = obj.clone();
-        loop {
-            if chain.len() > self.parents.len() {
-                return None;
-            }
-            let b = self.branch_of(&cur)?;
-            if b.is_deleted() {
-                return None;
-            }
-            let step = match self.parents.get(&cur)? {
-                Parent::Map(p, key) => match self.get(p, At::Key(key)) {
-                    Some(Entry::Object(id, _)) if id == cur => {
-                        (p.clone(), PathKey::Key(key.clone()))
-                    }
-                    _ => return None,
-                },
-                Parent::List(p) => {
-                    let id = parse_id(cur.as_str())?;
-                    let arr = self.array_ref(p).ok()?;
-                    let index =
-                        self.with_list_ids(p, &arr, |ids| ids.iter().position(|e| *e == id))?;
-                    (p.clone(), PathKey::Index(index))
-                }
-                Parent::Content => {
-                    let id = parse_id(cur.as_str())?;
-                    let index = self.seq_cache().position_of(&id)?;
-                    (self.seq_id()?, PathKey::Index(index))
-                }
-            };
-            cur = step.0.clone();
-            chain.push(step);
-            if cur.is_root() {
-                break;
-            }
-        }
-        chain.reverse();
-        Some(chain)
+        common::path_of(self, obj)
     }
 
     fn get(&self, obj: &ObjectId, key: At<'_>) -> Option<Entry> {
@@ -1722,24 +1140,11 @@ impl Store for YrsStore {
 
     fn put_object(&mut self, obj: &ObjectId, key: &str, kind: Kind) -> Result<ObjectId> {
         let map = self.map_ref(obj)?;
-        if kind != Kind::Text {
-            crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        }
-        if kind == Kind::Text && !obj.is_root() {
-            return Err(StoreError::Unsupported(
-                "a text sequence under a map other than the root",
-            ));
-        }
-        if kind == Kind::Text && self.seq.is_some() {
-            return Err(StoreError::Unsupported(
-                "a second text sequence; a document has one",
-            ));
-        }
+        common::check_put_object(self, obj, kind, self.seq.is_some())?;
         let prev = {
             let txn = self.doc.transact();
             map.get(&txn, key)
         };
-        let prev = prev.map(|o| self.save_out(&o));
         let new = match kind {
             Kind::Text => {
                 let t = self.write(|txn| map.insert(txn, key, TextPrelim::new("")));
@@ -1755,16 +1160,12 @@ impl Store for YrsStore {
                 self.write(|txn| obj_id_of(map.insert(txn, key, ArrayPrelim::default()).as_ref()))
             }
         };
-        if obj.is_root() && matches!(prev, Some(Saved::Text)) {
+        if self.was_seq(prev.as_ref()) {
             self.refresh_seq();
         }
         self.parents
             .insert(new.clone(), Parent::Map(obj.clone(), key.to_owned()));
-        self.touch(Inverse::RestoreKey {
-            obj: obj.clone(),
-            key: key.to_owned(),
-            prev,
-        });
+        self.dirty = true;
         self.emit(
             obj,
             PatchAction::PutMap {
@@ -1785,21 +1186,16 @@ impl Store for YrsStore {
             let txn = self.doc.transact();
             map.get(&txn, key)
         };
-        let Some(prev) = prev else {
+        if prev.is_none() {
             return Ok(());
-        };
-        let prev = self.save_out(&prev);
+        }
         self.write(|txn| {
             map.remove(txn, key);
         });
-        if obj.is_root() && matches!(prev, Saved::Text) {
+        if self.was_seq(prev.as_ref()) {
             self.refresh_seq();
         }
-        self.touch(Inverse::RestoreKey {
-            obj: obj.clone(),
-            key: key.to_owned(),
-            prev: Some(prev),
-        });
+        self.dirty = true;
         self.emit(
             obj,
             PatchAction::DeleteMap {
@@ -1817,44 +1213,6 @@ impl Store for YrsStore {
         let mut keys: Vec<String> = map.keys(&txn).map(str::to_owned).collect();
         keys.sort_unstable();
         keys
-    }
-
-    fn hydrate(&self, obj: &ObjectId) -> Result<Value> {
-        let b = self
-            .branch_of(obj)
-            .ok_or_else(|| StoreError::NoSuchObject(obj.clone()))?;
-        match convert::kind(b.type_ref()) {
-            Some(Kind::Map) => {
-                let map = MapRef::from(b);
-                let txn = self.doc.transact();
-                let entries: Vec<(String, Out)> =
-                    map.iter(&txn).map(|(k, v)| (k.to_owned(), v)).collect();
-                drop(txn);
-                let mut out = Map::new();
-                for (k, v) in entries {
-                    out.insert(k, self.hydrate_out(&v)?);
-                }
-                Ok(Value::Map(out))
-            }
-            Some(Kind::List) => {
-                let arr = ArrayRef::from(b);
-                let txn = self.doc.transact();
-                let items: Vec<Out> = arr.iter(&txn).collect();
-                drop(txn);
-                let mut out = Vec::with_capacity(items.len());
-                for v in &items {
-                    out.push(self.hydrate_out(v)?);
-                }
-                Ok(Value::List(out))
-            }
-            Some(Kind::Text) if self.seq_id().as_ref() != Some(obj) => {
-                self.text_object_read(obj).map(Value::Text)
-            }
-            Some(Kind::Text) => Err(StoreError::Unsupported(
-                "hydrating the text sequence; read it with spans()",
-            )),
-            None => Err(StoreError::WrongKind(obj.clone())),
-        }
     }
 
     fn list_insert(&mut self, obj: &ObjectId, index: usize, value: Scalar) -> Result<ElementId> {
@@ -1880,12 +1238,8 @@ impl Store for YrsStore {
                     })?
             }
         };
-        self.list_inserted(obj, &arr, len, index, made);
         let id = ElementId::from(id_str(&made));
-        self.touch(Inverse::ListRemove {
-            obj: obj.clone(),
-            index,
-        });
+        self.dirty = true;
         self.emit(
             obj,
             PatchAction::Insert {
@@ -1903,9 +1257,7 @@ impl Store for YrsStore {
             arr.len(&txn) as usize
         };
         let index = list_write_index(&arr, len, index)?;
-        if kind != Kind::Text {
-            crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        }
+        common::check_list_object(self, obj, kind)?;
         let new = match kind {
             Kind::Map => self.write(|txn| {
                 obj_id_of(arr.insert(txn, index as u32, MapPrelim::default()).as_ref())
@@ -1916,16 +1268,10 @@ impl Store for YrsStore {
                         .as_ref(),
                 )
             }),
-            Kind::Text => return Err(StoreError::Unsupported("a text in a list")),
+            Kind::Text => unreachable!("refused by check_list_object"),
         };
-        if let Some(id) = parse_id(new.as_str()) {
-            self.list_inserted(obj, &arr, len, index, id);
-        }
         self.parents.insert(new.clone(), Parent::List(obj.clone()));
-        self.touch(Inverse::ListRemove {
-            obj: obj.clone(),
-            index,
-        });
+        self.dirty = true;
         self.emit(
             obj,
             PatchAction::Insert {
@@ -1940,59 +1286,33 @@ impl Store for YrsStore {
         let Ok(arr) = self.array_ref(obj) else {
             return Vec::new();
         };
-        self.with_list_ids(obj, &arr, |ids| {
-            ids.iter().map(|id| ElementId::from(id_str(id))).collect()
-        })
+        self.read_list_ids(&arr)
+            .iter()
+            .map(|id| ElementId::from(id_str(id)))
+            .collect()
     }
 
     fn list_position(&self, obj: &ObjectId, cursor: &Cursor) -> Result<usize> {
         let arr = self.array_ref(obj)?;
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(arr.len(&self.doc.transact()) as usize),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        if let Some(at) = self.with_list_ids(obj, &arr, |ids| ids.iter().position(|i| *i == id)) {
-            return Ok(at);
-        }
-        let txn = self.doc.transact();
-        let off = StickyIndex::from_id(id, Assoc::After)
-            .get_offset(&txn)
-            .ok_or_else(invalid)?;
-        let branch: &Branch = arr.as_ref();
-        if off.branch.id() != branch.id() {
-            return Err(invalid());
-        }
-        let place = off.index as usize;
-        Ok(match side {
-            Side::After => place,
-            Side::Before => place.saturating_sub(1),
+        let len = || arr.len(&self.doc.transact()) as usize;
+        common::resolve(cursor, len, |id, side| {
+            let invalid = || StoreError::InvalidCursor(cursor.to_string());
+            let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+            if let Some(at) = self.read_list_ids(&arr).iter().position(|i| *i == id) {
+                return Ok(at);
+            }
+            let place = self.offset_of(id, arr.as_ref()).ok_or_else(invalid)? as usize;
+            Ok(common::beside(place, side))
         })
     }
 
     fn text_object_create(&mut self, obj: &ObjectId, key: &str) -> Result<ObjectId> {
         let map = self.map_ref(obj)?;
-        if obj.is_root() {
-            return Err(StoreError::Unsupported(
-                "a field text at a key of the root, where the sequence goes",
-            ));
-        }
-        crate::store::read::check_depth(crate::store::read::depth_of(self, obj), 1)?;
-        let prev = {
-            let txn = self.doc.transact();
-            map.get(&txn, key)
-        };
-        let prev = prev.map(|o| self.save_out(&o));
+        common::check_field_text(self, obj)?;
         let new = self.write(|txn| obj_id_of(map.insert(txn, key, TextPrelim::new("")).as_ref()));
         self.parents
             .insert(new.clone(), Parent::Map(obj.clone(), key.to_owned()));
-        self.touch(Inverse::RestoreKey {
-            obj: obj.clone(),
-            key: key.to_owned(),
-            prev,
-        });
+        self.dirty = true;
         self.emit(
             obj,
             PatchAction::PutMap {
@@ -2017,24 +1337,12 @@ impl Store for YrsStore {
     ) -> Result<Vec<ElementId>> {
         let t = self.field_ref(text)?;
         let len = t.get_string(&self.doc.transact()).chars().count();
-        if at.checked_add(delete).is_none_or(|end| end > len) {
-            return Err(StoreError::InvalidRange(at..at.saturating_add(delete)));
-        }
+        common::check_span(at, delete, len)?;
         if delete == 0 && insert.is_empty() {
             return Ok(Vec::new());
         }
-        let removed: Vec<(char, ID)> = if delete > 0 {
-            self.field_elems(&t)[at..at + delete].to_vec()
-        } else {
-            Vec::new()
-        };
         let fresh = self.raw_field_splice(&t, at, delete, insert)?;
-        self.touch(Inverse::FieldSplice {
-            text: text.clone(),
-            at,
-            inserted: fresh.len(),
-            removed,
-        });
+        self.dirty = true;
         if delete > 0 {
             self.emit(
                 text,
@@ -2072,40 +1380,25 @@ impl Store for YrsStore {
     fn text_object_position(&self, text: &ObjectId, cursor: &Cursor) -> Result<usize> {
         let t = self.field_ref(text)?;
         let string = t.get_string(&self.doc.transact());
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(string.chars().count()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        let txn = self.doc.transact();
-        let off = StickyIndex::from_id(id, Assoc::After)
-            .get_offset(&txn)
-            .ok_or_else(invalid)?;
-        let branch: &Branch = t.as_ref();
-        if off.branch.id() != branch.id() {
-            return Err(invalid());
-        }
-        let live = t
-            .sticky_index(&txn, off.index, Assoc::After)
-            .and_then(|s| s.id().copied())
-            == Some(id);
-        drop(txn);
-        let place = code_points_at(&string, off.index);
-        Ok(match side {
-            Side::Before if !live => place.saturating_sub(1),
-            _ => place,
-        })
-    }
-
-    fn cursor_at(&self, pos: usize, side: Side) -> Result<Cursor> {
-        let seq = self.seq_cache();
-        match seq.get(pos) {
-            Some(e) => Ok(Cursor::At(e.element_id(), side)),
-            None if pos == seq.len() => Ok(Cursor::End),
-            None => Err(StoreError::InvalidPosition(pos)),
-        }
+        common::resolve(
+            cursor,
+            || string.chars().count(),
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+                let offset = self.offset_of(id, t.as_ref()).ok_or_else(invalid)?;
+                let live = t
+                    .sticky_index(&self.doc.transact(), offset, Assoc::After)
+                    .and_then(|s| s.id().copied())
+                    == Some(id);
+                let place = code_points_at(&string, offset);
+                Ok(if live {
+                    place
+                } else {
+                    common::beside(place, side)
+                })
+            },
+        )
     }
 
     fn cursor_at_version(&self, pos: usize, side: Side, version: &Version) -> Result<Cursor> {
@@ -2123,57 +1416,40 @@ impl Store for YrsStore {
     }
 
     fn position(&self, cursor: &Cursor) -> Result<usize> {
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(self.len()),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        let seq = self.seq_cache();
-        if let Some(index) = seq.position_of(&id) {
-            return Ok(index);
-        }
-        let text = self.seq.as_ref().ok_or_else(invalid)?;
-        let txn = self.doc.transact();
-        let off = StickyIndex::from_id(id, Assoc::After)
-            .get_offset(&txn)
-            .ok_or_else(invalid)?;
-        drop(txn);
-        let text_branch: &Branch = text.as_ref();
-        if off.branch.id() != text_branch.id() {
-            return Err(invalid());
-        }
-        let place = seq.pos_of_u16(off.index);
-        Ok(match side {
-            Side::After => place,
-            Side::Before => place.saturating_sub(1),
-        })
+        common::resolve(
+            cursor,
+            || self.len(),
+            |id, side| {
+                let invalid = || StoreError::InvalidCursor(cursor.to_string());
+                let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+                let seq = self.seq_cache();
+                if let Some(index) = seq.position_of(&id) {
+                    return Ok(index);
+                }
+                let text = self.seq.as_ref().ok_or_else(invalid)?;
+                let offset = self.offset_of(id, text.as_ref()).ok_or_else(invalid)?;
+                Ok(common::beside(seq.pos_of_u16(offset), side))
+            },
+        )
     }
 
     fn position_at_version(&self, cursor: &Cursor, version: &Version) -> Result<usize> {
         let view = self.view_of(version)?;
         let all = self.all_ids();
-        let then_len = all.iter().filter(|id| view.visible(id)).count();
-        let (id, side) = match cursor {
-            Cursor::Start => return Ok(0),
-            Cursor::End => return Ok(then_len),
-            Cursor::At(id, side) => (id, *side),
-        };
-        let invalid = || StoreError::InvalidCursor(cursor.to_string());
-        let id = parse_id(id.as_str()).ok_or_else(invalid)?;
-        let k = all.iter().position(|x| *x == id).ok_or_else(invalid)?;
-        if !view.existed(&id) {
-            return Err(invalid());
-        }
-        let place = all[..k].iter().filter(|x| view.visible(x)).count();
-        Ok(if view.visible(&id) {
-            place
-        } else {
-            match side {
-                Side::After => place,
-                Side::Before => place.saturating_sub(1),
+        let then_len = || all.iter().filter(|id| view.visible(id)).count();
+        common::resolve(cursor, then_len, |id, side| {
+            let invalid = || StoreError::InvalidCursor(cursor.to_string());
+            let id = parse_id(id.as_str()).ok_or_else(invalid)?;
+            let k = all.iter().position(|x| *x == id).ok_or_else(invalid)?;
+            if !view.existed(&id) {
+                return Err(invalid());
             }
+            let place = all[..k].iter().filter(|x| view.visible(x)).count();
+            Ok(if view.visible(&id) {
+                place
+            } else {
+                common::beside(place, side)
+            })
         })
     }
 
@@ -2187,7 +1463,7 @@ impl Store for YrsStore {
     }
 
     fn commit(&mut self) {
-        self.journal.clear();
+        self.begun = None;
         if self.dirty {
             let sv = self.doc.transact().state_vector();
             self.versions.commit(sv);
@@ -2196,38 +1472,20 @@ impl Store for YrsStore {
     }
 
     fn abandon(&mut self) -> Vec<Replaced> {
-        let journal = std::mem::take(&mut self.journal);
-        if journal.is_empty() {
-            self.dirty = false;
-            self.patches.clear();
-            self.logging = false;
-            self.reset = false;
-            return Vec::new();
+        if let Some(begun) = self.begun.take() {
+            self.reload_at(begun);
         }
-        self.replaying = true;
-        self.logging = false;
-        let mut redirect = Restored::default();
-        for inverse in journal.into_iter().rev() {
-            let applied = self.apply_inverse(inverse, &mut redirect);
-            debug_assert!(applied.is_ok(), "an abandon's inverse failed: {applied:?}");
-        }
-        self.replaying = false;
-        self.dirty = false;
-        self.patches.clear();
-        self.reset = false;
-        self.refresh_seq();
-        self.rebuild_parents();
-        redirect.replaced
+        self.log.take();
+        Vec::new()
     }
 
     fn begin_log(&mut self) {
-        self.logging = true;
+        self.marks_cleared.clear();
+        self.log.begin();
     }
 
     fn take_patches(&mut self) -> Vec<Patch> {
-        self.logging = false;
-        self.reset = false;
-        std::mem::take(&mut self.patches)
+        self.log.take()
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -2244,8 +1502,7 @@ impl Store for YrsStore {
         let versions = self.versions.for_copy(fresh_nonce());
         let mut copy = YrsStore::from_update(&bytes, fresh_client(), Some(versions))
             .expect("a copy of this store's state");
-        copy.logging = self.logging;
-        copy.reset = self.reset;
+        copy.log = self.log.emptied();
         copy.dirty = self.dirty;
         Box::new(copy)
     }
@@ -2280,19 +1537,16 @@ impl ReplicatedStore for YrsStore {
         }
         let sv = self.doc.transact().state_vector();
         let update = other.doc.transact().encode_state_as_update_v1(&sv);
-        self.merge_update(&update, other)
+        let meant = self.meant(other, &update)?;
+        self.merge_update(&update)?;
+        self.meant = meant;
+        Ok(())
     }
 
     fn fork(&mut self) -> Result<Box<dyn Store>> {
         Ok(Box::new(self.replica()))
     }
 
-    /// A packet is a whole replica ([`PersistentStore::save`]): it is read in full as
-    /// [`YrsStore::load`] reads one, checked to be this document's as
-    /// [`ReplicatedStore::merge`] checks a replica, and merged. Its one unit is
-    /// applied when it changed this replica and held otherwise; it waits
-    /// when Yrs keeps part of it back. Yrs cannot say whether both sides
-    /// wrote, so the receipt has no concurrency facts.
     fn receive(&mut self, bytes: &[u8]) -> Result<Receipt> {
         let mut replica = YrsStore::load(bytes)?;
         let before = self.version();
@@ -2306,6 +1560,16 @@ impl ReplicatedStore for YrsStore {
         ))
     }
 
+    fn settle_marks(&mut self) -> Result<bool> {
+        self.mark_as_meant()
+    }
+
+    fn marks_cleared(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.marks_cleared)
+            .into_iter()
+            .collect()
+    }
+
     fn waiting(&mut self) -> bool {
         let txn = self.doc.transact();
         txn.store().pending_update().is_some() || txn.store().pending_ds().is_some()
@@ -2316,7 +1580,7 @@ impl YrsStore {
     fn seq_for_capture(&self) -> Vec<(String, Element, MarkSet)> {
         self.seq_cache()
             .iter()
-            .map(|e| (id_str(&e.id), e.element(), convert::visible(&e.marks)))
+            .map(|e| (id_str(&e.id), e.kind.element(), common::visible(&e.marks)))
             .collect()
     }
 }

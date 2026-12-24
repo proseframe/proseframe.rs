@@ -8,10 +8,10 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = ["gpui", "egui", "reflow"]
-# The GPUI windows (`document_view`, `inherited_fonts`, `note_boxes`), the Noto loader
-# they share (`src/lib.rs`) and the right-to-left test on the platform's
-# text system.
-gpui = ["proseframe/gpui", "dep:gpui", "dep:gpui_platform"]
+# The GPUI windows, the start-up and Noto loader they share (`src/lib.rs`),
+# the right-to-left test on the platform's text system, and
+# proseframe-cosmic's every-mark document for `document_view --marks`.
+gpui = ["proseframe/gpui", "dep:gpui", "dep:gpui_platform", "dep:proseframe-cosmic"]
 # The egui window (`egui_view`), which renders proseframe-cosmic's documents and
 # hosts the sample review extension.
 egui = ["proseframe/egui", "dep:eframe", "dep:proseframe-cosmic", "dep:proseframe-review"]
@@ -41,7 +41,8 @@ eframe = { version = "0.36", default-features = false, features = [
     "x11",
 ], optional = true }
 # The constructed documents proseframe-cosmic's pages render and the sample
-# review extension, for `egui_view --marks|--tables|--review`.
+# review extension, for `egui_view --marks|--tables|--review` and
+# `document_view --marks`.
 proseframe-cosmic = { path = "../proseframe-cosmic", optional = true }
 proseframe-review = { path = "../proseframe-review", optional = true }
 

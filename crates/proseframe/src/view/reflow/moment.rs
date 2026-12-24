@@ -162,18 +162,6 @@ pub struct RangeAt {
 
 /// A motion at one progress: everything it draws then, and where any
 /// place of either page is drawn then.
-///
-/// A front end's [`super::Driver`] keeps the moment of the frame it last
-/// drew ([`super::Driver::moment`]), and an extension reads it while it
-/// paints ([`crate::extension::Canvas::reflow`]) to make drawings of its own
-/// follow the text: [`Moment::range`] for a stretch of text (a highlight,
-/// a comment's underline), [`Moment::row`] for a row of either page (a
-/// margin note beside a line), [`Moment::point`] for any place (an
-/// annotation's anchor). Proseframe makes nobody's drawings follow; that
-/// is the extension's call.
-///
-/// Built with [`Moment::new`] from a [`Reflow`] for anyone drawing the
-/// motion their own way. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct Moment {
     reflow: Rc<Reflow>,
@@ -219,41 +207,33 @@ impl Moment {
     /// (cleared first). Glyphs fully faded are left out.
     pub fn glyphs(&self, out: &mut Vec<GlyphDraw>) {
         out.clear();
-        let reflow = &*self.reflow;
-        for (p, piece) in reflow.pieces.iter().enumerate() {
+        let all = 0..self.reflow.pieces.len();
+        let text = |g: usize, glyph: &SourceGlyph| {
+            (glyph.atom.is_none() && glyph.placeholder.is_none()).then_some(g)
+        };
+        self.each_visible(all, text, |piece, glyph, g, (x, y), alpha| {
             let Some(line) = piece.line else {
-                continue;
+                return;
             };
-            for g in piece.glyphs.clone() {
-                let glyph = &reflow.glyphs[g];
-                if glyph.atom.is_some() || glyph.placeholder.is_some() {
-                    continue;
-                }
-                self.copies(p, g, |x, y, alpha, _| {
-                    if alpha <= 0.0 {
-                        return;
-                    }
-                    out.push(GlyphDraw {
-                        block: piece.block,
-                        byte_index: glyph.byte_index,
-                        line,
-                        at: glyph.at,
-                        glyph: glyph.glyph,
-                        font: glyph.font,
-                        font_size: glyph.font_size,
-                        x,
-                        y,
-                        color: Color {
-                            a: glyph.ink.a * alpha,
-                            ..glyph.ink
-                        },
-                        opacity: alpha,
-                        is_emoji: glyph.is_emoji,
-                        source: g,
-                    });
-                });
-            }
-        }
+            out.push(GlyphDraw {
+                block: piece.block,
+                byte_index: glyph.byte_index,
+                line,
+                at: glyph.at,
+                glyph: glyph.glyph,
+                font: glyph.font,
+                font_size: glyph.font_size,
+                x,
+                y,
+                color: Color {
+                    a: glyph.ink.a * alpha,
+                    ..glyph.ink
+                },
+                opacity: alpha,
+                is_emoji: glyph.is_emoji,
+                source: g,
+            });
+        });
     }
 
     /// The inline atoms of the blocks in pieces, where they are now (the
@@ -262,62 +242,47 @@ impl Moment {
     pub fn atoms(&self) -> Vec<AtomAt> {
         let reflow = &*self.reflow;
         let mut out = Vec::new();
-        for (p, piece) in reflow.pieces.iter().enumerate() {
-            if matches!(
-                piece.kind,
+        let moving = (0..reflow.pieces.len()).filter(|&p| {
+            !matches!(
+                reflow.pieces[p].kind,
                 PieceKind::FoldIn | PieceKind::FoldOut | PieceKind::Leftover | PieceKind::Delete
-            ) {
-                continue;
-            }
-            for g in piece.glyphs.clone() {
-                let glyph = &reflow.glyphs[g];
-                let Some(offset) = glyph.atom else {
-                    continue;
-                };
-                self.copies(p, g, |x, y, alpha, _| {
-                    if alpha > 0.0 {
-                        out.push(AtomAt {
-                            block: piece.block,
-                            offset,
-                            bounds: glyph.cell(x, y),
-                            opacity: alpha,
-                        });
-                    }
+            )
+        });
+        self.each_visible(
+            moving,
+            |_, glyph| glyph.atom,
+            |piece, glyph, offset, (x, y), alpha| {
+                out.push(AtomAt {
+                    block: piece.block,
+                    offset,
+                    bounds: glyph.cell(x, y),
+                    opacity: alpha,
                 });
-            }
-        }
+            },
+        );
         out
     }
 
     /// The placeholders the motion draws ([`crate::engine::hidden::Placeholder`]),
     /// where their room is now and how opaque, for a host that draws in
-    /// them to follow the text. Room on a line rides its piece as an
-    /// inline atom does (two copies while it changes lines, each at its
-    /// own opacity); room in a block that moves as one, or fades whole,
-    /// and a band in place of hidden blocks, ride their block's box.
-    /// Room fully faded is left out.
+    /// them to follow the text.
     pub fn placeholders(&self) -> Vec<PlaceholderAt> {
         let reflow = &*self.reflow;
         let mut out = Vec::new();
-        for (p, piece) in reflow.pieces.iter().enumerate() {
-            for g in piece.glyphs.clone() {
-                let glyph = &reflow.glyphs[g];
-                let Some(key) = glyph.placeholder else {
-                    continue;
-                };
-                self.copies(p, g, |x, y, alpha, _| {
-                    if alpha > 0.0 {
-                        out.push(PlaceholderAt {
-                            block: piece.block,
-                            key,
-                            band: false,
-                            rect: glyph.cell(x, y),
-                            opacity: alpha,
-                        });
-                    }
+        let all = 0..reflow.pieces.len();
+        self.each_visible(
+            all,
+            |_, glyph| glyph.placeholder,
+            |piece, glyph, key, (x, y), alpha| {
+                out.push(PlaceholderAt {
+                    block: piece.block,
+                    key,
+                    band: false,
+                    rect: glyph.cell(x, y),
+                    opacity: alpha,
                 });
-            }
-        }
+            },
+        );
         for (b, block) in reflow.blocks.iter().enumerate() {
             if block.role == BlockRole::Pieces {
                 continue;
@@ -407,8 +372,7 @@ impl Moment {
     /// Where block `index` (of the document) is now, if the motion draws
     /// it.
     pub fn block(&self, index: usize) -> Option<BlockAt> {
-        let b = self.reflow.blocks.iter().position(|m| m.index == index)?;
-        Some(self.block_at(b))
+        Some(self.block_at(self.reflow.block_slot(index)?))
     }
 
     fn block_at(&self, b: usize) -> BlockAt {
@@ -433,18 +397,16 @@ impl Moment {
     pub fn tables(&self) -> Vec<TableAt> {
         let reflow = &*self.reflow;
         let e = &self.eval;
-        let moved = |index: Option<usize>, rest: (f32, f32)| -> f32 {
-            index
-                .and_then(|i| reflow.blocks.iter().position(|m| m.index == i))
-                .map_or(0.0, |b| self.origin(b, e).1 - rest.1)
-        };
-        let rest_of = |index: Option<usize>, page: Page| -> (f32, f32) {
-            index
-                .and_then(|i| reflow.blocks.iter().find(|m| m.index == i))
-                .map_or((0.0, 0.0), |m| match page {
-                    Page::Before => m.from,
-                    Page::After => m.to,
-                })
+        let moved = |index: Option<usize>, page: Page| -> f32 {
+            let Some(b) = index.and_then(|i| reflow.block_slot(i)) else {
+                return 0.0;
+            };
+            let block = &reflow.blocks[b];
+            let rest = match page {
+                Page::Before => block.from,
+                Page::After => block.to,
+            };
+            self.origin(b, e).1 - rest.1
         };
         let mut out = Vec::new();
         for table in &reflow.tables {
@@ -454,26 +416,11 @@ impl Moment {
                     1.0 - (1.0 - table.opacity) * e.carry.2,
                 ),
                 (Some(from), None) => (
-                    shifted(
-                        from,
-                        moved(table.first_block, rest_of(table.first_block, Page::Before)),
-                    ),
+                    shifted(from, moved(table.first_block, Page::Before)),
                     table.opacity * (1.0 - e.blocks),
                 ),
-                (None, Some(to)) => (
-                    shifted(
-                        to,
-                        moved(table.first_block, rest_of(table.first_block, Page::After)),
-                    ),
-                    e.blocks,
-                ),
-                (_, Some(to)) => (
-                    shifted(
-                        to,
-                        moved(table.first_block, rest_of(table.first_block, Page::After)),
-                    ),
-                    1.0,
-                ),
+                (None, Some(to)) => (shifted(to, moved(table.first_block, Page::After)), e.blocks),
+                (_, Some(to)) => (shifted(to, moved(table.first_block, Page::After)), 1.0),
                 (None, None) => continue,
             };
             out.push(TableAt {
@@ -490,8 +437,7 @@ impl Moment {
     /// what is drawn in them should be: a gap on both pages moves with the
     /// block below it and changes height, one that opens grows from
     /// nothing and fades in, one that closes shrinks to nothing and fades
-    /// out. A gap is matched across the change by the block below it, so
-    /// after an edit a header drawn in a gap stays with the text it heads.
+    /// out.
     pub fn gaps(&self) -> Vec<GapAt> {
         let reflow = &*self.reflow;
         let e = &self.eval;
@@ -510,10 +456,7 @@ impl Moment {
             .max(0.0);
             let x = lerp(from_rect.x, to_rect.x, e.vertical);
             let width = lerp(from_rect.width, to_rect.width, e.vertical);
-            let ride = gap
-                .rides
-                .and_then(|i| reflow.blocks.iter().position(|m| m.index == i));
-            let rect = match ride {
+            let rect = match gap.rides.and_then(|i| reflow.block_slot(i)) {
                 Some(b) => {
                     let block = &reflow.blocks[b];
                     let now = self.origin(b, e);
@@ -572,10 +515,7 @@ impl Moment {
 
     /// Where the characters of `range` (document positions) are drawn
     /// now: one box per stretch of them that moves as one, with its
-    /// opacity. Characters hidden on both pages are not drawn and have no
-    /// box (the room of a placeholder standing for them is
-    /// [`Moment::placeholders`]); a block the motion does not draw is left
-    /// out.
+    /// opacity.
     pub fn range(&self, range: Range<usize>) -> Vec<RangeAt> {
         let reflow = &*self.reflow;
         let mut out: Vec<RangeAt> = Vec::new();
@@ -624,36 +564,32 @@ impl Moment {
                 bytes.get(start).copied().unwrap_or(layout.text.len()),
                 bytes.get(end).copied().unwrap_or(layout.text.len()),
             );
-            for &p in reflow.pieces_of_block(block.index) {
-                let piece = &reflow.pieces[p];
-                if matches!(piece.kind, PieceKind::Delete | PieceKind::Leftover)
-                    && reflow.edit.is_some()
-                {
-                    continue;
-                }
-                for g in piece.glyphs.clone() {
-                    let glyph = &reflow.glyphs[g];
-                    if glyph.placeholder.is_some()
-                        || glyph.byte_index < byte_start
-                        || glyph.byte_index >= byte_end
-                    {
-                        continue;
-                    }
-                    self.copies(p, g, |x, y, alpha, _| {
-                        if alpha > 0.0 {
-                            merge_into(
-                                &mut out,
-                                at,
-                                RangeAt {
-                                    block: block.index,
-                                    rect: glyph.cell(x, y),
-                                    opacity: alpha,
-                                },
-                            );
-                        }
-                    });
-                }
-            }
+            let pieces = reflow
+                .pieces_of_block(block.index)
+                .iter()
+                .copied()
+                .filter(|&p| {
+                    !(matches!(
+                        reflow.pieces[p].kind,
+                        PieceKind::Delete | PieceKind::Leftover
+                    ) && reflow.edit.is_some())
+                });
+            let inside = |_, glyph: &SourceGlyph| {
+                (glyph.placeholder.is_none() && (byte_start..byte_end).contains(&glyph.byte_index))
+                    .then_some(())
+            };
+            self.each_visible(pieces, inside, |_, glyph, (), (x, y), alpha| {
+                let rect = glyph.cell(x, y);
+                merge_into(
+                    &mut out,
+                    at,
+                    RangeAt {
+                        block: block.index,
+                        rect,
+                        opacity: alpha,
+                    },
+                );
+            });
         }
         out
     }
@@ -661,9 +597,7 @@ impl Moment {
     /// Where row `row` of block `index` on `page` is now: the row's box on
     /// that page, moved as the block's box has moved. `index` is the
     /// block's index on that page, which after an edit is not the same on
-    /// both ([`super::BlockMotion::index_before`]). `None` for a block the
-    /// motion does not draw, one that page does not show, or a row it
-    /// does not have.
+    /// both ([`super::BlockMotion::index_before`]).
     pub fn row(&self, page: Page, index: usize, row: usize) -> Option<Rect> {
         let b = self.reflow.blocks.iter().position(|m| match page {
             Page::Before => m.index_before == Some(index),
@@ -772,6 +706,29 @@ impl Moment {
             BlockRole::Leftover => block.opacity * e.carry.2,
         };
         alpha.clamp(0.0, 1.0)
+    }
+
+    fn each_visible<'r, T: Copy>(
+        &'r self,
+        pieces: impl IntoIterator<Item = usize>,
+        pick: impl Fn(usize, &SourceGlyph) -> Option<T>,
+        mut f: impl FnMut(&'r Piece, &'r SourceGlyph, T, (f32, f32), f32),
+    ) {
+        let reflow = &*self.reflow;
+        for p in pieces {
+            let piece = &reflow.pieces[p];
+            for g in piece.glyphs.clone() {
+                let glyph = &reflow.glyphs[g];
+                let Some(picked) = pick(g, glyph) else {
+                    continue;
+                };
+                self.copies(p, g, |x, y, alpha, _| {
+                    if alpha > 0.0 {
+                        f(piece, glyph, picked, (x, y), alpha);
+                    }
+                });
+            }
+        }
     }
 
     pub(crate) fn copies(&self, p: usize, g: usize, mut f: impl FnMut(f32, f32, f32, bool)) {

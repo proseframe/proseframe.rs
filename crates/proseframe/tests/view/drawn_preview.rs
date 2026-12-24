@@ -2,14 +2,14 @@ use crate::view::common::Laid;
 use std::rc::Rc;
 
 use proseframe::engine::drawn::{DrawnPreview, TextEnd};
-use proseframe::engine::{ClipboardPayload, Command, Granularity};
+use proseframe::engine::{Command, Granularity};
 use proseframe::extension::PointerInput;
 use proseframe::extension::layout::Affinity;
 use proseframe::model::{BlockType, Contents, Document, Mark, Range, builtin, testing};
 use proseframe::view::MonoShaper;
 use proseframe::view::test_host::TestHost;
 
-use crate::view::drawn_common::{DRAWN, EmptySlots, LEN, P, document};
+use crate::view::drawn_common::{DRAWN, EmptySlots, LEN, P, copy, document, host_drawing};
 
 const MONO: MonoShaper = MonoShaper { advance: 10.0 };
 
@@ -17,13 +17,6 @@ fn hello() -> Document {
     let mut doc = testing::fresh();
     doc.insert(1, "Hello world.").unwrap();
     testing::without_history(&mut doc)
-}
-
-fn host_over(doc: Document, column: f32) -> TestHost {
-    let mut host = TestHost::new(doc);
-    host.size = (column + 2.0 * TestHost::typography().padding, 600.0);
-    host.prepare();
-    host
 }
 
 fn preview(at: TextEnd, text: &str) -> Option<DrawnPreview> {
@@ -35,14 +28,9 @@ fn laid_text(host: &mut TestHost, block: usize) -> String {
     host.layout.block_layout(block).unwrap().text.clone()
 }
 
-fn copy(host: &mut TestHost) -> ClipboardPayload {
-    let outcome = host.editor.execute(Command::Copy).unwrap();
-    outcome.clipboard().cloned().expect("a copy")
-}
-
 #[test]
 fn a_preview_takes_its_marks_and_wraps_as_text() {
-    let mut host = host_over(hello(), 150.0);
+    let mut host = host_drawing(hello(), 150.0, None);
     host.editor.set_drawn_preview(Some(
         DrawnPreview::new(TextEnd::at(7), "Desmond and Matthews 2016 ")
             .with_marks([Mark::flag(builtin::BOLD)]),
@@ -61,7 +49,7 @@ fn a_preview_takes_its_marks_and_wraps_as_text() {
     assert!(layout.fragments.len() >= 3, "{:?}", layout.fragments);
     let mut stored = hello();
     stored.insert(7, "Desmond and Matthews 2016 ").unwrap();
-    let plain = host_over(stored, 150.0);
+    let plain = host_drawing(stored, 150.0, None);
     let plain = plain.layout.block_layout(0).unwrap().clone();
     let rows = |l: &proseframe::extension::layout::BlockLayout| -> Vec<std::ops::Range<usize>> {
         l.fragments.iter().map(|f| f.char_range.clone()).collect()
@@ -79,7 +67,7 @@ fn a_preview_stands_at_any_caret_position() {
     doc.set_mark(Range::new(1, 4), &Mark::flag(builtin::BOLD), true)
         .unwrap();
     let doc = testing::without_history(&mut doc);
-    let mut host = host_over(doc, 400.0);
+    let mut host = host_drawing(doc, 400.0, None);
     host.select(10, 10);
     host.editor
         .execute(Command::ToggleList(builtin::BULLET_ITEM.into()))
@@ -124,7 +112,7 @@ fn a_preview_stands_at_any_caret_position() {
 #[test]
 fn a_preview_stands_inside_an_inline_container_and_among_a_runs_characters() {
     let slots = EmptySlots::new();
-    let mut host = host_over(document(), 400.0);
+    let mut host = host_drawing(document(), 400.0, None);
     host.editor.set_drawn_text("slots", slots.rc());
     let s = '\u{fffc}';
     let cases = [
@@ -174,7 +162,7 @@ fn a_preview_stands_inside_an_inline_container_and_among_a_runs_characters() {
 
 #[test]
 fn a_preview_is_no_place_for_the_caret() {
-    let mut host = host_over(hello(), 400.0);
+    let mut host = host_drawing(hello(), 400.0, None);
     let walk = |host: &mut TestHost| {
         host.select(1, 1);
         let mut heads = vec![host.editor.selection_ends().1];
@@ -222,7 +210,7 @@ fn a_preview_is_no_place_for_the_caret() {
 
 #[test]
 fn a_preview_is_not_copied_read_stored_or_undone() {
-    let mut host = host_over(hello(), 400.0);
+    let mut host = host_drawing(hello(), 400.0, None);
     let mark = host.editor.document().change_mark();
     let depth = host.editor.document().undo_depth();
     host.editor
@@ -286,7 +274,7 @@ fn replacing_a_preview_asks_no_provider_and_lays_out_its_block_alone() {
     }
     let doc = testing::without_history(&mut doc);
     let slots = EmptySlots::new();
-    let mut host = host_over(doc, 400.0);
+    let mut host = host_drawing(doc, 400.0, None);
     host.editor.set_drawn_text("slots", slots.rc());
     host.draw();
     let asked = slots.calls.get();
@@ -322,7 +310,7 @@ fn replacing_a_preview_asks_no_provider_and_lays_out_its_block_alone() {
 
 #[test]
 fn an_edit_beside_a_preview_edits_the_text() {
-    let mut host = host_over(hello(), 400.0);
+    let mut host = host_drawing(hello(), 400.0, None);
     host.editor
         .set_drawn_preview(preview(TextEnd::at(7), "(Desmond 2016) "));
     host.select(7, 7);
@@ -353,7 +341,7 @@ fn a_preview_follows_its_text_through_a_merge() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let mut host = host_over(hello(), 400.0);
+    let mut host = host_drawing(hello(), 400.0, None);
     host.editor
         .set_drawn_preview(preview(TextEnd::at(7), "(Desmond 2016) "));
     let mut peer = host.editor.document_mut().fork().unwrap();
@@ -378,7 +366,7 @@ fn a_preview_inside_hidden_text_is_not_drawn() {
             )]
         }
     }
-    let mut host = host_over(hello(), 400.0);
+    let mut host = host_drawing(hello(), 400.0, None);
     host.editor.set_hidden_text("world", Rc::new(HideWorld));
     host.editor
         .set_drawn_preview(preview(TextEnd::at(9), "[P]"));

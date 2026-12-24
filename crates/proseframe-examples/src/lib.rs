@@ -13,6 +13,8 @@
 //! The crate ships no fonts and the view needs none: it takes its
 //! families from the GPUI element it is placed in. Loading faces from
 //! files is an application's business, and this is one application's.
+//! They also share their start-up: [`run`] and [`open`] give each one a
+//! single titled window and quit when it closes.
 
 // Everything here is the GPUI windows'; `document_text` builds without it.
 #![cfg(feature = "gpui")]
@@ -21,7 +23,11 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::App;
+use gpui::{
+    App, Bounds, Entity, Render, TitlebarOptions, Window, WindowBounds, WindowOptions, point, px,
+    size,
+};
+use gpui_platform::application;
 use proseframe::gpui::fonts::{SYSTEM_FAMILY, family_available, register_fonts};
 use proseframe::view::fonts::{
     FontStatus, FontWeight, MONO_FAMILIES, MONO_FAMILY, READING_FAMILY, SERIF_FALLBACK_FAMILY,
@@ -110,4 +116,53 @@ pub fn load_noto(cx: &App) -> FontStatus {
         .find(|family| family_available(cx, family));
     status.system_family = Some(SYSTEM_FAMILY.to_owned());
     status
+}
+
+/// Start GPUI and [`open`] the example's one window.
+pub fn run<V: Render + 'static>(
+    title: &'static str,
+    origin: (f32, f32),
+    extent: (f32, f32),
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
+    application().run(move |cx: &mut App| open(cx, title, origin, extent, build));
+}
+
+/// Open a window titled `title` at `origin` with `extent` (in pixels),
+/// whose root view `build` makes, bring the application forward, and quit
+/// once the last window has closed.
+///
+/// # Panics
+///
+/// When the platform cannot open the window.
+pub fn open<V: Render + 'static>(
+    cx: &mut App,
+    title: &'static str,
+    origin: (f32, f32),
+    extent: (f32, f32),
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+    let bounds = Bounds {
+        origin: point(px(origin.0), px(origin.1)),
+        size: size(px(extent.0), px(extent.1)),
+    };
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        build,
+    )
+    .detach();
+    cx.activate(true);
 }

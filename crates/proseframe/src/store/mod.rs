@@ -1,19 +1,4 @@
 //! The document store socket.
-//!
-//! A rich-text model needs a place to keep one sequence of characters
-//! and block markers, the marks over it, some named maps and lists
-//! beside it, a feed of what changed, stable cursors and a version to
-//! compare. [`Store`] is that place, as a trait; everything a model does
-//! with a document is written once against it. [`MemoryStore`] is the
-//! store with nothing behind it but Rust collections, and `testing`
-//! (behind the `testing` feature) holds the cases every store must pass.
-//! The crate README is the newcomer's tour.
-//!
-//! **The ruler.** A place in a document is one number: a code point
-//! index into the sequence, in which every block marker takes one
-//! position and index 0 is the first block's marker. Removing the first
-//! block removes its marker, and the next block's marker becomes index 0.
-//! Every store presents itself this way.
 
 #![forbid(unsafe_code)]
 

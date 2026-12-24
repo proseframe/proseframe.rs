@@ -55,9 +55,7 @@ impl BlockLayout {
     /// either edge of the run) the run's position and the offset into it,
     /// up to its length after it; among a preview's characters or at
     /// either edge of it, the preview's place; for any other, the block
-    /// offset and 0. So `.0` is always the position's block offset, and
-    /// the character at a laid-out offset that is no run's is the block's
-    /// character at `.0`.
+    /// offset and 0.
     pub fn block_offset(&self, laid: usize) -> (usize, usize) {
         block_offset_in(&self.drawn, laid)
     }

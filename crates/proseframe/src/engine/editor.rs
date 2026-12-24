@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
+use crate::model::tablemap::Axis;
 use crate::model::{
     Change, Cursor, Document, Expansion, Mark, PositionedBlock, Range, Result, TextRun, TokenRole,
 };
@@ -18,9 +19,7 @@ use crate::engine::hidden::{Hidden, HiddenText, Hiding};
 use crate::engine::html::{AtomCodecs, InstanceCodec};
 use crate::engine::input_rules::InputRules;
 use crate::engine::keymap::Keystroke;
-use crate::engine::plugin::{
-    EnginePlugin, Followed, Installed, PluginError, PluginResult, Request,
-};
+use crate::engine::plugin::{Followed, Installed, PluginError, PluginResult, Request};
 use crate::engine::selection::{Collapse, Selection};
 
 #[derive(Clone, Debug)]
@@ -85,10 +84,6 @@ impl std::fmt::Debug for Editor {
 
 impl Editor {
     /// An editor over a fresh, empty document on the Automerge store.
-    /// Only with the `automerge` feature; without it, build the document
-    /// on a store and hand it to
-    /// [`Editor::with_document`] (`Editor::with_document(Document::in_memory(),
-    /// config)`).
     #[cfg(feature = "automerge")]
     pub fn new(config: SurfaceConfig) -> Editor {
         Editor::with_document(Document::new(), config)
@@ -97,13 +92,6 @@ impl Editor {
     /// An editor over an existing document. The caret starts at position 1
     /// (the start of the root block), or at the document's recorded
     /// selection if it has one.
-    ///
-    /// The document's undo history is kept, and **closed**
-    /// ([`Document::close_history`]): the first change made here starts
-    /// an entry of its own rather than joining the last edit that built
-    /// the document, however near it lands. A ProseMirror editor over a
-    /// document starts with a history of its own; this is the part of that
-    /// the kept history needs.
     pub fn with_document(doc: Document, config: SurfaceConfig) -> Editor {
         let mut editor = Editor {
             doc,
@@ -149,10 +137,6 @@ impl Editor {
     /// ([`crate::engine::hidden`]): replaces what was registered under the
     /// name, in its place, or goes after everything already registered.
     /// Answers what it replaced.
-    ///
-    /// A caret or a selection end that is now inside hidden text moves to
-    /// its edge. The layout showing this editor takes the change in at its
-    /// next sync, as one change.
     pub fn set_hidden_text(
         &mut self,
         name: impl Into<String>,
@@ -176,8 +160,7 @@ impl Editor {
     /// own (a layer switched off, a section folded): every provider is
     /// asked again, a selection now inside hidden text moves to its edge,
     /// and the layout takes the new answer in at its next sync, as one
-    /// change. A change to the document needs no call: the providers are
-    /// asked again after every one.
+    /// change.
     pub fn rehide(&mut self) {
         if self.hiding.is_active() {
             self.hiding.changed();
@@ -204,8 +187,7 @@ impl Editor {
     /// Draw what `provider` answers, registered under `name`
     /// ([`crate::engine::drawn`]): replaces what was registered under the
     /// name, in its place, or goes after everything already registered.
-    /// Answers what it replaced. The layout showing this editor takes the
-    /// change in at its next sync.
+    /// Answers what it replaced.
     pub fn set_drawn_text(
         &mut self,
         name: impl Into<String>,
@@ -231,8 +213,7 @@ impl Editor {
     /// The drawn-text providers' answers changed for a reason of the
     /// application's own (a style switched, a library edited): every
     /// provider is asked again, and the layout takes the new answer in at
-    /// its next sync. A change to the document needs no call: the
-    /// providers are asked again after every one.
+    /// its next sync.
     pub fn redraw(&mut self) {
         if self.hiding.draws() {
             self.hiding.redrawn();
@@ -287,16 +268,7 @@ impl Editor {
     }
 
     /// Draw `preview` where it says, replacing the preview there was;
-    /// `None` takes it away ([`crate::engine::drawn`], "A preview"). It
-    /// is not text: the selection, the document, its history and every
-    /// provider's answer stay as they are, and the layout showing this
-    /// editor lays out again only the blocks the preview left and entered,
-    /// at its next sync. So a host replaces it as often as what it
-    /// previews changes, every keystroke.
-    ///
-    /// The preview follows the text from here on: an edit or a merge
-    /// before it moves it. A position that is no caret position of a
-    /// textblock's text, or is inside hidden text, draws nothing.
+    /// `None` takes it away ([`crate::engine::drawn`], "A preview").
     pub fn set_drawn_preview(&mut self, preview: Option<crate::engine::drawn::DrawnPreview>) {
         self.hiding.set_drawn_preview(&self.doc, preview);
     }
@@ -312,9 +284,6 @@ impl Editor {
     /// and its offset into the run drawn there
     /// ([`crate::engine::drawn::TextEnd`]): 0 before a run, its length
     /// after it, anything between among its characters.
-    /// [`Selection::text_ends`] of the selection; for any selection that
-    /// is not a text selection, the positions [`Selection::anchor`] and
-    /// [`Selection::head`] at offset 0.
     pub fn selection_ends(&self) -> (crate::engine::drawn::TextEnd, crate::engine::drawn::TextEnd) {
         self.selection.text_ends()
     }
@@ -336,53 +305,6 @@ impl Editor {
         }
     }
 
-    crate::model::pub_for_internals_item! {
-        /// Install a plugin: [`EnginePlugin::install`] runs first, so the
-        /// plugin can register its commands, input rules and keymap layer,
-        /// and then it joins the list. Plugins are consulted in the order
-        /// they were added; see [`crate::engine::plugin`] for the hooks and the
-        /// borrow rules.
-        ///
-        /// Refused with [`PluginError::PluginNameTaken`] when a plugin of
-        /// that name is already installed, and with whatever `install`
-        /// returned when that fails; either way nothing is added, and a
-        /// failed `install` has [`EnginePlugin::uninstall`] run on it so
-        /// whatever it managed to register first comes back off.
-        ///
-        /// # Errors
-        ///
-        /// [`PluginError::PluginNameTaken`], and
-        /// whatever the plugin's [`EnginePlugin::install`] answers.
-        pub fn add_plugin(&mut self, plugin: Box<dyn EnginePlugin>) -> PluginResult<()> {
-            let mut plugin = plugin;
-            if self.plugins.iter().any(|p| p.name() == plugin.name()) {
-                return Err(PluginError::PluginNameTaken(plugin.name().to_owned()));
-            }
-            if let Err(e) = plugin.install(self) {
-                plugin.uninstall(self);
-                return Err(e);
-            }
-            self.plugins.push(Installed::Legacy(plugin));
-            Ok(())
-        }
-    }
-
-    crate::model::pub_for_internals_item! {
-        /// Remove the first plugin with this name, call
-        /// [`EnginePlugin::uninstall`] on it, and hand it back.
-        pub fn remove_plugin(&mut self, name: &str) -> Option<Box<dyn EnginePlugin>> {
-            let i = self
-                .plugins
-                .iter()
-                .position(|p| p.legacy().is_some_and(|p| p.name() == name))?;
-            let Installed::Legacy(mut plugin) = self.plugins.remove(i) else {
-                unreachable!("the position is a legacy plugin's")
-            };
-            plugin.uninstall(self);
-            Some(plugin)
-        }
-    }
-
     /// The installed plugins' names, in order.
     pub fn plugin_names(&self) -> Vec<&str> {
         self.plugins.iter().map(Installed::name).collect()
@@ -397,11 +319,6 @@ impl Editor {
 
     /// The input rules, to add, remove or reorder
     /// ([`crate::engine::input_rules::InputRule`]).
-    ///
-    /// They live on the editor rather than in [`SurfaceConfig`] because a
-    /// rule is behavior, not data: the config stays `Clone + Debug` and
-    /// serializable, and two surfaces can share a config while running
-    /// different rules.
     pub fn input_rules_mut(&mut self) -> &mut InputRules {
         &mut self.input_rules
     }
@@ -410,10 +327,6 @@ impl Editor {
     /// of that family is written as the codec's element instead of the
     /// default `<span data-atom>`, and elements the codec claims are read
     /// back as atoms of it. Answers the codec it replaced.
-    ///
-    /// This is the seam a citation plugin uses to emit `<cite data-key>`
-    /// and to read a reference manager's `<cite>` off the pasteboard; see
-    /// [`crate::engine::html::InstanceCodec`].
     pub fn register_atom_codec(
         &mut self,
         family: impl Into<String>,
@@ -456,20 +369,6 @@ impl Editor {
 
     /// Register a named handler, callable as
     /// `Command::Custom { name, args }` and bindable to a key.
-    ///
-    /// Refused with [`PluginError::CommandNameTaken`] when the name is
-    /// already registered: two plugins fighting over one name is a
-    /// programming error, and silently replacing the other one's handler
-    /// is the worst way to find out. [`Self::replace_command`] takes a
-    /// name over deliberately.
-    ///
-    /// The handler runs inside the engine's own dispatch, so it gets
-    /// exactly what a built-in gets: one undo entry (rolled back whole if
-    /// it returns `Err` or [`CommandStep::Rejected`]), a legal selection
-    /// afterwards, and its changes drained into the caller's [`Outcome`].
-    /// It may call [`Editor::execute`] for built-in commands; those
-    /// nested calls skip the plugin hooks and fold their changes into the
-    /// outer outcome (see the crate README, "Re-entrancy").
     ///
     /// ```
     /// # #[cfg(feature = "automerge")] {
@@ -658,21 +557,6 @@ impl Editor {
 
     /// Every mark [`Editor::is_mark_active`] answers `true` for, with its
     /// attributes: what a toolbar shows as pressed.
-    ///
-    /// At a caret this is the stored marks if any, else the marks at the
-    /// caret (`Editor::marks_at_caret`) -- which is also exactly what
-    /// the next typed character carries, because TipTap's
-    /// `isMarkActive` at an empty selection and `Transaction.insertText`
-    /// read the same `state.storedMarks || $from.marks()`. Over a range
-    /// it is the marks that cover the whole of the selected text, by
-    /// the length-weighted rule of `isMarkActive`
-    /// (`core/src/helpers/isMarkActive.ts`), which is the rule
-    /// [`crate::engine::Command::ToggleFormat`] decides by: a mark in this set
-    /// is one the toggle would **remove**.
-    ///
-    /// Before fix 16 this read the marks at the selection's head alone,
-    /// so over half-bold text with the head in the bold half it said
-    /// bold while the toggle was about to add it.
     pub fn active_marks(&self) -> BTreeSet<Mark> {
         self.active_mark_set()
     }
@@ -681,14 +565,6 @@ impl Editor {
     /// makes to answer whether it would apply: ProseMirror's command
     /// called without `dispatch`, TipTap's `CommandProps.dispatch`
     /// being `undefined` inside `editor.can()`.
-    ///
-    /// Nothing a command does here reaches the real editor, so the
-    /// built-in commands never ask. It is for a [`Command::Custom`]
-    /// handler with effects **outside** the editor it is handed -- a
-    /// network call, a dialog, a counter in the application -- which
-    /// should answer whether it would apply and return before having
-    /// them, exactly as a ProseMirror command returns `true` before
-    /// building its transaction when `dispatch` is missing.
     pub fn is_dry_run(&self) -> bool {
         self.dry_run
     }
@@ -708,12 +584,7 @@ impl Editor {
     }
 
     /// Set the selection: `tr.setSelection`. Clears stored marks, as the
-    /// reference's does. Whatever kind is given goes through
-    /// `Editor::resolve_selection`, so a text end inside a block atom
-    /// or off the document becomes the nearest text position, a node
-    /// selection with no atom at its position becomes the nearest
-    /// selection, and so on; the selection the editor holds is always
-    /// one the reference could hold.
+    /// reference's does.
     ///
     /// # Errors
     ///
@@ -749,18 +620,6 @@ impl Editor {
     /// [`Document::merge_saved`] or [`Document::attach_merged`], or edits
     /// made on the document directly.
     ///
-    /// The selection is resolved from the cursors the document recorded
-    /// for it, as [`Self::merge`] resolves it, so it stays on the
-    /// characters it was on wherever the change moved them, and a
-    /// composition in progress is kept or committed as [`Self::merge`]
-    /// says. Only a selection the document holds no cursors for is
-    /// clamped into the document as it stands. A host that sets the
-    /// selection itself after its edit sets it as before.
-    ///
-    /// The outcome's changes include what a commit this call forced ran
-    /// ([`Applied::composition_rolled_back`] says when the commit was
-    /// refused or failed instead).
-    ///
     /// # Errors
     ///
     /// The engine's or the store's error ([`crate::model::ModelError`]).
@@ -783,10 +642,7 @@ impl Editor {
         &mut self,
         edit: impl FnOnce(&mut Editor) -> Result<T>,
     ) -> Result<T> {
-        if self.composition.is_some() {
-            self.commit_composition()?;
-            self.nested_changes.clear();
-        }
+        self.commit_composition_before_write()?;
         self.prepare_write();
         self.doc.close_history();
         let out = self.grouped(edit);
@@ -798,10 +654,7 @@ impl Editor {
         &mut self,
         edit: impl FnOnce(&mut Editor) -> Result<T>,
     ) -> Result<T> {
-        if self.composition.is_some() {
-            self.commit_composition()?;
-            self.nested_changes.clear();
-        }
+        self.commit_composition_before_write()?;
         if !self.doc.reopen_undo_group() {
             return self.write_undoable(edit);
         }
@@ -836,17 +689,20 @@ impl Editor {
         &mut self,
         edit: impl FnOnce(&mut Editor) -> Result<T>,
     ) -> Result<T> {
-        self.prepare_write();
-        let only_a_composition = self.composition.is_some() && self.doc.undo_group_depth() == 1;
-        let was = self.doc.begin_unrecorded(only_a_composition);
-        self.doc.begin_unrecorded_log();
-        let out = match edit(self) {
-            Err(e) => Err(self.doc.roll_back_unrecorded_log(e)),
-            ok => ok,
-        };
-        self.doc.end_unrecorded_log();
-        self.doc.end_unrecorded(was);
-        self.settle_write(out)
+        self.write_unrecorded(|ed| {
+            ed.doc.begin_unrecorded_log();
+            let out = edit(ed).map_err(|e| ed.doc.roll_back_unrecorded_log(e));
+            ed.doc.end_unrecorded_log();
+            out
+        })
+    }
+
+    fn commit_composition_before_write(&mut self) -> Result<()> {
+        if self.composition.is_some() {
+            self.commit_composition()?;
+            self.nested_changes.clear();
+        }
+        Ok(())
     }
 
     fn prepare_write(&mut self) {
@@ -870,23 +726,6 @@ impl Editor {
     ///
     /// [`ModelError::DocumentMismatch`](crate::model::ModelError::DocumentMismatch) for a document
     /// that is not a replica of this one, and the store's error.
-    ///
-    /// An end among a drawn run's characters stays at the same character
-    /// when the peer stored the run where it was drawn
-    /// ([`crate::engine::drawn`], "Materializing"): `k` characters into the
-    /// run becomes `k` characters into the stored text, not its end.
-    ///
-    /// A composition in progress stays open through a change that leaves
-    /// its composed characters as they were, wherever else the change
-    /// falls, even beside them in the same run. A change that removes,
-    /// rewrites or reformats a composed character, or puts text between
-    /// two of them, commits the composition as it stands, as ProseMirror
-    /// ends a composition on any change to its text node. The outcome's
-    /// changes include what that commit's plugin commands wrote
-    /// ([`crate::engine::plugin::EnginePlugin::on_composition_commit`]).
-    /// When one of them is refused or fails, the composition is rolled
-    /// back and [`Applied::composition_rolled_back`] says why; the merge
-    /// itself stays taken in.
     pub fn merge(&mut self, other: &mut Document) -> Result<Outcome> {
         self.take_in(|doc| (Some(()), doc.merge(other))).1
     }
@@ -998,11 +837,9 @@ impl Editor {
         if self.composed_letters_hold(c) && !self.hidden().intersects(c.range) {
             return None;
         }
-        match self.commit_composition() {
-            Ok(None) => None,
-            Ok(Some(refused)) => Some(RolledBack::Refused(refused)),
-            Err(e) => Some(RolledBack::Failed(e.to_string())),
-        }
+        self.commit_composition()
+            .err()
+            .map(|e| RolledBack::Failed(e.to_string()))
     }
 
     fn composed_letters_hold(&self, c: &Composition) -> bool {
@@ -1067,7 +904,7 @@ impl Editor {
                 annotation: annotation.clone(),
             },
             Placed::MoveTo { place, extend } => Command::MoveTo {
-                pos: doc.place_position(place)?,
+                pos: doc.position_of(place)?,
                 extend: *extend,
             },
             Placed::SelectNode { place, level } => {
@@ -1084,7 +921,7 @@ impl Editor {
                 }
             }
             Placed::SelectUnit { place, unit } => Command::SelectUnit {
-                pos: doc.place_position(place)?,
+                pos: doc.position_of(place)?,
                 unit: *unit,
             },
         })
@@ -1093,20 +930,6 @@ impl Editor {
     /// Execute a command. A composition in progress is committed first.
     /// The selection is legal afterwards whatever happened; a model error
     /// rolls back any half-done multi-step command.
-    ///
-    /// Plugins ([`crate::engine::plugin`]) see the command after any composition
-    /// has been committed and before anything else happens, in
-    /// registration order, and may replace or refuse it; then they see
-    /// the outcome. Both hooks are skipped for a command a custom
-    /// handler executes from inside another command, so replacement
-    /// cannot recurse.
-    ///
-    /// [`Command::Undo`] and [`Command::Redo`] are **not** available to a
-    /// handler: the model refuses to undo while an undo group is open, so
-    /// a nested one fails the whole custom command with
-    /// `ModelError::Invariant`. A handler that wants to take its own work
-    /// back returns [`CommandStep::Rejected`] or an error and lets the
-    /// engine roll the group back.
     ///
     /// # Errors
     ///
@@ -1151,17 +974,11 @@ impl Editor {
             match self.intercept(cmd) {
                 Ok(cmd) => cmd,
                 Err(reason) => {
-                    self.last_input_rule = None;
-                    self.depth -= 1;
-                    self.settle_selection();
-                    self.sync_doc_selection();
-                    changes.extend(self.doc.take_changes());
-                    self.fold_changes(changes);
-                    let outcome = Outcome::Rejected(reason);
-                    if let Some(requested) = &requested {
-                        self.finished(&Request::Command(requested), &outcome);
-                    }
-                    return Ok(outcome);
+                    return Ok(self.turn_back(
+                        changes,
+                        requested.as_ref(),
+                        Outcome::Rejected(reason),
+                    ));
                 }
             }
         } else {
@@ -1181,17 +998,7 @@ impl Editor {
                     .cloned()
             };
             if let Some(reason) = refused {
-                self.last_input_rule = None;
-                self.depth -= 1;
-                self.settle_selection();
-                self.sync_doc_selection();
-                changes.extend(self.doc.take_changes());
-                self.fold_changes(changes);
-                let outcome = Outcome::Rejected(reason);
-                if let Some(requested) = requested {
-                    self.announce(&cmd, &requested, &outcome);
-                }
-                return Ok(outcome);
+                return Ok(self.turn_back(changes, requested.as_ref(), Outcome::Rejected(reason)));
             }
             held
         } else {
@@ -1200,21 +1007,13 @@ impl Editor {
         if self.bound.is_some() && self.depth == 1 {
             let passed = matches!(cmd, Command::Undo | Command::Redo);
             if passed || self.bound_refuses(&cmd) {
-                self.last_input_rule = None;
-                self.depth -= 1;
-                self.settle_selection();
-                self.sync_doc_selection();
-                changes.extend(self.doc.take_changes());
-                self.fold_changes(changes);
                 let outcome = if passed {
                     Outcome::Forward(cmd)
                 } else {
                     Outcome::Rejected(Rejection::FormattingDisabled)
                 };
-                if let (Some(ran), Some(requested)) = (outcome.forwarded().cloned(), requested) {
-                    self.announce(&ran, &requested, &outcome);
-                }
-                return Ok(outcome);
+                let requested = requested.as_ref().filter(|_| passed);
+                return Ok(self.turn_back(changes, requested, outcome));
             }
         }
         if let Some(requested) = &requested {
@@ -1268,23 +1067,15 @@ impl Editor {
             self.depth -= 1;
             let undone = self.doc.cancel_groups_to(groups_before);
             self.selection = before;
-            self.settle_selection();
-            self.sync_doc_selection();
-            changes.extend(self.doc.take_changes());
-            self.fold_changes(changes);
+            self.unwind(changes);
             undone?;
-            let outcome = Outcome::Rejected(reason);
-            if let (Some(ran), Some(requested)) = (announced, requested) {
-                self.announce(&ran, &requested, &outcome);
-            }
-            return Ok(outcome);
+            return Ok(self.report(requested.as_ref(), Outcome::Rejected(reason)));
         }
         let step = match ran {
             Ok(step) => step,
             Err(e) => {
                 self.depth -= 1;
-                let e = self.doc.roll_back_to(groups_before, e);
-                let rejection = match e {
+                let rejection = match self.doc.roll_back_to(groups_before, e) {
                     crate::model::ModelError::InlineContent { family, id } => {
                         Rejection::InlineContent { family, id }
                     }
@@ -1292,23 +1083,13 @@ impl Editor {
                         Rejection::InlineSplit { family, id }
                     }
                     e => {
-                        self.settle_selection();
-                        self.sync_doc_selection();
-                        changes.extend(self.doc.take_changes());
-                        self.fold_changes(changes);
+                        self.unwind(changes);
                         return Err(e);
                     }
                 };
                 self.selection = before;
-                self.settle_selection();
-                self.sync_doc_selection();
-                changes.extend(self.doc.take_changes());
-                self.fold_changes(changes);
-                let outcome = Outcome::Rejected(rejection);
-                if let (Some(ran), Some(requested)) = (announced, requested) {
-                    self.announce(&ran, &requested, &outcome);
-                }
-                return Ok(outcome);
+                self.unwind(changes);
+                return Ok(self.report(requested.as_ref(), Outcome::Rejected(rejection)));
             }
         };
         if transaction {
@@ -1318,18 +1099,38 @@ impl Editor {
         if let Some(held) = held {
             self.follow_held_container(held);
         }
-        self.settle_selection();
-        self.sync_doc_selection();
-        changes.extend(self.doc.take_changes());
-        let changes = self.fold_changes(changes);
+        let changes = self.unwind(changes);
         let outcome = match step {
             CommandStep::Rejected(r) => Outcome::Rejected(r),
             CommandStep::Done(fx) => self.applied(before, fx, changes),
         };
-        if let (Some(ran), Some(requested)) = (announced, requested) {
-            self.announce(&ran, &requested, &outcome);
+        Ok(self.report(requested.as_ref(), outcome))
+    }
+
+    fn turn_back(
+        &mut self,
+        changes: Vec<Change>,
+        requested: Option<&Command>,
+        outcome: Outcome,
+    ) -> Outcome {
+        self.last_input_rule = None;
+        self.depth -= 1;
+        self.unwind(changes);
+        self.report(requested, outcome)
+    }
+
+    fn unwind(&mut self, mut changes: Vec<Change>) -> Vec<Change> {
+        self.settle_selection();
+        self.sync_doc_selection();
+        changes.extend(self.doc.take_changes());
+        self.fold_changes(changes)
+    }
+
+    fn report(&mut self, requested: Option<&Command>, outcome: Outcome) -> Outcome {
+        if let Some(requested) = requested {
+            self.finished(&Request::Command(requested), &outcome);
         }
-        Ok(outcome)
+        outcome
     }
 
     fn fold_changes(&mut self, mut changes: Vec<Change>) -> Vec<Change> {
@@ -1470,7 +1271,7 @@ impl Editor {
                 extend,
                 end_of_textblock,
             } => {
-                let step = if axis == crate::model::tablemap::Axis::Horizontal {
+                let step = if axis == Axis::Horizontal {
                     self.select_horizontally(direction, extend)
                 } else {
                     self.select_vertically(direction, extend, end_of_textblock)
@@ -1505,8 +1306,8 @@ impl Editor {
             AddRowAfter => self.table_command(|ed| ed.add_row(true)),
             AddColumnBefore => self.table_command(|ed| ed.add_column(false)),
             AddColumnAfter => self.table_command(|ed| ed.add_column(true)),
-            DeleteRow => self.table_command(Editor::delete_row),
-            DeleteColumn => self.table_command(Editor::delete_column),
+            DeleteRow => self.table_command(|ed| ed.delete_line(Axis::Horizontal)),
+            DeleteColumn => self.table_command(|ed| ed.delete_line(Axis::Vertical)),
             DeleteTable => self.table_command(Editor::delete_table),
             MergeCells => self.table_command(Editor::merge_cells),
             SplitCell => self.table_command(Editor::split_cell),
@@ -1612,16 +1413,9 @@ impl Editor {
             if outermost && index < carried_until {
                 continue;
             }
-            let Some(info) = self.doc.block(index) else {
+            let Some(wanted) = self.retype_candidate(index, &next) else {
                 continue;
             };
-            let Some(wanted) = next(self, &info) else {
-                continue;
-            };
-            let wanted = crate::engine::blocks::retyped(self.doc.schema(), &info.block, wanted);
-            if wanted == info.block || self.doc.validate_block(&wanted).is_err() {
-                continue;
-            }
             let end = self.doc.subtree(index).end;
             if self.retype_block(index, wanted)? {
                 done += 1;
@@ -1637,21 +1431,24 @@ impl Editor {
         next: impl Fn(&Editor, &PositionedBlock) -> Option<crate::model::Block>,
     ) -> Result<bool> {
         for &index in indices {
-            let Some(info) = self.doc.block(index) else {
-                continue;
-            };
-            let Some(wanted) = next(self, &info) else {
-                continue;
-            };
-            let wanted = crate::engine::blocks::retyped(self.doc.schema(), &info.block, wanted);
-            if wanted == info.block || self.doc.validate_block(&wanted).is_err() {
-                continue;
-            }
-            if self.retype_verdict(index, wanted)?.is_some() {
+            if let Some(wanted) = self.retype_candidate(index, &next)
+                && self.retype_verdict(index, wanted)?.is_some()
+            {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn retype_candidate(
+        &self,
+        index: usize,
+        next: &impl Fn(&Editor, &PositionedBlock) -> Option<crate::model::Block>,
+    ) -> Option<crate::model::Block> {
+        let info = self.doc.block(index)?;
+        let wanted =
+            crate::engine::blocks::retyped(self.doc.schema(), &info.block, next(self, &info)?);
+        (wanted != info.block && self.doc.validate_block(&wanted).is_ok()).then_some(wanted)
     }
 
     pub(crate) fn delete_range(&mut self, range: crate::model::Range) -> Result<usize> {
@@ -1803,20 +1600,6 @@ impl Editor {
     }
 
     /// Run `f` as one undo transaction, rolling back on error.
-    ///
-    /// Groups nest: a failure inside `f` takes back only what `f` did,
-    /// leaving any group already open (a custom command's, say) intact.
-    /// A command executed from outside is already inside one of these
-    /// ([`Editor::execute`]), so a [`Command::Custom`] handler only needs
-    /// its own when part of its work has to succeed or fail together.
-    ///
-    /// Nothing about the group decides whether its entry stands alone:
-    /// like any change it joins the entry before when it comes soon
-    /// enough and touches it (`crate::model::undo`).
-    ///
-    /// When the rollback fails too, what `f` did stays and the
-    /// rollback's error is returned in place of `f`'s
-    /// (`Document::grouped`).
     ///
     /// # Errors
     ///
@@ -2055,34 +1838,23 @@ impl Editor {
         Ok(())
     }
 
-    pub(crate) fn commit_composition(&mut self) -> Result<Option<Rejection>> {
+    pub(crate) fn commit_composition(&mut self) -> Result<()> {
         let Some(closed) = self.composition.take() else {
-            return Ok(None);
+            return Ok(());
         };
         self.composition_undo_start = None;
         let restore = self.composition_restore.take();
-        let refused = match self.close_composition_group(&closed) {
-            Ok(Ok(_)) => {
-                self.plugin_after_composition(None);
-                return Ok(None);
-            }
-            Ok(Err(refused)) => Ok(Some(refused)),
-            Err(e) => Err(e),
+        let Err(e) = self.close_composition_group(&closed) else {
+            self.plugin_after_composition(None);
+            return Ok(());
         };
         self.restore_composition_selection(restore);
         self.sync_doc_selection();
-        let ended = match &refused {
-            Ok(Some(reason)) => reason.clone(),
-            Ok(None) | Err(_) => Rejection::Canceled,
-        };
-        self.plugin_after_composition(Some(ended));
-        refused
+        self.plugin_after_composition(Some(Rejection::Canceled));
+        Err(e)
     }
 
-    pub(crate) fn commit_composed_letters(
-        &mut self,
-        closed: &Composition,
-    ) -> Result<Option<Rejection>> {
+    pub(crate) fn commit_composed_letters(&mut self, closed: &Composition) -> Result<()> {
         if self.composed_letters_hold(closed) {
             return self.plugin_composition_commit(closed.range);
         }
@@ -2096,12 +1868,9 @@ impl Editor {
             let last = self
                 .doc
                 .position(stretch.last().expect("a stretch has a letter"))?;
-            let committed = Range::new(start, (last + 1).max(start));
-            if let Some(refused) = self.plugin_composition_commit(committed)? {
-                return Ok(Some(refused));
-            }
+            self.plugin_composition_commit(Range::new(start, (last + 1).max(start)))?;
         }
-        Ok(None)
+        Ok(())
     }
 
     fn composed_stretches(&self, c: &Composition) -> Result<Vec<Vec<Cursor>>> {

@@ -6,58 +6,19 @@ use gpui::{
 };
 
 use crate::engine::NodeRef;
-use crate::view::extension::{Extension, Frame};
+use crate::view::extension::Frame;
 use crate::view::layout::{NodeImage, Rect};
-use crate::view::paint::{self, ImageTransform, PaintParts};
+use crate::view::paint::ImageTransform;
 use crate::view::theme::Theme;
 use crate::view::typography::Typography;
 
 use super::EditorView;
-use super::paint_hooks::ElementHooks;
-use super::painter::GpuiPainter;
+use super::shaper::PaintShaper;
+use super::toolkit::GpuiSurface;
 
 /// One node of an [`EditorView`], painted on its own where a host places
 /// this element: in an overlay, a `deferred()`, or the view GPUI's own
-/// `on_drag` paints at the pointer. What a host's lifted card draws while
-/// it drags the node ([`crate::view::presentation`]); the host decides
-/// everything around it (a shadow, a lift, its own chrome).
-///
-/// It paints the node's image ([`crate::extension::layout::NodeImage`]): its
-/// text, marks, atoms, tables, block renderers and node views' drawing at
-/// its current wrap width, never the caret, the selection, an extension's
-/// layer or a hosted element (a host that wants its chrome in the image
-/// builds an inert copy of its own element around this one). It is not
-/// clipped to the editor, takes no pointer and lays out at the image's
-/// size times its [`NodeImageElement::scale`].
-///
-/// # When its layout is read
-///
-/// The image is made from the view's layout when this element prepaints.
-/// Placed after the editor in the tree (an overlay, the drag layer, a
-/// `deferred()`), that is this frame's layout; placed before it, the last
-/// frame's.
-///
-/// # An image the host keeps
-///
-/// [`NodeImageElement::held`] paints an image the host made earlier
-/// ([`ViewNodes::node_image`](crate::gpui::ViewNodes::node_image)) instead of the node as the layout has it
-/// now: what a node's exit is drawn with after the node is gone from the
-/// document (deleted, or an undo took it away), its last frame leaving
-/// where it stood. It is drawn in the view's theme and typography of the
-/// frame it is painted in.
-///
-/// # Scale, rotation and opacity
-///
-/// One uniform scale ([`NodeImageElement::scale`], about the image's
-/// center) and an opacity ([`NodeImageElement::opacity`]) on any GPUI:
-/// glyphs are drawn at the scaled size from the shaping the layout holds,
-/// never laid out again. A rotation this element refuses: GPUI from Zed's
-/// repository and from crates.io has no paint-scope transform to draw text
-/// rotated. On a GPUI that has one (`Div::with_transformation`, which this
-/// repository's GPUI adds), a host rotates the element by wrapping it: what
-/// the image draws is glyphs and quads (the underline and the
-/// strikethrough are quads), which the transform reaches; a polyline a
-/// node view strokes is a path, which it does not.
+/// `on_drag` paints at the pointer.
 pub struct NodeImageElement {
     view: Entity<EditorView>,
     node: NodeRef,
@@ -186,7 +147,7 @@ impl Element for NodeImageElement {
             held.size()
         } else {
             self.view
-                .update(cx, |view, _| view.node_image(node, window_ref))
+                .update(cx, |view, _| view.nodes().node_image(node, window_ref))
                 .map_or((0.0, 0.0), |image| image.size())
         };
         let scale = if self.drawable() { self.scale } else { 0.0 };
@@ -215,12 +176,12 @@ impl Element for NodeImageElement {
         let image = self.view.update(cx, |view, _| {
             let image = match held {
                 Some(held) => held,
-                None => Rc::new(view.node_image(node, window_ref)?),
+                None => Rc::new(view.nodes().node_image(node, window_ref)?),
             };
             Some((
                 image,
-                view.core().theme(),
-                view.layout().typography().clone(),
+                view.view.front_end().theme(),
+                view.view.typography().clone(),
             ))
         });
         ImagePrepaint { image }
@@ -246,24 +207,16 @@ impl Element for NodeImageElement {
             f32::from(center.x) - width * scale / 2.0,
             f32::from(center.y) - height * scale / 2.0,
         );
-        let frame = Frame::new(Rect::new(0.0, 0.0, width, height));
-        let mut no_extensions: Vec<Box<dyn Extension>> = Vec::new();
-        let mut hooks = ElementHooks {
+        let mut frame = Frame::new(Rect::new(0.0, 0.0, width, height));
+        frame.theme = *theme;
+        let shaper = PaintShaper::of(window, typography.clone());
+        let mut surface =
+            GpuiSurface::new(window, cx, (frame, origin), bounds, typography).scaled(scale);
+        let scene = crate::view::seam::Scene {
             frame,
             origin,
-            bounds,
-            blocks: image.blocks(),
-            theme: *theme,
-            parts: PaintParts {
-                extensions: &mut no_extensions,
-                annotations: &[],
-                typography,
-                caret_visible: false,
-                nodes: image.nodes(),
-            },
-            animate: false,
+            shaper: &shaper,
         };
-        let mut painter = GpuiPainter::new(window, cx, frame, origin, image.blocks()).scaled(scale);
-        paint::run_image(image, self.opacity, &mut painter, &mut hooks);
+        crate::view::seam::draw_image(image, self.opacity, scene, typography, &mut surface);
     }
 }

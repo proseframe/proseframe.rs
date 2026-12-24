@@ -1,22 +1,6 @@
 //! What a font face is, without a window: how heavy it is, the descriptor
 //! a shaper records for each id it hands out, and the registry that turns
 //! a descriptor back into the bytes an outline is cut from.
-//!
-//! Handing files to a text system needs that system, so font
-//! *registration* belongs to the backend (GPUI's is
-//! `crate::gpui::fonts`, whose `register_fonts` / `family_available`
-//! `crate::gpui::fonts` re-exports beside these). The GPUI view registers
-//! nothing of its own accord: it takes its families from the element it is
-//! placed in. egui cannot use the system's fonts, so the egui front end
-//! registers the Noto Serif faces this crate ships (`crate::egui::fonts`).
-//! The PNG renderer and the tests set text in the Noto faces the defaults
-//! below name, from the repository's `fixtures/fonts`, where identical
-//! output on every machine matters.
-//!
-//! A host application that wants its own fonts registers the bytes with
-//! its backend and builds a [`Typography`] with
-//! [`Typography::with_family`]; the view uses whatever typography it is
-//! given.
 
 use std::sync::Arc;
 
@@ -59,32 +43,6 @@ impl FontWeight {
 /// how heavy, and whether it slants. What a shaper records for each id it
 /// hands out ([`crate::extension::shaper::FontFace`]) and what [`FontRegistry::find`]
 /// answers.
-///
-/// Three fields and no more: an extension that cuts glyph outlines finds
-/// the face's bytes by family, weight and slant. The editor's shaper sets
-/// no variable-font axis (the one this repo's GPUI fork added to
-/// `gpui::Font`); a shaper that does vary a face has to say so here first.
-/// The OpenType features a run is set with
-/// ([`crate::view::typography::FontFeatures`]) are not here, and need not
-/// be: see below.
-///
-/// # When a shaper first sets a variable axis
-///
-/// Add `variations: Vec<(tag, f32)>` to this struct in the *same* change.
-/// An extension that caches glyph outlines per face keys the cache on
-/// what this descriptor says, so without the field two instances of one
-/// variable face share a cache entry, and the outlines cut are the
-/// default instance's rather than those of the text actually painted.
-///
-/// OpenType features do not need a field. A feature such as `onum` or a
-/// stylistic set substitutes one glyph for another: the glyph id changes,
-/// the outline of each glyph id does not, and an outline is cached per
-/// glyph id. Nor could the field be filled truly: GPUI on macOS hands back
-/// runs of one face that differ only in features under one font id.
-/// Letter and word spacing do not either: they move glyphs, whose places
-/// an extension reads from the layout each frame
-/// ([`crate::adapter::front_end::row_glyphs`]), and leave each glyph's
-/// outline as it was.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FontDescriptor {
     /// The family name, as the platform reports it.
@@ -138,10 +96,6 @@ pub struct FaceMatch {
 /// The faces whose bytes this process handed to the text system, keyed by
 /// family, weight and slant, so a [`FontDescriptor`] recorded at shaping
 /// time ([`crate::extension::shaper::FontFace`]) can be turned back into bytes.
-/// A host that ships its own faces adds them with [`FontRegistry::add`]
-/// as it registers them with its backend; nothing fills one otherwise. Platform fonts (the
-/// serif fallback, the system font) are not in it: `find` answers `None`
-/// and the extension falls back (no outlines for that text).
 #[derive(Clone, Debug, Default)]
 pub struct FontRegistry {
     faces: Vec<RegisteredFace>,
@@ -203,9 +157,7 @@ impl FontRegistry {
 
 /// The default reading family: Noto Serif (SIL Open Font License 1.1;
 /// the crate's `fonts` for the egui front end, and the repository's
-/// `fixtures/fonts` for the tests). Its four cuts report
-/// this family name, so bold and italic are selected by weight and style
-/// within it.
+/// `fixtures/fonts` for the tests).
 pub const READING_FAMILY: &str = "Noto Serif";
 /// The serif the platform is expected to have, used when the reading
 /// family could not be registered.
@@ -214,10 +166,7 @@ pub const SERIF_FALLBACK_FAMILY: &str = "Georgia";
 /// Monospace families to try for inline code and code blocks, best first:
 /// the default code family (Noto Sans Mono, beside Noto Serif in
 /// `fixtures/fonts`), then the two macOS ships, the Windows and the common
-/// Linux one, and the family every platform still has. A host with its own
-/// mono face registers it with its backend
-/// (`crate::gpui::fonts::register_fonts`) and sets
-/// [`Typography::mono_family`].
+/// Linux one, and the family every platform still has.
 pub const MONO_FAMILIES: [&str; 7] = [
     "Noto Sans Mono",
     "SF Mono",
@@ -251,13 +200,6 @@ pub struct FontStatus {
     pub mono_family: Option<&'static str>,
     /// What the backend calls the platform's own UI font, the last
     /// resort of [`family_in_use`](FontStatus::family_in_use).
-    ///
-    /// It is data rather than a constant here because the name is the
-    /// text system's, not the editor's: GPUI supplies CoreText's
-    /// `".SystemUIFont"` (`crate::gpui::fonts::SYSTEM_FAMILY`), and a
-    /// backend over another text system has its own spelling or none.
-    /// A backend that names none leaves [`SERIF_FALLBACK_FAMILY`] as the
-    /// last resort, and the text system falls back however it likes.
     pub system_family: Option<String>,
 }
 

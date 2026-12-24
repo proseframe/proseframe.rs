@@ -813,7 +813,6 @@ fn a_footer_measured_in_the_frame_gets_its_room_in_that_frame(cx: &mut TestAppCo
 
 #[gpui::test]
 fn a_selection_inside_a_node_is_painted_in_its_views_fill(cx: &mut TestAppContext) {
-    use proseframe::adapter::front_end::paint::Step;
     use proseframe::engine::Selection;
     use proseframe::view::MonoShaper;
     use proseframe::view::theme::{Color, Theme};
@@ -846,15 +845,12 @@ fn a_selection_inside_a_node_is_painted_in_its_views_fill(cx: &mut TestAppContex
     let bounds = Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(WIDTH), px(HEIGHT)));
     let pre = view.update(cx, |view, _| {
         view.nodes().set_node_view("aside", Rc::new(Tinted));
-        view.prepaint_with(bounds, theme, &MonoShaper { advance: 10.0 }, true)
+        view.draw_with(bounds, theme, &MonoShaper { advance: 10.0 }, true)
     });
     let fills: Vec<Color> = pre
-        .steps
         .iter()
-        .filter_map(|step| match step {
-            Step::Quad(quad) if [theme.selection, TINT].contains(&quad.fill) => Some(quad.fill),
-            _ => None,
-        })
+        .filter_map(|drawn| drawn.fill())
+        .filter(|fill| [theme.selection, TINT].contains(fill))
         .collect();
     assert_eq!(fills, vec![theme.selection, TINT, theme.selection]);
 }

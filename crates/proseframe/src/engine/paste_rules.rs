@@ -188,7 +188,7 @@ fn spaces_then(text: &[char], at: usize, delim: &[char]) -> bool {
     false
 }
 
-fn starts_with(text: &[char], at: usize, delim: &[char]) -> bool {
+pub(crate) fn starts_with(text: &[char], at: usize, delim: &[char]) -> bool {
     text.len() >= at + delim.len() && text[at..at + delim.len()] == *delim
 }
 

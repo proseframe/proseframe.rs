@@ -1,24 +1,5 @@
 //! Named ranges: a range saved inside the document under a name, with no
 //! look and no marks on the text.
-//!
-//! An application that wants to find a passage again (a note's words, a
-//! correction's words) saves it under a name of its own with
-//! [`crate::document::Edit::save_range`] and reads it back with
-//! [`crate::document::Read::saved_range`]. The range is kept as two cursors in the
-//! side objects ([`crate::model::objects`]), one value per name, so it
-//! travels with the document to every replica and survives a reload.
-//!
-//! Plain edits move it as they move any cursor. Undo, redo, a respelling,
-//! a replace typed over a passage and a block move write some characters
-//! again as new ones; the change that does so also rewrites every saved
-//! range that named the old ones, so a teammate's replica, or this one
-//! after a reload, finds the same characters this replica does. Typing
-//! writes nothing again, and costs nothing here.
-//!
-//! A saved range is an ordinary value to the store: two replicas that
-//! save or rewrite one range at once are settled as any two writes of one
-//! value are. Saving and forgetting a range are edits, undone and redone
-//! like any other.
 
 use crate::store::{At, Cursor, Entry, ObjectId, Scalar};
 
@@ -46,10 +27,6 @@ pub fn saved_range_cursors(value: &str) -> Option<(Cursor, Cursor)> {
     Some((start.parse().ok()?, end.parse().ok()?))
 }
 
-fn parse(value: &str) -> Option<(Cursor, Cursor)> {
-    saved_range_cursors(value)
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct StandsFor {
     value: String,
@@ -68,25 +45,18 @@ fn value_of(start: &Cursor, end: &Cursor) -> String {
 }
 
 pub(crate) fn cursor_ids(value: &str) -> impl Iterator<Item = String> {
-    parse(value).into_iter().flat_map(|(start, end)| {
-        [start, end].into_iter().filter_map(|cursor| match cursor {
-            Cursor::At(id, _) => Some(id.as_str().to_owned()),
-            Cursor::Start | Cursor::End => None,
+    saved_range_cursors(value)
+        .into_iter()
+        .flat_map(|(start, end)| {
+            [start, end].into_iter().filter_map(|cursor| match cursor {
+                Cursor::At(id, _) => Some(id.as_str().to_owned()),
+                Cursor::Start | Cursor::End => None,
+            })
         })
-    })
 }
 
 impl Document {
     pub_for_internals_item! {
-        /// Save `range` inside the document under `name`, replacing what was
-        /// saved under it. It puts no mark on the text and changes nothing
-        /// drawn. One change, undone and redone as any other; saving the
-        /// range a name already holds changes nothing.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidRange`] for a range outside the document,
-        /// [`ModelError::Invariant`] for an empty name, and the store's error.
         fn save_range(&mut self, name: &str, range: impl Into<Range>) -> Result<()> {
             let range = range.into();
             self.check_range(&range)?;
@@ -96,16 +66,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Save the range between two cursors under `name`, as
-        /// [`Self::save_range`] saves one between two positions. For a range
-        /// kept as cursors already: moved from where an application kept it
-        /// before, the same cursors on every replica, or a place whose
-        /// characters were deleted ([`Self::cursor_at_version`]).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] for an empty name, the store's error for
-        /// a cursor it never issued, and the store's error.
         fn save_cursor_range(&mut self, name: &str, start: &Cursor, end: &Cursor) -> Result<()> {
             if name.is_empty() {
                 return Err(ModelError::Invariant("a saved range needs a name".into()));
@@ -125,12 +85,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Forget the range saved under `name`. One change, undone and redone
-        /// as any other; nothing happens when no range is saved under it.
-        ///
-        /// # Errors
-        ///
-        /// The store's error.
         fn forget_range(&mut self, name: &str) -> Result<()> {
             let key = saved_range_key(name);
             let roots: Vec<ObjectId> = self.saved_value(&key).map(|(root, _)| root).collect();
@@ -172,7 +126,7 @@ impl Document {
     }
 
     fn resolve_saved(&self, value: &str) -> Option<Range> {
-        let (start, end) = parse(value)?;
+        let (start, end) = saved_range_cursors(value)?;
         let start = self.stored_position(&start)?;
         let end = self.stored_position(&end)?;
         Some(Range::new(start, end.max(start)))
@@ -212,15 +166,20 @@ impl Document {
     }
 
     pub(crate) fn current_saved_value(&self, value: &str) -> Option<String> {
-        let (start, end) = parse(value)?;
+        let (start, end) = saved_range_cursors(value)?;
         Some(value_of(&self.kept(&start), &self.kept(&end)))
     }
 
     fn stands_for(&self, key: &str, stored: &str) -> Option<(Cursor, Cursor)> {
         match self.undo.saved_ranges.get(key) {
             Some(was) if was.value == stored => Some((was.start.clone(), was.end.clone())),
-            _ => parse(stored),
+            _ => saved_range_cursors(stored),
         }
+    }
+
+    pub(crate) fn saved_value_as_put(&self, key: &str, stored: &str) -> Option<String> {
+        let (start, end) = self.stands_for(key, stored)?;
+        Some(value_of(&start, &end))
     }
 
     pub(crate) fn kept_saved_value(&self, key: &str, stored: &str) -> Option<String> {
@@ -236,6 +195,7 @@ impl Document {
     ) -> Result<()> {
         let value = value_of(&self.kept(&start), &self.kept(&end));
         self.p_put(root, key, Scalar::Str(value.clone()))?;
+        self.journal_wrote(Scalar::Str(value_of(&start, &end)));
         self.undo
             .saved_ranges
             .insert(key.to_owned(), StandsFor { value, start, end });
@@ -248,7 +208,7 @@ impl Document {
         key: &str,
         old: &str,
     ) -> Result<()> {
-        match parse(old) {
+        match saved_range_cursors(old) {
             Some(cursors) => self.put_saved_value(root, key, cursors),
             None => self.p_put(root, key, Scalar::Str(old.to_owned())),
         }

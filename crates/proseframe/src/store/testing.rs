@@ -1,36 +1,5 @@
 //! The conformance cases: what every [`Store`] must do, as functions
 //! over `&mut dyn Store` so an adapter runs the same cases on itself.
-//!
-//! Each case takes a **fresh, empty** store and builds what it needs
-//! through the trait. [`all`] lists them; a harness makes a new store
-//! per case and calls the function, which panics on the first thing it
-//! finds wrong. `tests/store/memory.rs` runs them on
-//! [`MemoryStore`](crate::store::MemoryStore), once as made by `new` and once
-//! by `with_history`.
-//!
-//! A case that needs a capability the store lacks returns early and
-//! passes, as the fork and `_at_version` cases do; what a store without
-//! it must answer instead is pinned by its own case
-//! ([`capabilities_tell_the_truth`],
-//! [`version_reads_answer_only_with_the_history_capability`]).
-//!
-//! Where a store's native behavior is surprising, the case pins what a
-//! model relies on, not the surprise: a cleared mark is absent from every
-//! read and `None` in a patch, whatever the store keeps underneath; a
-//! splice patch carries the marks the text really got. The converse
-//! holds too: what the model does not rely on is left to the store, and
-//! the cases say so where they stop short (patch grouping and order
-//! across objects, a deleted `Before` cursor, which side of a deleted
-//! element later text lands on, the ids of what an `abandon` restores, a
-//! copy made mid-transaction, and typing at a seam between mark calls or
-//! among deleted elements, where the four seam cases accept either
-//! answer the trait allows). Where the in-memory store and Automerge
-//! agree on such an answer, each pins it in its own tests, so neither
-//! drifts unnoticed.
-//!
-//! [`random_scripts`] runs seeded random scripts on a store beside the
-//! in-memory store; the shared case runs a short sweep and an adapter may
-//! run a long one.
 
 #![allow(clippy::missing_panics_doc)]
 
@@ -222,6 +191,21 @@ fn object_id(store: &dyn Store, obj: &ObjectId, k: &str) -> ObjectId {
         .unwrap_or_else(|| panic!("{obj}.{k} is not an object"))
 }
 
+fn blk(id: ObjectId, marks: MarkSet) -> Segment {
+    Segment::Block {
+        id,
+        map: paragraph(),
+        marks,
+    }
+}
+
+fn txt(text: &str, marks: MarkSet) -> Segment {
+    Segment::Text {
+        text: text.into(),
+        marks,
+    }
+}
+
 fn check_spans(store: &dyn Store) {
     if let Some(problem) = spans_problem(store) {
         panic!("{problem}");
@@ -334,14 +318,7 @@ pub fn the_root_marker_is_position_zero(store: &mut dyn Store) {
     assert_eq!(id.to_string(), marker.to_string());
     assert_eq!(store.hydrate(&marker), Ok(Value::Map(paragraph())));
     assert_eq!(store.path_of(&marker), Some(marker_path(&l, 0)));
-    assert_eq!(
-        store.spans(),
-        vec![Segment::Block {
-            id: marker.clone(),
-            map: paragraph(),
-            marks: MarkSet::new()
-        }]
-    );
+    assert_eq!(store.spans(), vec![blk(marker.clone(), MarkSet::new())]);
     let mut keys: Vec<&str> = created.iter().map(|(k, _)| k.as_str()).collect();
     keys.sort();
     assert_eq!(
@@ -384,15 +361,8 @@ pub fn text_is_one_element_per_code_point(store: &mut dyn Store) {
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "héllo😀".into(),
-                marks: MarkSet::new()
-            }
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("héllo😀", MarkSet::new())
         ]
     );
     assert_eq!(store.insert_text(1, "").unwrap(), Vec::new());
@@ -454,32 +424,12 @@ pub fn spans_group_by_marks_and_break_at_markers(store: &mut dyn Store) {
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "h".into(),
-                marks: plain.clone()
-            },
-            Segment::Text {
-                text: "ell".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "o ".into(),
-                marks: plain.clone()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "world".into(),
-                marks: plain
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("h", plain.clone()),
+            txt("ell", bold()),
+            txt("o ", plain.clone()),
+            blk(second, MarkSet::new()),
+            txt("world", plain),
         ]
     );
     check_spans(store);
@@ -593,24 +543,10 @@ pub fn a_mark_over_a_marker_alone_is_on_that_marker(store: &mut dyn Store) {
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "a".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: hl
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: MarkSet::new()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("a", MarkSet::new()),
+            blk(second, hl),
+            txt("b", MarkSet::new()),
         ]
     );
     store
@@ -638,32 +574,12 @@ pub fn a_mark_across_a_marker_is_on_the_text_and_the_marker(store: &mut dyn Stor
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "a".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: bold()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "c".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "d".into(),
-                marks: MarkSet::new()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("a", MarkSet::new()),
+            txt("b", bold()),
+            blk(second, bold()),
+            txt("c", bold()),
+            txt("d", MarkSet::new()),
         ]
     );
     check_spans(store);
@@ -687,32 +603,12 @@ pub fn a_cleared_sub_range_across_a_marker_is_absent_from_it(store: &mut dyn Sto
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "a".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Block {
-                id: second,
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "c".into(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "d".into(),
-                marks: bold()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("a", bold()),
+            txt("b", MarkSet::new()),
+            blk(second, MarkSet::new()),
+            txt("c", MarkSet::new()),
+            txt("d", bold()),
         ]
     );
     check_spans(store);
@@ -721,11 +617,6 @@ pub fn a_cleared_sub_range_across_a_marker_is_absent_from_it(store: &mut dyn Sto
 /// Deleting text beside a block marker leaves the marker's own marks
 /// alone, with another mark in force where the deletion starts: the text
 /// before the marker, the text after it, and a run reaching up to it.
-///
-/// A store that keeps marks as formatting boundaries (Yjs does) cleans
-/// up the boundaries a deletion leaves behind, and a cleanup that walks
-/// past a marker takes the marker's marks with it (Yrs 0.28's does, and
-/// silently: every other case here passed on a store with that bug).
 pub fn deleting_text_beside_a_marker_keeps_the_markers_marks(store: &mut dyn Store) {
     let hl = marks(&[("hl", Scalar::from("x"))]);
     let link = |s: &str| marks(&[("link", Scalar::from(s))]);
@@ -751,24 +642,10 @@ pub fn deleting_text_beside_a_marker_keeps_the_markers_marks(store: &mut dyn Sto
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "x".into(),
-                marks: link("u")
-            },
-            Segment::Block {
-                id: second.clone(),
-                map: paragraph(),
-                marks: hl.clone()
-            },
-            Segment::Text {
-                text: "b".into(),
-                marks: MarkSet::new()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("x", link("u")),
+            blk(second.clone(), hl.clone()),
+            txt("b", MarkSet::new()),
         ]
     );
     check_spans(store);
@@ -819,11 +696,7 @@ pub fn deleting_text_beside_a_marker_keeps_the_markers_marks(store: &mut dyn Sto
 /// A peer's change to a marker's mark, a clearing included, survives
 /// this replica's concurrent delete of the text just before the marker:
 /// the delete never touched the mark, so after both merges both replicas
-/// read the peer's value. It is the delete of
-/// [`deleting_text_beside_a_marker_keeps_the_markers_marks`], where a
-/// store that keeps marks as formatting boundaries could lose the
-/// marker's marks; one that wrote them back as a new change would
-/// outrank the peer's. Only on a store with the merge capability.
+/// read the peer's value.
 pub fn a_peers_mark_on_a_marker_survives_a_delete_beside_it(store: &mut dyn Store) {
     if !store.capabilities().merge {
         return;
@@ -859,6 +732,64 @@ pub fn a_peers_mark_on_a_marker_survives_a_delete_beside_it(store: &mut dyn Stor
                 "{which}, after the peer set {peers:?}"
             );
             check_spans(replica);
+        }
+    }
+}
+
+/// Two replicas that give one mark the same value, or clear it, over
+/// ranges that overlap at once agree on it over both ranges, whichever
+/// merges first and whoever carries the changes: the end of one's range
+/// ends nothing of the other's.
+pub fn overlapping_marks_made_at_once_cover_both_ranges(store: &mut dyn Store) {
+    if !store.capabilities().merge {
+        return;
+    }
+    let bold = |on: bool| on.then_some(Scalar::Bool(true));
+    for (first, second) in [(1..6, 4..9), (1..9, 4..6), (1..6, 1..9), (1..6, 6..9)] {
+        for (on, mine_first) in [(true, true), (true, false), (false, true), (false, false)] {
+            let case = format!("{first:?} and {second:?}, on {on}, mine first {mine_first}");
+            let mut mine = store.clone_with_new_actor();
+            layout(&mut *mine);
+            mine.insert_text(1, "hello world").unwrap();
+            if !on {
+                mine.mark(1..12, "bold", bold(true), Expand::After).unwrap();
+            }
+            mine.commit();
+            let mut peer = mine.fork().unwrap();
+            let mut relay = mine.fork().unwrap();
+            for (replica, range) in [(&mut mine, &first), (&mut peer, &second)] {
+                replica
+                    .mark(range.clone(), "bold", bold(on), Expand::After)
+                    .unwrap();
+                replica.commit();
+            }
+            let merge = |into: &mut dyn Store, from: &mut dyn Store| {
+                into.merge(from).unwrap();
+                let settled = into.replicated().unwrap().settle_marks();
+                settled.unwrap();
+                into.commit();
+            };
+            if mine_first {
+                merge(&mut *relay, &mut *peer);
+                merge(&mut *mine, &mut *relay);
+                merge(&mut *peer, &mut *mine);
+            } else {
+                merge(&mut *relay, &mut *mine);
+                merge(&mut *peer, &mut *relay);
+                merge(&mut *mine, &mut *peer);
+            }
+            merge(&mut *relay, &mut *peer);
+            merge(&mut *relay, &mut *mine);
+            merge(&mut *mine, &mut *relay);
+            merge(&mut *peer, &mut *relay);
+            for replica in [&*mine, &*peer, &*relay] {
+                for pos in 1..12 {
+                    let covered = first.contains(&pos) || second.contains(&pos);
+                    let got = effective(&replica.marks_at(pos)).contains_key("bold");
+                    assert_eq!(got, covered == on, "{case}: at {pos}");
+                }
+                check_spans(replica);
+            }
         }
     }
 }
@@ -934,23 +865,10 @@ pub fn clearing_is_a_none_mark_in_patches_and_absent_in_reads(store: &mut dyn St
     assert_eq!(
         store.spans(),
         vec![
-            Segment::Block {
-                id: l.root_block.clone(),
-                map: paragraph(),
-                marks: MarkSet::new()
-            },
-            Segment::Text {
-                text: "he".into(),
-                marks: bold()
-            },
-            Segment::Text {
-                text: "ll".into(),
-                marks: plain
-            },
-            Segment::Text {
-                text: "o".into(),
-                marks: bold()
-            },
+            blk(l.root_block.clone(), MarkSet::new()),
+            txt("he", bold()),
+            txt("ll", plain),
+            txt("o", bold()),
         ]
     );
     check_spans(store);
@@ -1017,211 +935,168 @@ fn assert_one_of(got: &Option<Scalar>, allowed: &[Option<Scalar>], what: &str) {
 
 const EXPANSIONS: [Expand; 4] = [Expand::None, Expand::Before, Expand::After, Expand::Both];
 
+fn seam_value(c: char) -> Option<Scalar> {
+    match c {
+        '-' => None,
+        '*' => Some(Scalar::Bool(true)),
+        c => Some(Scalar::from(c.to_string().as_str())),
+    }
+}
+
+fn assert_typed(
+    store: &mut dyn Store,
+    seam: (&str, &str, Calls<'_>),
+    at: usize,
+    allowed: &str,
+    what: &str,
+) {
+    let (text, name, calls) = seam;
+    let got = typed_at_seam(store, text, name, calls, at);
+    let allowed: Vec<_> = allowed.chars().map(seam_value).collect();
+    assert_one_of(&got, &allowed, what);
+}
+
+type SeamCalls<'a> = &'a [(Range<usize>, char)];
+type SeamProbes<'a> = &'a [(usize, [&'a str; 4], &'a str)];
+type FixedProbes<'a> = &'a [(usize, &'a str, &'a str)];
+
+fn probe_every_expansion(
+    store: &mut dyn Store,
+    text: &str,
+    name: &str,
+    calls: SeamCalls<'_>,
+    probes: SeamProbes<'_>,
+) {
+    for (i, e) in EXPANSIONS.into_iter().enumerate() {
+        let calls: Vec<_> = calls
+            .iter()
+            .map(|(range, value)| (range.clone(), seam_value(*value), e))
+            .collect();
+        for (at, allowed, what) in probes {
+            let what = format!("{what} under {e:?}");
+            assert_typed(store, (text, name, &calls), *at, allowed[i], &what);
+        }
+    }
+}
+
 /// Store-defined case 1 of [`Store::mark`]: two calls with the same
 /// value over abutting ranges, one expansion for the name. Under
 /// `Before`, `After` and `Both` text typed at the seam joins, as the
-/// neighbor rule says, on every store. Under `None` the rule joins and a
-/// store that keeps the calls apart may not: either answer passes. Away
-/// from the seam (inside either call, at the outer edges) the rule is
-/// exact under every expansion.
+/// neighbor rule says, on every store.
 pub fn typing_at_a_seam_between_two_calls_with_the_same_value(store: &mut dyn Store) {
     layout(store);
-    let on = || Some(Scalar::Bool(true));
-    for e in EXPANSIONS {
-        let calls: Calls<'_> = &[(1..3, on(), e), (3..6, on(), e)];
-        let mut probe = |at| typed_at_seam(store, "-hello-", "hl", calls, at);
-        let seam = probe(3);
-        if e == Expand::None {
-            assert_one_of(&seam, &[None, on()], "the seam under None");
-        } else {
-            assert_eq!(seam, on(), "the seam under {e:?}");
-        }
-        assert_eq!(probe(2), on(), "inside the first call under {e:?}");
-        assert_eq!(probe(4), on(), "inside the second call under {e:?}");
-        let joins_start = matches!(e, Expand::Before | Expand::Both);
-        let joins_end = matches!(e, Expand::After | Expand::Both);
-        assert_eq!(
-            probe(1),
-            on().filter(|_| joins_start),
-            "the start under {e:?}"
-        );
-        assert_eq!(probe(6), on().filter(|_| joins_end), "the end under {e:?}");
-    }
+    probe_every_expansion(
+        store,
+        "-hello-",
+        "hl",
+        &[(1..3, '*'), (3..6, '*')],
+        &[
+            (3, ["-*", "*", "*", "*"], "the seam"),
+            (2, ["*", "*", "*", "*"], "inside the first call"),
+            (4, ["*", "*", "*", "*"], "inside the second call"),
+            (1, ["-", "*", "-", "*"], "the start"),
+            (6, ["-", "-", "*", "*"], "the end"),
+        ],
+    );
     check_spans(store);
 }
 
 /// Store-defined case 2 of [`Store::mark`]: a later call with a different
 /// value, or a clearing, meeting an earlier call's run, one expansion
 /// for the name. Under `Before` and `After` every place follows the
-/// neighbor rule exactly. Under `None`, where the neighbors differ and
-/// an earlier run spans the place, a store may give that run's value
-/// (even one neither neighbor shows) where the rule gives nothing; under
-/// `Both`, where the left neighbor's call is the newer, a store may give
-/// its value where the rule gives the right's. Everywhere else the rule
-/// is exact under every expansion.
+/// neighbor rule exactly.
 pub fn typing_where_a_later_value_or_clearing_meets_an_earlier_run(store: &mut dyn Store) {
     layout(store);
-    let v = |s: &str| Some(Scalar::from(s));
-    let on = || Some(Scalar::Bool(true));
-    for e in EXPANSIONS {
-        let (none, before, after, both) = (
-            e == Expand::None,
-            e == Expand::Before,
-            e == Expand::After,
-            e == Expand::Both,
-        );
-        let pick = |n: Option<Scalar>, b: Option<Scalar>, a: Option<Scalar>, bo: Option<Scalar>| {
-            if none {
-                n
-            } else if before {
-                b
-            } else if after {
-                a
-            } else {
-                bo
-            }
-        };
-
-        let nested: Calls<'_> = &[(1..8, v("a"), e), (3..5, v("b"), e)];
-        let mut probe = |at| typed_at_seam(store, "-abcdefg-", "link", nested, at);
-        let inner_start = probe(3);
-        if none {
-            assert_one_of(&inner_start, &[None, v("a")], "nested, inner start, None");
-        } else {
-            assert_eq!(
-                inner_start,
-                pick(None, v("b"), v("a"), v("b")),
-                "nested, inner start, {e:?}"
-            );
-        }
-        let inner_end = probe(5);
-        if none {
-            assert_one_of(&inner_end, &[None, v("a")], "nested, inner end, None");
-        } else if both {
-            assert_one_of(&inner_end, &[v("a"), v("b")], "nested, inner end, Both");
-        } else {
-            assert_eq!(
-                inner_end,
-                pick(None, v("a"), v("b"), None),
-                "nested, inner end, {e:?}"
-            );
-        }
-        assert_eq!(probe(2), v("a"), "nested, inside the outer run, {e:?}");
-        assert_eq!(probe(4), v("b"), "nested, inside the inner run, {e:?}");
-        assert_eq!(
-            probe(6),
-            v("a"),
-            "nested, inside the outer run past the inner, {e:?}"
-        );
-        assert_eq!(
-            probe(1),
-            pick(None, v("a"), None, v("a")),
-            "nested, outer start, {e:?}"
-        );
-        assert_eq!(
-            probe(8),
-            pick(None, None, v("a"), v("a")),
-            "nested, outer end, {e:?}"
-        );
-
-        let pair: Calls<'_> = &[(1..8, v("a"), e), (3..5, v("b"), e), (5..7, v("c"), e)];
-        let between = typed_at_seam(store, "-abcdefg-", "link", pair, 5);
-        if none {
-            assert_one_of(&between, &[None, v("a")], "between two nested values, None");
-        } else {
-            assert_eq!(
-                between,
-                pick(None, v("c"), v("b"), v("c")),
-                "between two nested values, {e:?}"
-            );
-        }
-
-        let left_first: Calls<'_> = &[(1..3, v("a"), e), (3..6, v("b"), e)];
-        let right_first: Calls<'_> = &[(3..6, v("b"), e), (1..3, v("a"), e)];
-        let seam = pick(None, v("b"), v("a"), v("b"));
-        assert_eq!(
-            typed_at_seam(store, "-hello-", "link", left_first, 3),
-            seam,
-            "abutting values, left first, {e:?}"
-        );
-        let got = typed_at_seam(store, "-hello-", "link", right_first, 3);
-        if both {
-            assert_one_of(
-                &got,
-                &[v("a"), v("b")],
-                "abutting values, right first, Both",
-            );
-        } else {
-            assert_eq!(got, seam, "abutting values, right first, {e:?}");
-        }
-
-        let cleared: Calls<'_> = &[(1..6, on(), e), (3..5, None, e)];
-        let mut probe = |at| typed_at_seam(store, "-hello-", "bold", cleared, at);
-        let clear_start = probe(3);
-        if none {
-            assert_one_of(&clear_start, &[None, on()], "cleared, its start, None");
-        } else {
-            assert_eq!(
-                clear_start,
-                pick(None, None, on(), None),
-                "cleared, its start, {e:?}"
-            );
-        }
-        let clear_end = probe(5);
-        if none || both {
-            assert_one_of(&clear_end, &[None, on()], "cleared, its end, {e:?}");
-        } else {
-            assert_eq!(
-                clear_end,
-                pick(None, on(), None, None),
-                "cleared, its end, {e:?}"
-            );
-        }
-        assert_eq!(probe(4), None, "cleared, inside the clearing, {e:?}");
-        assert_eq!(probe(2), on(), "cleared, inside the run, {e:?}");
-        assert_eq!(
-            probe(1),
-            pick(None, on(), None, on()),
-            "cleared, the run's start, {e:?}"
-        );
-        assert_eq!(
-            probe(6),
-            pick(None, None, on(), on()),
-            "cleared, the run's end, {e:?}"
-        );
+    let table: &[(&str, &str, SeamCalls<'_>, SeamProbes<'_>)] = &[
+        (
+            "-abcdefg-",
+            "link",
+            &[(1..8, 'a'), (3..5, 'b')],
+            &[
+                (3, ["-a", "b", "a", "b"], "nested, inner start"),
+                (5, ["-a", "a", "b", "ab"], "nested, inner end"),
+                (2, ["a", "a", "a", "a"], "nested, inside the outer run"),
+                (4, ["b", "b", "b", "b"], "nested, inside the inner run"),
+                (6, ["a", "a", "a", "a"], "nested, past the inner run"),
+                (1, ["-", "a", "-", "a"], "nested, outer start"),
+                (8, ["-", "-", "a", "a"], "nested, outer end"),
+            ],
+        ),
+        (
+            "-abcdefg-",
+            "link",
+            &[(1..8, 'a'), (3..5, 'b'), (5..7, 'c')],
+            &[(5, ["-a", "c", "b", "c"], "between two nested values")],
+        ),
+        (
+            "-hello-",
+            "link",
+            &[(1..3, 'a'), (3..6, 'b')],
+            &[(3, ["-", "b", "a", "b"], "abutting values, left first")],
+        ),
+        (
+            "-hello-",
+            "link",
+            &[(3..6, 'b'), (1..3, 'a')],
+            &[(3, ["-", "b", "a", "ab"], "abutting values, right first")],
+        ),
+        (
+            "-hello-",
+            "bold",
+            &[(1..6, '*'), (3..5, '-')],
+            &[
+                (3, ["-*", "-", "*", "-"], "cleared, its start"),
+                (5, ["-*", "*", "-", "-*"], "cleared, its end"),
+                (4, ["-", "-", "-", "-"], "cleared, inside the clearing"),
+                (2, ["*", "*", "*", "*"], "cleared, inside the run"),
+                (1, ["-", "*", "-", "*"], "cleared, the run's start"),
+                (6, ["-", "-", "*", "*"], "cleared, the run's end"),
+            ],
+        ),
+    ];
+    for (text, name, calls, probes) in table {
+        probe_every_expansion(store, text, name, calls, probes);
     }
     check_spans(store);
 }
 
 /// Store-defined case 3 of [`Store::mark`]: one name marked with
-/// different expansions over time. An earlier call's expansion may still
-/// decide at its edges, so text typed there may get a value the name held
-/// before, even one since cleared; and where the two sides' latest calls
-/// passed different expansions, which decides is the store's (per name,
-/// the latest; per element or per call, each side's own). Either answer
-/// passes there. Inside a run, and at edges no earlier call reaches, the
-/// rule is exact.
+/// different expansions over time.
 pub fn typing_where_a_name_changed_expansion_between_calls(store: &mut dyn Store) {
     layout(store);
     let on = || Some(Scalar::Bool(true));
-    let tail: Calls<'_> = &[(1..6, on(), Expand::After), (4..6, None, Expand::None)];
-    let mut probe = |at| typed_at_seam(store, "-hello-", "bold", tail, at);
-    assert_one_of(&probe(6), &[None, on()], "a cleared tail's end");
-    assert_one_of(&probe(4), &[on(), None], "where the run meets the clearing");
-    assert_eq!(probe(5), None, "inside the clearing");
-    assert_eq!(probe(1), None, "the run's start");
-
-    let again: Calls<'_> = &[(1..6, on(), Expand::After), (1..6, on(), Expand::None)];
-    let mut probe = |at| typed_at_seam(store, "-hello-", "bold", again, at);
-    assert_one_of(&probe(6), &[None, on()], "a re-marked run's end");
-    assert_eq!(probe(3), on(), "inside a re-marked run");
-    assert_eq!(probe(1), None, "a re-marked run's start");
-
-    let gone: Calls<'_> = &[(1..6, on(), Expand::Before), (1..6, None, Expand::None)];
-    let mut probe = |at| typed_at_seam(store, "-hello-", "bold", gone, at);
-    assert_one_of(&probe(1), &[None, on()], "a cleared run's start");
-    assert_eq!(probe(3), None, "inside a cleared run");
-    assert_eq!(probe(6), None, "a cleared run's end");
+    let table: &[(Calls<'_>, FixedProbes<'_>)] = &[
+        (
+            &[(1..6, on(), Expand::After), (4..6, None, Expand::None)],
+            &[
+                (6, "-*", "a cleared tail's end"),
+                (4, "*-", "where the run meets the clearing"),
+                (5, "-", "inside the clearing"),
+                (1, "-", "the run's start"),
+            ],
+        ),
+        (
+            &[(1..6, on(), Expand::After), (1..6, on(), Expand::None)],
+            &[
+                (6, "-*", "a re-marked run's end"),
+                (3, "*", "inside a re-marked run"),
+                (1, "-", "a re-marked run's start"),
+            ],
+        ),
+        (
+            &[(1..6, on(), Expand::Before), (1..6, None, Expand::None)],
+            &[
+                (1, "-*", "a cleared run's start"),
+                (3, "-", "inside a cleared run"),
+                (6, "-", "a cleared run's end"),
+            ],
+        ),
+    ];
+    for (calls, probes) in table {
+        for (at, allowed, what) in *probes {
+            assert_typed(store, ("-hello-", "bold", calls), *at, allowed, what);
+        }
+    }
     check_spans(store);
 }
 
@@ -1253,9 +1128,6 @@ fn typed_after_deleting(
 /// Store-defined case 4 of [`Store::mark`]: text typed where deleted
 /// elements lie between its neighbors may get what the calls reaching
 /// some place among them give, not the rule's answer over the neighbors.
-/// Each probe accepts the rule's answer and what a store placing the text
-/// among the deleted elements gives; the same marks made after the
-/// deletion, with nothing deleted between, pin the rule exactly.
 pub fn typing_where_deleted_elements_lie_between_the_neighbors(store: &mut dyn Store) {
     layout(store);
     let em = || Some(Scalar::Bool(true));
@@ -1817,13 +1689,6 @@ pub fn cursors_name_elements_and_survive_edits(store: &mut dyn Store) {
 /// An `After` cursor on a deleted element resolves to the next
 /// surviving element, through further deletions, to the end when nothing
 /// follows.
-///
-/// `After` only: it is the one side a model makes cursors with. Where a
-/// deleted element's `Before` cursor lands is store-defined (see
-/// [`Cursor`]); the in-memory store pins its own answer in its unit
-/// tests. So is whether text typed later at the deleted run's place
-/// counts before it: both answers pass at the end, and the in-memory
-/// store and Automerge (before) pin theirs in their own tests.
 pub fn a_cursor_on_a_deleted_element_resolves_to_its_neighbor(store: &mut dyn Store) {
     layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -1849,8 +1714,7 @@ pub fn a_cursor_on_a_deleted_element_resolves_to_its_neighbor(store: &mut dyn St
 /// Text inserted at a deleted element's place sits on one side of it,
 /// and which is the store's ([`Cursor`]): the cursor resolves to one end
 /// of the inserted text, the new text (after) or the old neighbor
-/// (before). Nothing else moves it: typing elsewhere, before or after the
-/// place, shifts it as it shifts any position.
+/// (before).
 pub fn text_typed_at_a_deleted_place_sits_on_one_side_of_it(store: &mut dyn Store) {
     layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -1872,8 +1736,7 @@ pub fn text_typed_at_a_deleted_place_sits_on_one_side_of_it(store: &mut dyn Stor
 /// A cursor that names no element of the sequence is `InvalidCursor`,
 /// on either side, whatever its string: not the store's id form at all,
 /// empty, starting with a multi-byte character, or the id of an object
-/// that is not a block marker. Never a panic. At a version too, on a
-/// store with the `history` capability.
+/// that is not a block marker. Never a panic.
 pub fn cursors_that_name_no_element_are_refused(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "abc").unwrap();
@@ -1968,8 +1831,7 @@ pub fn reads_at_the_current_version_match_the_present(store: &mut dyn Store) {
 /// At-version reads at an earlier version see the sequence as it stood
 /// then: its length, the element at each place (one deleted since
 /// included), and where a cursor was. A model's
-/// `cursor_at_version` / `position_at_version` are these. Only on a store
-/// with the `history` capability.
+/// `cursor_at_version` / `position_at_version` are these.
 pub fn reads_at_an_earlier_version_see_the_sequence_as_it_was(store: &mut dyn Store) {
     if !store.capabilities().history {
         return;
@@ -2096,8 +1958,7 @@ pub fn the_version_moves_only_with_a_commit_that_did_something(store: &mut dyn S
 /// A put of the scalar a key already holds is no change: no op, no
 /// patch, and the version stays where it was, so a caller that asks "has
 /// anything happened since" hears no. A different scalar is a change even
-/// when it reads alike (`Uint(1)` over `Int(1)`). `F64` is left out: a
-/// `NaN` or a zero of the other sign is store-defined (trait docs).
+/// when it reads alike (`Uint(1)` over `Int(1)`).
 pub fn a_put_of_the_value_already_there_is_no_change(store: &mut dyn Store) {
     let l = layout(store);
     let held = [
@@ -2152,10 +2013,7 @@ pub fn a_put_of_the_value_already_there_is_no_change(store: &mut dyn Store) {
 /// `abandon` puts everything back as the last commit left it: content,
 /// marks, maps, lists and the version. Identity only where the contract
 /// promises it (see [`Store::abandon`]): what the transaction did not
-/// delete keeps its id, and what it created is gone. The ids of what it
-/// deleted (the `rows` list, two characters) may come back new; the
-/// in-memory store and Automerge keep them, and pin that in their own
-/// tests.
+/// delete keeps its id, and what it created is gone.
 pub fn abandon_rolls_back_everything_since_the_last_commit(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -2214,11 +2072,7 @@ pub fn abandon_rolls_back_everything_since_the_last_commit(store: &mut dyn Store
 /// What `abandon` answers: every element and object the transaction
 /// deleted either kept its id (it is where it was) or is named in the
 /// answer with the copy that now stands in its place, and nothing the
-/// transaction left alone is named. Here the deleted things are
-/// characters on both sides of a block marker, the marker and the
-/// objects in it, a list element, and a map holding a list with an
-/// element. A store that keeps
-/// ids (the in-memory store, Automerge) answers nothing.
+/// transaction left alone is named.
 pub fn abandon_reports_what_it_put_back_under_new_ids(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -2339,6 +2193,17 @@ pub fn patches_are_collected_only_between_begin_log_and_take(store: &mut dyn Sto
          in the one open transaction"
     );
     assert_eq!(store.version(), v);
+}
+
+fn replay_field_text(store: &dyn Store, f: &ObjectId, before: &str, patches: &[Patch]) -> String {
+    let path = store.path_of(f);
+    let mut mirror = Mirror::default();
+    mirror.texts.insert(f.clone(), before.chars().collect());
+    for patch in patches.iter().filter(|p| p.obj == *f) {
+        assert_eq!(Some(&patch.path), path.as_ref(), "the field's path");
+        mirror.apply_to_text(patch);
+    }
+    mirror.texts[f].iter().collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2594,14 +2459,6 @@ fn replay_to_truth(store: &dyn Store, before: &Mirror, content: &ObjectId, patch
 
 /// Each object's patches are in running coordinates, and applied in the
 /// order given they leave a reader with exactly what the store reads.
-///
-/// Deliberately loose, so that no store's grouping is pinned: a store
-/// may merge ops into fewer patches (Automerge sends `insert "abc"`,
-/// `insert "xy"` at 2 and `delete 1` as one `SpliceText "xybc"`, across
-/// commits inside one log too) and may give a spliced run the marks it
-/// ended with rather than a `Mark` after it. Do not re-tighten this to
-/// one patch per op: a model applies the patches, it does not count
-/// them.
 pub fn patches_arrive_in_running_coordinates(store: &mut dyn Store) {
     let l = layout(store);
     let before = Mirror::read(store);
@@ -2633,17 +2490,6 @@ pub fn patches_arrive_in_running_coordinates(store: &mut dyn Store) {
 /// Every patch says which object it landed on and how to reach it from
 /// the root, so a reader can route a marker's attribute, a side object's
 /// list and the content apart; applied in order they reproduce the store.
-///
-/// Deliberately loose about grouping, so that no store's is pinned:
-/// Automerge orders one log's patches by object id rather than by op
-/// (the content's marker insert first, then the `objects` root, the
-/// root marker, its `attrs`, the table, the new marker), and sends
-/// nothing for ops that cancel within the log (a list element inserted
-/// and deleted), though it keeps a map put that a later delete undid. A
-/// patch may even arrive before the one that created its object; the
-/// mirror takes that. Do not re-tighten this to op order or to a patch
-/// per op: a model routes each patch by its own `obj` and `path` and
-/// needs nothing else.
 pub fn patches_route_by_object_and_path(store: &mut dyn Store) {
     let l = layout(store);
     store.insert_text(1, "hello").unwrap();
@@ -2737,9 +2583,7 @@ pub fn abandon_drops_the_log_and_stops_logging(store: &mut dyn Store) {
 /// holds and what `merge`, `fork` and `save` do: `merge` exactly on a
 /// [`ReplicatedStore`], `persist` exactly on a
 /// [`PersistentStore`](crate::adapter::store::PersistentStore), and a
-/// delivery only from a replicated store. Without the merge capability
-/// there is no `fork` either, since a replica that cannot be merged back
-/// is not one.
+/// delivery only from a replicated store.
 pub fn capabilities_tell_the_truth(store: &mut dyn Store) {
     let caps = store.capabilities();
     assert_eq!(caps.merge, store.tier().replicated().is_some());
@@ -2914,8 +2758,7 @@ pub fn a_merge_of_another_document_is_refused(store: &mut dyn Store) {
 /// A packet ([`ReplicatedStore::receive`]) is taken whole or not at all:
 /// bytes cut short, and a whole packet with bytes after it that are not
 /// one, are `InvalidData` and change nothing. A packet taken twice changes
-/// nothing the second time and says it was held. A store that keeps no
-/// replicas has no packets to take.
+/// nothing the second time and says it was held.
 pub fn a_packet_is_taken_whole_or_not_at_all(store: &mut dyn Store) {
     let delivery = store.capabilities().delivery;
     if delivery == Delivery::None {
@@ -2964,7 +2807,7 @@ pub fn a_packet_is_taken_whole_or_not_at_all(store: &mut dyn Store) {
 /// maps under it, go through as into ones still there (an undo puts back
 /// a block's attributes after a peer deleted the block), change nothing
 /// anyone reads (the marker stays deleted, with no path), and an abandon
-/// takes them back. Only on a store with the merge capability.
+/// takes them back.
 pub fn writes_into_a_marker_a_merge_deleted_go_through(store: &mut dyn Store) {
     if !store.capabilities().merge {
         return;
@@ -3011,12 +2854,6 @@ pub fn writes_into_a_marker_a_merge_deleted_go_through(store: &mut dyn Store) {
 
 /// A clone, made between transactions, has the same content under its
 /// own actor, and the two edit independently.
-///
-/// Only between transactions: a model copies a document to try an edit
-/// out, never with one open, and Automerge commits an open transaction
-/// (under the old actor) when a copy gets its new actor, so what a copy
-/// made mid-transaction holds is not pinned (see
-/// [`Store::clone_with_new_actor`]).
 pub fn a_clone_is_an_independent_copy_between_transactions(store: &mut dyn Store) {
     layout(store);
     store.insert_text(1, "open").unwrap();
@@ -3047,8 +2884,7 @@ pub fn a_clone_is_an_independent_copy_between_transactions(store: &mut dyn Store
 /// every op: text, markers, deletions across markers, marks over markers,
 /// map puts and deletes, list inserts and deletes, cursors, commits,
 /// abandons and the change feed ([`random_scripts`] says what is compared
-/// and where the contract lets the stores differ). Twelve seeds of 200
-/// ops; an adapter runs a longer sweep with [`random_scripts`] directly.
+/// and where the contract lets the stores differ).
 pub fn random_scripts_read_as_on_the_memory_store(store: &mut dyn Store) {
     random_scripts(store, 1..13, 200);
 }
@@ -3056,9 +2892,7 @@ pub fn random_scripts_read_as_on_the_memory_store(store: &mut dyn Store) {
 /// Random edits on three replicas merged into one another, the change
 /// feed on and off ([`random_merges`] says what is checked): each merge's
 /// patches replay to what the store reads, and what it reads is what a
-/// fresh copy of it reads. Eight seeds of 60 rounds; an adapter runs a
-/// longer sweep with [`random_merges`] directly. Passes at once on a store
-/// without the merge capability.
+/// fresh copy of it reads.
 pub fn random_merges_patch_and_read_as_a_fresh_copy(store: &mut dyn Store) {
     random_merges(store, 1..9, 60);
 }
@@ -3086,8 +2920,7 @@ fn field_ids(store: &dyn Store, text: &ObjectId) -> Vec<ElementId> {
 /// spliced in code points; every character an id, which resolves where
 /// it is, and once deleted to its next survivor; so an undo by identity
 /// puts deleted text back in front of the character that followed it,
-/// and takes inserted text back wherever it now is. It reads through the
-/// ordinary object reads as a text where it sits.
+/// and takes inserted text back wherever it now is.
 pub fn a_field_text_is_read_and_spliced_by_identity(store: &mut dyn Store) {
     let l = layout(store);
     let Some((side, f)) = card_with_label(store, &l) else {
@@ -3363,22 +3196,7 @@ pub fn a_field_texts_patches_land_on_the_field(store: &mut dyn Store) {
             if key == "label" && *id == f),
         "{created:?}"
     );
-    let path = store.path_of(&f).unwrap();
-    let mut replay: Vec<char> = Vec::new();
-    for p in patches.iter().filter(|p| p.obj == f) {
-        assert_eq!(p.path, path, "the field's path");
-        match &p.action {
-            PatchAction::SpliceText { index, text, marks } => {
-                assert!(marks.is_empty(), "a field text holds no marks");
-                replay.splice(*index..*index, text.chars());
-            }
-            PatchAction::DeleteSeq { index, len } => {
-                replay.drain(*index..*index + *len);
-            }
-            other => panic!("not a text patch: {other:?}"),
-        }
-    }
-    assert_eq!(replay.iter().collect::<String>(), ">hello world");
+    assert_eq!(replay_field_text(store, &f, "", &patches), ">hello world");
     assert!(
         patches.iter().all(|p| p.obj == f || p.obj == side),
         "nothing else changed: {patches:#?}"
@@ -3476,9 +3294,7 @@ pub fn concurrent_field_splices_both_survive_a_merge(store: &mut dyn Store) {
 /// A cursor on an element deleted here resolves, after a merge, to the
 /// place the element held among a peer's insertions: after what the peer
 /// put right before it, before what the peer put right after it. This
-/// holds in the sequence, in a field text and in a list. A store that
-/// keeps no deleted list elements may refuse the list's cursor
-/// ([`Store::list_position`]). Only on a store with the merge capability.
+/// holds in the sequence, in a field text and in a list.
 pub fn a_deleted_elements_cursor_keeps_its_place_among_a_peers_insertions(store: &mut dyn Store) {
     if !store.capabilities().merge {
         return;
@@ -3564,7 +3380,7 @@ pub fn a_merged_field_edit_is_patched_on_the_field(store: &mut dyn Store) {
     let alt = object_id(&*other, &side, "alt");
     other.text_object_splice(&alt, 0, 0, "new").unwrap();
     other.commit();
-    let before: Vec<char> = store.text_object_read(&f).unwrap().chars().collect();
+    let before = store.text_object_read(&f).unwrap();
     store.begin_log();
     store.merge(&mut *other).unwrap();
     let patches = store.take_patches();
@@ -3574,20 +3390,7 @@ pub fn a_merged_field_edit_is_patched_on_the_field(store: &mut dyn Store) {
             .any(|p| matches!(p.action, PatchAction::Reset)),
         "a field edit is no reset: {patches:#?}"
     );
-    let mut replay = before;
-    for p in patches.iter().filter(|p| p.obj == f) {
-        assert_eq!(Some(p.path.clone()), store.path_of(&f));
-        match &p.action {
-            PatchAction::SpliceText { index, text, .. } => {
-                replay.splice(*index..*index, text.chars());
-            }
-            PatchAction::DeleteSeq { index, len } => {
-                replay.drain(*index..*index + *len);
-            }
-            other => panic!("not a text patch: {other:?}"),
-        }
-    }
-    assert_eq!(replay.iter().collect::<String>(), "a🌍XYcd");
+    assert_eq!(replay_field_text(store, &f, &before, &patches), "a🌍XYcd");
     assert_eq!(store.text_object_read(&f).unwrap(), "a🌍XYcd");
     assert!(
         patches.iter().any(|p| p.obj == side),
@@ -3608,278 +3411,90 @@ pub fn a_merged_field_edit_is_patched_on_the_field(store: &mut dyn Store) {
     );
 }
 
+macro_rules! cases {
+    ($($case:ident),* $(,)?) => {
+        vec![$((stringify!($case), $case as ConformanceCase)),*]
+    };
+}
+
 /// One conformance case: takes a fresh, empty store, panics on the first
 /// thing it finds wrong.
 pub type ConformanceCase = fn(&mut dyn Store);
 
 /// Every case, by name. A harness runs each on a fresh store.
 pub fn all() -> Vec<(&'static str, ConformanceCase)> {
-    vec![
-        (
-            "an_empty_store_has_a_root_and_nothing_else",
-            an_empty_store_has_a_root_and_nothing_else,
-        ),
-        (
-            "the_layout_is_built_through_the_trait",
-            the_layout_is_built_through_the_trait,
-        ),
-        (
-            "the_root_marker_is_position_zero",
-            the_root_marker_is_position_zero,
-        ),
-        (
-            "text_is_one_element_per_code_point",
-            text_is_one_element_per_code_point,
-        ),
-        ("ids_are_stable_across_edits", ids_are_stable_across_edits),
-        ("delete_takes_markers_with_it", delete_takes_markers_with_it),
-        (
-            "spans_group_by_marks_and_break_at_markers",
-            spans_group_by_marks_and_break_at_markers,
-        ),
-        (
-            "insert_block_creates_objects_by_key",
-            insert_block_creates_objects_by_key,
-        ),
-        ("a_mark_covers_its_range", a_mark_covers_its_range),
-        (
-            "a_mark_over_a_marker_alone_is_on_that_marker",
-            a_mark_over_a_marker_alone_is_on_that_marker,
-        ),
-        (
-            "a_mark_across_a_marker_is_on_the_text_and_the_marker",
-            a_mark_across_a_marker_is_on_the_text_and_the_marker,
-        ),
-        (
-            "a_cleared_sub_range_across_a_marker_is_absent_from_it",
-            a_cleared_sub_range_across_a_marker_is_absent_from_it,
-        ),
-        (
-            "deleting_text_beside_a_marker_keeps_the_markers_marks",
-            deleting_text_beside_a_marker_keeps_the_markers_marks,
-        ),
-        (
-            "a_peers_mark_on_a_marker_survives_a_delete_beside_it",
-            a_peers_mark_on_a_marker_survives_a_delete_beside_it,
-        ),
-        (
-            "expand_none_keeps_boundary_inserts_outside",
-            expand_none_keeps_boundary_inserts_outside,
-        ),
-        (
-            "expand_before_joins_inserts_at_the_start",
-            expand_before_joins_inserts_at_the_start,
-        ),
-        (
-            "expand_after_joins_inserts_at_the_end",
-            expand_after_joins_inserts_at_the_end,
-        ),
-        (
-            "expand_both_joins_inserts_at_either_end",
-            expand_both_joins_inserts_at_either_end,
-        ),
-        (
-            "clearing_is_a_none_mark_in_patches_and_absent_in_reads",
-            clearing_is_a_none_mark_in_patches_and_absent_in_reads,
-        ),
-        (
-            "text_at_a_cleared_edge_joins_the_clearing",
-            text_at_a_cleared_edge_joins_the_clearing,
-        ),
-        (
-            "typing_at_a_seam_between_two_calls_with_the_same_value",
-            typing_at_a_seam_between_two_calls_with_the_same_value,
-        ),
-        (
-            "typing_where_a_later_value_or_clearing_meets_an_earlier_run",
-            typing_where_a_later_value_or_clearing_meets_an_earlier_run,
-        ),
-        (
-            "typing_where_a_name_changed_expansion_between_calls",
-            typing_where_a_name_changed_expansion_between_calls,
-        ),
-        (
-            "typing_where_deleted_elements_lie_between_the_neighbors",
-            typing_where_deleted_elements_lie_between_the_neighbors,
-        ),
-        (
-            "a_splice_patch_carries_the_marks_the_text_got",
-            a_splice_patch_carries_the_marks_the_text_got,
-        ),
-        (
-            "maps_hold_scalars_and_objects",
-            maps_hold_scalars_and_objects,
-        ),
-        (
-            "a_replaced_object_has_no_path",
-            a_replaced_object_has_no_path,
-        ),
-        (
-            "a_deleted_marker_and_what_hangs_from_it_have_no_path",
-            a_deleted_marker_and_what_hangs_from_it_have_no_path,
-        ),
-        (
-            "put_tree_creates_the_whole_tree",
-            put_tree_creates_the_whole_tree,
-        ),
-        (
-            "lists_keep_identity_across_neighbor_edits",
-            lists_keep_identity_across_neighbor_edits,
-        ),
-        ("every_scalar_round_trips", every_scalar_round_trips),
-        (
-            "a_new_marker_takes_marks_as_inserted_text_does",
-            a_new_marker_takes_marks_as_inserted_text_does,
-        ),
-        (
-            "a_text_sequence_goes_only_at_a_key_of_the_root",
-            a_text_sequence_goes_only_at_a_key_of_the_root,
-        ),
-        (
-            "objects_nest_no_deeper_than_a_document_may",
-            objects_nest_no_deeper_than_a_document_may,
-        ),
-        (
-            "extreme_positions_and_lengths_are_refused",
-            extreme_positions_and_lengths_are_refused,
-        ),
-        ("wrong_objects_are_refused", wrong_objects_are_refused),
-        (
-            "a_field_text_is_read_and_spliced_by_identity",
-            a_field_text_is_read_and_spliced_by_identity,
-        ),
-        (
-            "a_field_text_leaves_the_sequence_alone",
-            a_field_text_leaves_the_sequence_alone,
-        ),
-        (
-            "a_field_text_refuses_what_is_not_its_own",
-            a_field_text_refuses_what_is_not_its_own,
-        ),
-        (
-            "a_tree_carries_its_field_texts",
-            a_tree_carries_its_field_texts,
-        ),
-        (
-            "a_field_texts_patches_land_on_the_field",
-            a_field_texts_patches_land_on_the_field,
-        ),
-        (
-            "abandon_takes_field_texts_back",
-            abandon_takes_field_texts_back,
-        ),
-        (
-            "concurrent_field_splices_both_survive_a_merge",
-            concurrent_field_splices_both_survive_a_merge,
-        ),
-        (
-            "a_deleted_elements_cursor_keeps_its_place_among_a_peers_insertions",
-            a_deleted_elements_cursor_keeps_its_place_among_a_peers_insertions,
-        ),
-        (
-            "a_merged_field_edit_is_patched_on_the_field",
-            a_merged_field_edit_is_patched_on_the_field,
-        ),
-        (
-            "cursors_name_elements_and_survive_edits",
-            cursors_name_elements_and_survive_edits,
-        ),
-        (
-            "a_cursor_on_a_deleted_element_resolves_to_its_neighbor",
-            a_cursor_on_a_deleted_element_resolves_to_its_neighbor,
-        ),
-        (
-            "text_typed_at_a_deleted_place_sits_on_one_side_of_it",
-            text_typed_at_a_deleted_place_sits_on_one_side_of_it,
-        ),
-        (
-            "cursors_that_name_no_element_are_refused",
-            cursors_that_name_no_element_are_refused,
-        ),
-        (
-            "a_deleted_tail_reads_as_the_length_at_a_version",
-            a_deleted_tail_reads_as_the_length_at_a_version,
-        ),
-        (
-            "reads_at_the_current_version_match_the_present",
-            reads_at_the_current_version_match_the_present,
-        ),
-        (
-            "reads_at_an_earlier_version_see_the_sequence_as_it_was",
-            reads_at_an_earlier_version_see_the_sequence_as_it_was,
-        ),
-        (
-            "version_reads_answer_only_with_the_history_capability",
-            version_reads_answer_only_with_the_history_capability,
-        ),
-        (
-            "the_version_moves_only_with_a_commit_that_did_something",
-            the_version_moves_only_with_a_commit_that_did_something,
-        ),
-        (
-            "a_put_of_the_value_already_there_is_no_change",
-            a_put_of_the_value_already_there_is_no_change,
-        ),
-        (
-            "abandon_rolls_back_everything_since_the_last_commit",
-            abandon_rolls_back_everything_since_the_last_commit,
-        ),
-        (
-            "abandon_reports_what_it_put_back_under_new_ids",
-            abandon_reports_what_it_put_back_under_new_ids,
-        ),
-        (
-            "patches_are_collected_only_between_begin_log_and_take",
-            patches_are_collected_only_between_begin_log_and_take,
-        ),
-        (
-            "patches_arrive_in_running_coordinates",
-            patches_arrive_in_running_coordinates,
-        ),
-        (
-            "patches_route_by_object_and_path",
-            patches_route_by_object_and_path,
-        ),
-        (
-            "abandon_drops_the_log_and_stops_logging",
-            abandon_drops_the_log_and_stops_logging,
-        ),
-        ("capabilities_tell_the_truth", capabilities_tell_the_truth),
-        (
-            "a_fork_has_the_same_content_and_its_own_actor",
-            a_fork_has_the_same_content_and_its_own_actor,
-        ),
-        (
-            "a_merge_commits_the_open_transaction_first",
-            a_merge_commits_the_open_transaction_first,
-        ),
-        (
-            "a_copy_and_its_original_part_versions_once_both_commit",
-            a_copy_and_its_original_part_versions_once_both_commit,
-        ),
-        (
-            "a_merge_of_another_document_is_refused",
-            a_merge_of_another_document_is_refused,
-        ),
-        (
-            "a_packet_is_taken_whole_or_not_at_all",
-            a_packet_is_taken_whole_or_not_at_all,
-        ),
-        (
-            "writes_into_a_marker_a_merge_deleted_go_through",
-            writes_into_a_marker_a_merge_deleted_go_through,
-        ),
-        (
-            "a_clone_is_an_independent_copy_between_transactions",
-            a_clone_is_an_independent_copy_between_transactions,
-        ),
-        (
-            "random_merges_patch_and_read_as_a_fresh_copy",
-            random_merges_patch_and_read_as_a_fresh_copy,
-        ),
-        (
-            "random_scripts_read_as_on_the_memory_store",
-            random_scripts_read_as_on_the_memory_store,
-        ),
+    cases![
+        an_empty_store_has_a_root_and_nothing_else,
+        the_layout_is_built_through_the_trait,
+        the_root_marker_is_position_zero,
+        text_is_one_element_per_code_point,
+        ids_are_stable_across_edits,
+        delete_takes_markers_with_it,
+        spans_group_by_marks_and_break_at_markers,
+        insert_block_creates_objects_by_key,
+        a_mark_covers_its_range,
+        a_mark_over_a_marker_alone_is_on_that_marker,
+        a_mark_across_a_marker_is_on_the_text_and_the_marker,
+        a_cleared_sub_range_across_a_marker_is_absent_from_it,
+        deleting_text_beside_a_marker_keeps_the_markers_marks,
+        a_peers_mark_on_a_marker_survives_a_delete_beside_it,
+        overlapping_marks_made_at_once_cover_both_ranges,
+        expand_none_keeps_boundary_inserts_outside,
+        expand_before_joins_inserts_at_the_start,
+        expand_after_joins_inserts_at_the_end,
+        expand_both_joins_inserts_at_either_end,
+        clearing_is_a_none_mark_in_patches_and_absent_in_reads,
+        text_at_a_cleared_edge_joins_the_clearing,
+        typing_at_a_seam_between_two_calls_with_the_same_value,
+        typing_where_a_later_value_or_clearing_meets_an_earlier_run,
+        typing_where_a_name_changed_expansion_between_calls,
+        typing_where_deleted_elements_lie_between_the_neighbors,
+        a_splice_patch_carries_the_marks_the_text_got,
+        maps_hold_scalars_and_objects,
+        a_replaced_object_has_no_path,
+        a_deleted_marker_and_what_hangs_from_it_have_no_path,
+        put_tree_creates_the_whole_tree,
+        lists_keep_identity_across_neighbor_edits,
+        every_scalar_round_trips,
+        a_new_marker_takes_marks_as_inserted_text_does,
+        a_text_sequence_goes_only_at_a_key_of_the_root,
+        objects_nest_no_deeper_than_a_document_may,
+        extreme_positions_and_lengths_are_refused,
+        wrong_objects_are_refused,
+        a_field_text_is_read_and_spliced_by_identity,
+        a_field_text_leaves_the_sequence_alone,
+        a_field_text_refuses_what_is_not_its_own,
+        a_tree_carries_its_field_texts,
+        a_field_texts_patches_land_on_the_field,
+        abandon_takes_field_texts_back,
+        concurrent_field_splices_both_survive_a_merge,
+        a_deleted_elements_cursor_keeps_its_place_among_a_peers_insertions,
+        a_merged_field_edit_is_patched_on_the_field,
+        cursors_name_elements_and_survive_edits,
+        a_cursor_on_a_deleted_element_resolves_to_its_neighbor,
+        text_typed_at_a_deleted_place_sits_on_one_side_of_it,
+        cursors_that_name_no_element_are_refused,
+        a_deleted_tail_reads_as_the_length_at_a_version,
+        reads_at_the_current_version_match_the_present,
+        reads_at_an_earlier_version_see_the_sequence_as_it_was,
+        version_reads_answer_only_with_the_history_capability,
+        the_version_moves_only_with_a_commit_that_did_something,
+        a_put_of_the_value_already_there_is_no_change,
+        abandon_rolls_back_everything_since_the_last_commit,
+        abandon_reports_what_it_put_back_under_new_ids,
+        patches_are_collected_only_between_begin_log_and_take,
+        patches_arrive_in_running_coordinates,
+        patches_route_by_object_and_path,
+        abandon_drops_the_log_and_stops_logging,
+        capabilities_tell_the_truth,
+        a_fork_has_the_same_content_and_its_own_actor,
+        a_merge_commits_the_open_transaction_first,
+        a_copy_and_its_original_part_versions_once_both_commit,
+        a_merge_of_another_document_is_refused,
+        a_packet_is_taken_whole_or_not_at_all,
+        writes_into_a_marker_a_merge_deleted_go_through,
+        a_clone_is_an_independent_copy_between_transactions,
+        random_merges_patch_and_read_as_a_fresh_copy,
+        random_scripts_read_as_on_the_memory_store,
     ]
 }

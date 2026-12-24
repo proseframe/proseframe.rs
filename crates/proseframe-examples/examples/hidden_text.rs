@@ -29,11 +29,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::{
-    App, Bounds, Context, Entity, Render, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, point, prelude::*, px, rgb, size,
-};
-use gpui_platform::application;
+use gpui::{Context, Entity, Render, Window, div, prelude::*, rgb};
 use proseframe::document::{EditOptions, Error, Feature, Initial, Kit, Session};
 use proseframe::engine::SurfaceConfig;
 use proseframe::engine::hidden::{
@@ -62,47 +58,28 @@ const FOLDING: &str = "Notes";
 
 fn main() {
     let dark = std::env::args().any(|a| a == "--dark");
-    application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds {
-            origin: point(px(120.0), px(80.0)),
-            size: size(px(820.0), px(900.0)),
-        };
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("hidden text".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |_, cx| {
-                let folded: Folded = Rc::new(RefCell::new(BTreeSet::new()));
-                let doc = document(sections(&folded));
-                let view = cx.new(|cx| {
-                    let mut view = EditorView::new(doc.clone(), cx);
-                    view.style_mut().set_theme_override(dark.then(Theme::dark));
-                    view.set_a11y_label("Conversation".to_owned());
-                    view
-                });
-                cx.new(|_| Demo {
-                    doc,
-                    view,
-                    layers: [false; 3],
-                    folded,
-                    dark,
-                })
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    proseframe_examples::run(
+        "hidden text",
+        (120.0, 80.0),
+        (820.0, 900.0),
+        move |_, cx| {
+            let folded: Folded = Rc::new(RefCell::new(BTreeSet::new()));
+            let doc = document(sections(&folded));
+            let view = cx.new(|cx| {
+                let mut view = EditorView::new(doc.clone(), cx);
+                view.style_mut().set_theme_override(dark.then(Theme::dark));
+                view.set_a11y_label("Conversation".to_owned());
+                view
+            });
+            cx.new(|_| Demo {
+                doc,
+                view,
+                layers: [false; 3],
+                folded,
+                dark,
+            })
+        },
+    );
 }
 
 /// The headings folded, shared by the switch, the provider and the band.

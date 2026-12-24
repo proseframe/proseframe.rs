@@ -2,60 +2,6 @@
 //! collapsed out of the flow, room opened between two blocks. View state
 //! only, never the document's, as hidden text is: other replicas never
 //! see it, the engine never reads it, and the undo history never holds it.
-//!
-//! A host sets one [`Presentation`] at a time
-//! ([`crate::extension::layout::DocumentLayout::set_presentation`], or a front
-//! end's `set_presentation`) and replaces it whenever it changes, frame by
-//! frame if it likes. It names nodes as a move does
-//! ([`crate::engine::NodeRef`], [`crate::engine::Command::MoveNode`]) and
-//! places as a move does ([`crate::engine::Boundary`],
-//! [`crate::extension::layout::DocumentLayout::boundary_at`]), read when it is
-//! set and followed through edits until the next one.
-//!
-//! # What each part does
-//!
-//! - **Opacity** ([`NodeLook::opacity`]) is paint only: the node's blocks,
-//!   its tables and its node view's drawing are painted through
-//!   [`crate::adapter::front_end::paint::Faded`], and a hosted element reads it from
-//!   [`crate::extension::node::NodeInfo::opacity`]. At 0 the node keeps its room
-//!   and draws nothing. It changes no layout and starts no motion; a host
-//!   that wants a dim to animate sets the opacity frame by frame.
-//! - **Collapse** ([`NodeLook::collapsed`]) is placement only: the node's
-//!   blocks, its insets and the gap after it take no room, and everything
-//!   after it moves up by that much. Its layouts are kept, so painting it
-//!   elsewhere ([`crate::extension::layout::DocumentLayout::node_image`]) and
-//!   expanding it again lay nothing out. It is still in the document, still
-//!   selected if it was, and nothing can be hit in it.
-//! - **A gap** ([`Gap`]) opens room at a place between blocks: a height of
-//!   the host's ([`GapHeight::Px`]), or the room a node would take moved
-//!   there ([`GapHeight::Node`]), laid out at that place's width and indent
-//!   with the spacing it would get there. The layout reports where each gap
-//!   is ([`crate::extension::layout::DocumentLayout::gap_frames`]) for the host
-//!   to draw an indicator in.
-//!
-//! # The landing is exact
-//!
-//! With a node collapsed where it stands and a node-sized gap open at a
-//! place, the page as presented is, to the pixel, the page after
-//! [`crate::engine::Command::MoveNode`] moves the node to that place, but
-//! for the node itself, which the gap holds room for: its frame on that
-//! page is the gap's frame. So a host that commits the move and clears the
-//! presentation in the same update changes nothing visible, and an image of
-//! the node painted on the gap's frame lands where the node is drawn next.
-//! (Moved into a container of another width, the node is laid out there at
-//! that width; an image painted at its old width is not rewrapped.)
-//!
-//! # Motion
-//!
-//! A change of what is collapsed or of the gaps is a **presentation
-//! change**. With the motion of hiding and showing on (the `reflow`
-//! feature, [`crate::view::reflow`]) the flow closes and opens through it:
-//! a collapsed node fades out while what is below it slides up, an expanded
-//! one fades in, a gap opens as the blocks after it slide down, and a new
-//! change takes the motion running over. A presentation change in the same
-//! frame as a document change snaps, so a move committed together with the
-//! presentation cleared never animates. One switch turns on both kinds of
-//! motion, hiding and presentation; tuning them apart is not offered.
 
 use crate::engine::{Boundary, NodeRef};
 

@@ -7,22 +7,10 @@ use crate::view::layout::Rect;
 use crate::view::typography::TableStyle;
 
 crate::model::pub_for_internals_item! {
-    /// Grab room on each side of a column boundary, so the divider can be
-    /// caught without pixel-hunting. gpui-kit's `HANDLE_PADDING`; the band is
-    /// twice this wide and symmetric about the boundary, which is also
-    /// prosemirror-tables' `handleWidth` on each side of the cell edge.
     pub const HANDLE_GRAB: f32 = 4.0;
 }
 
 /// Where one table's grid sits in document space.
-///
-/// Columns and rows are edge lists: `col_x` has `map.width() + 1` entries
-/// and `row_y` has `map.height() + 1`, both relative to `(x, y)`, so a
-/// slot's box is the rectangle between two consecutive pairs and a
-/// merged cell's box is the rectangle between the pairs its grid
-/// rectangle names. Every box includes the hairline between it and its
-/// neighbor: the borders are collapsed, as `border-collapse: collapse`
-/// draws them, so no column is ever a pixel out from another row's.
 #[derive(Clone, Debug)]
 pub struct TableBox {
     /// The table's id.
@@ -30,12 +18,6 @@ pub struct TableBox {
     /// Its grid.
     pub map: Arc<TableMap>,
     /// The cells of the grid, row-major by origin, each once.
-    ///
-    /// [`TableMap::grid_cells`] derives this by walking the slot map
-    /// through a `BTreeSet` of cell ids, which for a thousand cells is
-    /// thousands of string clones. The placement pass and the paint pass
-    /// both want it every frame, so it is derived once per grid change
-    /// and kept here.
     pub cells: Vec<Cell>,
     /// Document-space left edge of the table's frame.
     pub x: f32,
@@ -58,6 +40,13 @@ pub struct TableBox {
 }
 
 impl TableBox {
+    pub(crate) fn first_block(&self) -> Option<usize> {
+        self.cells
+            .iter()
+            .filter_map(|cell| cell.blocks.first().copied())
+            .min()
+    }
+
     /// Total width of the frame.
     pub fn width(&self) -> f32 {
         self.col_x.last().copied().unwrap_or(0.0)
@@ -115,11 +104,6 @@ impl TableBox {
 
     /// The column a document-space x falls in, clamped to the first and
     /// last: what a drag that leaves the table sideways wants.
-    ///
-    /// `None` when the table has no column to name — a zero-sized table
-    /// (its row and column lists are empty), whose edge list is the
-    /// single edge an empty axis has. Every other table has
-    /// `width() + 1 >= 2` edges.
     pub fn column_at(&self, x: f32) -> Option<usize> {
         let local = x - self.x;
         let last = self.col_x.len().checked_sub(2)?;
@@ -160,17 +144,6 @@ impl TableBox {
     }
 
     /// The column whose **right** edge a point is grabbing, if any.
-    ///
-    /// prosemirror-tables' `handleMouseMove` / `edgeCell`: a point within
-    /// the handle width of a cell's left edge grabs the column *before*
-    /// it, one within the handle width of the right edge grabs the
-    /// column the cell ends in, and the table's own left edge grabs
-    /// nothing (there is no column before it). The band is
-    /// `HANDLE_GRAB` on each side of the boundary, gpui-kit's
-    /// symmetric grab area.
-    ///
-    /// The last column's right edge **is** a handle, which is
-    /// prosemirror-tables' `lastColumnResizable: true` default.
     pub fn column_edge_at(&self, x: f32, y: f32) -> Option<usize> {
         if y < self.y - HANDLE_GRAB || y > self.y + self.height() + HANDLE_GRAB {
             return None;
@@ -201,13 +174,6 @@ impl TableBox {
     /// What the view draws for the table itself, in document space:
     /// the header cells' washes, the hairlines between cells and the
     /// outer frame.
-    ///
-    /// Borders are **collapsed**: one hairline stands between two cells
-    /// rather than one each, so a merged cell never leaves a stub of a
-    /// line across its middle. The interior lines are every cell's own
-    /// right and bottom edges (a phantom slot is a cell too, so every
-    /// slot is covered exactly once), and the four sides of the frame
-    /// are the rest.
     pub fn painting(&self) -> TablePainting {
         let mut painting = TablePainting {
             frame: self.bounds(),

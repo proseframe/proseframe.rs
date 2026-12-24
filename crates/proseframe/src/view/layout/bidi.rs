@@ -552,18 +552,23 @@ pub(crate) fn visual_step(
             let Some(next) = next.filter(|&r| r < fragments.len()) else {
                 return Step::Leave;
             };
-            let frag = &fragments[next];
-            let order = clusters(text, frag, visual.row(next));
-            let edge = if right { order.first() } else { order.last() };
-            match edge {
-                Some(cluster) => {
-                    let (offset, upstream) = landing(cluster, !right);
-                    Step::To(next, offset, upstream)
-                }
-                None => Step::To(next, frag.char_range.start, false),
-            }
+            let (offset, upstream) = enter_row(text, &fragments[next], visual.row(next), right);
+            Step::To(next, offset, upstream)
         }
     }
+}
+
+pub(crate) fn enter_row(
+    text: &str,
+    frag: &LineFragment,
+    runs: &[Run],
+    right: bool,
+) -> (usize, bool) {
+    let order = clusters(text, frag, runs);
+    let edge = if right { order.first() } else { order.last() };
+    edge.map_or((frag.char_range.start, false), |cluster| {
+        landing(cluster, !right)
+    })
 }
 
 pub(crate) fn rtl_chars(

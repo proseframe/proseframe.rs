@@ -1,15 +1,6 @@
 //! Light and dark colors, following the window appearance.
-//!
-//! The colors are the editor's own [`Color`], straight RGBA with f32
-//! components in 0..=1, so nothing here names a UI framework. The
-//! conversion to a backend's own color lives at that backend's
-//! boundary (GPUI's is `crate::gpui::convert`), and is exact.
 
 /// A color: straight (not premultiplied) RGBA, components in 0..=1.
-///
-/// The same shape and the same numbers as GPUI's `Rgba`, so painting
-/// through the conversion in `crate::gpui::convert` is
-/// bit-identical to painting a GPUI color built from the same hex.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
     /// Red.
@@ -57,13 +48,19 @@ impl Color {
     /// layer below the view spells a color (a drawn run's,
     /// [`crate::engine::drawn::DrawnRun::color`]).
     pub fn to_rgba(self) -> u32 {
+        u32::from_be_bytes(self.to_rgba8())
+    }
+
+    /// This color's channels as eight-bit `[r, g, b, a]`, each clamped to
+    /// `0..=1` and rounded: how a front end's own color type spells it.
+    pub fn to_rgba8(self) -> [u8; 4] {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "clamped to 0..=255 first"
         )]
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-        (byte(self.r) << 24) | (byte(self.g) << 16) | (byte(self.b) << 8) | byte(self.a)
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        [byte(self.r), byte(self.g), byte(self.b), byte(self.a)]
     }
 }
 

@@ -1,27 +1,5 @@
 //! Blocks: the open [`Block`] value, the closed [`BlockType`] convenience,
 //! and the block API on [`Document`].
-//!
-//! A block is a paragraph-level container. In the store's text
-//! every block starts with a marker element (a map object) holding its
-//! type, parent chain and attributes; the marker occupies exactly one
-//! position. Position 0 always holds the first block's marker, so every
-//! text position is inside a block. Every block keeps its own marker:
-//! removing the first block removes its marker, and the next block's
-//! marker becomes position 0; a block put before the first gets a marker
-//! of its own in front of it.
-//!
-//! # Marker shape
-//!
-//! New markers follow the Automerge ProseMirror bridge's convention:
-//!
-//! ```text
-//! { type: "heading", parents: [], attrs: { level: 2 } }
-//! { type: "ordered-list-item", parents: ["unordered-list-item"], attrs: {} }
-//! { type: "paragraph", parents: ["blockquote"], attrs: {} }
-//! ```
-//!
-//! A marker without `parents` or `attrs` reads as having none, and a
-//! retype leaves every other key a writer put on the marker alone.
 
 use std::collections::BTreeMap;
 
@@ -176,11 +154,6 @@ pub enum ListKind {
 /// [`Block`]s of the built-in schema, and nothing more. Every model API
 /// that takes a block takes `impl Into<Block>`, so an enum value can be
 /// passed directly and reads shorter than the open form.
-///
-/// It converts only *to* a [`Block`]. There is deliberately no way back:
-/// the enum cannot express a heading inside a quotation, a list item
-/// inside one, or any type a schema adds, so a decision made by matching
-/// on it would be wrong for all of those. Ask the schema instead.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BlockType {
     /// A plain paragraph.
@@ -332,11 +305,6 @@ impl Document {
     }
 
     /// The text runs of one block (no block marker span), from the cache.
-    ///
-    /// Borrowed unless the block holds an inline atom, in which case the
-    /// runs are normalized to the resolved claim first
-    /// ([`crate::model::TextRun::atom`]): an atom's run is exactly its
-    /// sentinel.
     pub fn block_runs(&self, index: usize) -> Option<std::borrow::Cow<'_, [TextRun]>> {
         self.cache.runs(index)
     }
@@ -383,17 +351,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert a block marker at `pos`, starting a new block. Text from
-        /// `pos` onward moves into the new block. The block is validated
-        /// against the schema, and a block whose type holds no text is
-        /// refused ([`ModelError::AtomBlock`], naming the new block) when
-        /// text would move into it.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidPosition`] for a position that is not a text position,
-        /// [`ModelError::Schema`] for a block the schema refuses, [`ModelError::AtomBlock`] as above,
-        /// and the store's error.
         fn split_block(&mut self, pos: usize, block: impl Into<Block>) -> Result<()> {
             let block = block.into();
             if self.is_atom_block(&block) && pos < self.len() && !self.is_block(pos) {
@@ -411,14 +368,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Remove the block marker at `pos`, joining its block with the
-        /// previous one. Refused with [`ModelError::AtomBlock`] when the
-        /// previous block's type holds no text and the joined one has some.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::NotABlock`] when `pos` holds no marker, [`ModelError::RootMarker`] for
-        /// position 0, [`ModelError::AtomBlock`] as above, and the store's error.
         fn join_block(&mut self, pos: usize) -> Result<()> {
             if pos == 0 {
                 return Err(ModelError::RootMarker);
@@ -432,23 +381,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Insert a new **first** block, holding no text, before the block
-        /// that stands first now.
-        ///
-        /// Its marker goes in at position 0, in front of the old first
-        /// marker, which keeps its block and its text. That is what keeps a
-        /// peer's concurrent edit where it was made: text typed at the start
-        /// of the old first block follows that block's marker, so after a
-        /// merge it is still in that block, not in the new one.
-        ///
-        /// A first block's chain may name containers only, which the schema
-        /// cannot check; a `block` that names an owner leaves the document
-        /// malformed, exactly as `split_block` with the same chain would.
-        /// One change and one undo entry.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Schema`] for a block the schema refuses, and the store's error.
         fn insert_block_at_start(&mut self, block: impl Into<Block>) -> Result<()> {
             let block = block.into();
             self.validate_block(&block)?;
@@ -458,18 +390,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Start a new block holding no text, its marker at `pos`, whatever
-        /// stood there moving after it.
-        ///
-        /// `pos == 0` is a block that has to go *before* the first block of
-        /// the document — a new cell of a new first row of a table that opens
-        /// it, a rule pasted at the very start of its first paragraph — which
-        /// `split_block` refuses ([`Document::insert_block_at_start`]).
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidPosition`] for a position past the end, [`ModelError::Schema`] for a
-        /// block the schema refuses, and the store's error.
         fn open_block_at(&mut self, pos: usize, block: impl Into<Block>) -> Result<()> {
             if pos == 0 {
                 return self.insert_block_at_start(block);
@@ -486,32 +406,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Delete the first `end` positions, keeping the marker of the block
-        /// that owns `end`.
-        ///
-        /// The block that owns `end` is the one whose text the caret at `end`
-        /// is in, or whose own marker `end` is. Every position before its
-        /// marker goes, and so does its text before `end`. Its marker then
-        /// stands at position 0, so it becomes the first block, under its own
-        /// id, with the text from `end` on. Every block before it goes with
-        /// its own marker and its own id.
-        ///
-        /// `end == len()` deletes every position but the first block's marker
-        /// and leaves the first block as it was, holding no text: what an
-        /// emptied document should say is the caller's to decide
-        /// ([`Document::set_block_type`]).
-        ///
-        /// The first block may name containers only, so a target whose chain
-        /// names an owner (a list item) is cut at that level: the block
-        /// arrives at the outermost level it can stand at, which is what
-        /// lifting it out of an owner that the same deletion removed comes
-        /// to. Blocks nested under the target keep their chains, so a caller
-        /// that has to may still have to
-        /// [`Document::adopt_orphans`]. One change and one undo entry.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::InvalidPosition`] for an `end` past the document's end, and the store's error.
         fn delete_leading(&mut self, end: usize) -> Result<()> {
             if end == 0 {
                 return Ok(());
@@ -547,19 +441,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Delete one block whole — its marker and all its text — wherever
-        /// it stands. The block after it is unaffected: nothing is joined.
-        ///
-        /// Block 0 goes the same way: its marker goes with it, and the block
-        /// after it becomes the first block under its own id
-        /// ([`Document::delete_leading`]). The **last** block of a document
-        /// cannot be deleted at all — a document always holds one — and
-        /// this then empties it and leaves its type alone, so a caller that
-        /// wants a paragraph there asks for one.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownBlock`] for an index past the last block, and the store's error.
         fn delete_block(&mut self, index: usize) -> Result<()> {
             let info = self.block(index).ok_or(ModelError::UnknownBlock(index))?;
             if index > 0 {
@@ -570,36 +451,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Change the type, parents and attributes of the block with index
-        /// `block`, validated against the schema, **and carry the blocks
-        /// nested under it along**. A marker still in the flat pre-schema
-        /// shape is rewritten in the new shape.
-        ///
-        /// The blocks nested under a block ([`Contents::subtree`](crate::model::Contents::subtree))
-        /// name it in their parent chains, so changing what it is changes what they have to say
-        /// ([`crate::model::validate`], the parent-chain invariant). Every chain in the subtree
-        /// starts with the block's old parents and type; that prefix is replaced:
-        ///
-        /// - by the block's new parents and type, when the new type may still
-        ///   be a parent: the subtree stays under it, whatever level or kind
-        ///   it moved to (a list item sinks or lifts *with* its sublist; an
-        ///   item that changes kind keeps its nested items);
-        /// - by the block's new parents alone, when the new type holds no
-        ///   blocks (an item that becomes a paragraph): the subtree moves up
-        ///   to stand beside it, where the block itself stands.
-        ///
-        /// It lives here, not in a caller, because this is the only door a block's chain changes
-        /// through: a caller that forgot the subtree would leave a document
-        /// [`Contents::validate`](crate::model::Contents::validate) refuses. The whole edit is one
-        /// change and one undo entry.
-        ///
-        /// A type that holds no text (a rule, an image) is refused with
-        /// [`ModelError::AtomBlock`] for a block that holds some.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownBlock`] for an index past the last block, [`ModelError::Schema`] for a
-        /// type the schema refuses, and the store's error.
         fn set_block_type(&mut self, block: usize, kind: impl Into<Block>) -> Result<()> {
             let work = self.retype_plan(block, kind.into())?;
             if work.is_empty() {
@@ -658,18 +509,8 @@ impl Document {
     }
 
     /// True when giving a block this type ([`crate::document::Edit::set_block`]) would
-    /// leave a parent chain without its owner ([`crate::model::validate`]), which
-    /// carrying the subtree along cannot prevent in two cases:
-    ///
-    /// - `kind` itself names an owner that is not there (a nested list
-    ///   item asked for where no item stands above);
-    /// - the block is not an owner but stands *inside* one, and leaving it
-    ///   cuts the owner's run in two: the blocks after it still name the
-    ///   owner and no longer follow it.
-    ///
-    /// Also true when the schema refuses `kind` or the block is unknown.
-    /// The model does not refuse such a write (a caller may be part-way
-    /// through a larger edit); a caller that is not asks first.
+    /// leave a parent chain without its owner ([`crate::model::validate`]), or
+    /// when the schema refuses `kind` or the block is unknown.
     pub fn set_block_type_orphans(&self, block: usize, kind: &Block) -> bool {
         let Ok(work) = self.retype_plan(block, kind.clone()) else {
             return true;
@@ -739,13 +580,8 @@ impl Document {
         self.step_maps.truncate(maps_before);
         if let Some(m) = at {
             let mut touch = |range: (usize, usize)| {
-                self.step_maps.push(Some(crate::model::undo::Touched {
-                    old: range,
-                    new: range,
-                    replace: false,
-                    outside: false,
-                    field: 0,
-                }))
+                self.step_maps
+                    .push(Some(crate::model::undo::Touched::kept(range)))
             };
             if old_wrappers != new_wrappers {
                 touch((m, m));

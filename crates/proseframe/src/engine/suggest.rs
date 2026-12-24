@@ -1,112 +1,13 @@
 //! Suggested changes (tracked changes): edits recorded as proposals that
 //! someone accepts or rejects later, instead of edits made at once.
-//!
-//! The model is prosemirror-suggest-changes'
-//! (<https://github.com/handlewithcarecollective/prosemirror-suggest-changes>,
-//! MIT, © Handle with Care Collective): a suggestion is **marks on the
-//! text** under one id. Typed text carries an [`INSERTION`] mark; deleted
-//! text is not removed but carries a [`DELETION`] mark and stays where it
-//! was until someone decides; a formatting change is made and carries a
-//! [`FORMAT_CHANGE`] mark that remembers what changed. A replace is a
-//! deletion and an insertion under the same id. Accepting a suggestion
-//! (`accept`, ProseMirror's `applySuggestion`) removes its deleted text
-//! and drops its marks; rejecting it (`reject`, `revertSuggestion`)
-//! removes its inserted text, drops the deletion marks and turns a
-//! formatting change back.
-//!
-//! Where this differs from the original: proseframe's marks carry one
-//! attribute, the id ([`ID_ATTR`]), so what a suggestion says about
-//! itself (its author, when it was made, a formatting change's mark) is in
-//! a side object named by [`object_name`] that is created with the
-//! suggestion's first mark and removed when it is decided, in the same
-//! undo steps. Both are document state: they sync, merge and undo as
-//! text does.
-//!
-//! # What a suggestion marked
-//!
-//! A suggestion's marks are not its whole record. A teammate who types
-//! inside a suggested deletion or insertion, at the same time or after
-//! it, gets characters that carry its mark, though the suggestion never
-//! marked them. So the side object also lists the element of every
-//! character the suggestion marked deleted and every one it inserted,
-//! and `accept` deletes only the listed deleted characters, `reject`
-//! only the listed inserted ones. The teammate's characters are left in
-//! place and come out of the mark. The list costs one entry per
-//! character marked, written in the same undo step as the mark; a
-//! decision reads one suggestion's list and the elements under its
-//! marks. Deleting inside the author's own pending insertion reads that
-//! insertion's list, so that only the author's own characters are
-//! removed. No other keystroke reads any list.
-//!
-//! An element the list names may have been written again as a new one
-//! since (undo or redo put it back). On the replica that did it, the
-//! undo history says which new element stands for it. Elsewhere, or
-//! after a load, a character under the mark that is not listed counts
-//! as the suggestion's unless listed characters stand on both sides of
-//! it in the same run. A suggestion written before the list existed has
-//! none, and its marks decide.
-//!
-//! # A mark without its record
-//!
-//! A suggestion mark whose side object is gone is not a suggestion. This
-//! happens when someone accepts or rejects a suggestion while a teammate
-//! types inside it: the decision unmarks the characters it can see and
-//! removes the side object, and the teammate's characters arrive with the
-//! mark still on them. Such characters read as plain text:
-//! [`suggestions`] leaves them out (so nothing draws them as suggested),
-//! `accept` and `reject` find no suggestion by that id, `accept_all`
-//! and `reject_all` never act on them, and deleting over them while
-//! suggesting marks them deleted as any plain text is.
-//!
-//! A paste is the one other way a mark could arrive without its side
-//! object, so a paste never brings suggestion marks with it. With
-//! suggesting off, pasted text keeps its formatting and drops them: it is
-//! plain. With suggesting on, the pasted text is the paster's own
-//! insertion, as typing is.
-//!
-//! # Opting in
-//!
-//! Nothing here runs unless an application asks for it:
-//!
-//! 1. the schema declares the three marks ([`add_marks`]);
-//! 2. the document has a [`SuggestChanges`] plugin, ahead of the other
-//!    plugins so it sees typing before rules that would turn it into
-//!    something else;
-//! 3. the application switches it on ([`SuggestChanges::set_enabled`])
-//!    for an author ([`SuggestChanges::set_author`]).
-//!
-//! # What suggesting records
-//!
-//! While it is on, the plugin replaces the editing commands with its own:
-//!
-//! - **Typing** ([`Command::InsertText`], and the plain text of a
-//!   [`Command::Paste`]) inserts the text marked as an insertion. Typed
-//!   right after the author's own insertion, it joins it; over a
-//!   selection, the selection is marked deleted first and the text goes
-//!   after it, both under one id (a replace).
-//! - **Deleting** ([`Command::DeleteBackward`], [`Command::DeleteForward`],
-//!   a selection) marks the text deleted and moves the caret past it. The
-//!   author's own pending insertion is really removed instead (taking
-//!   back what you proposed is not a proposal); a teammate's characters
-//!   typed inside it are marked deleted, not removed. Text already marked
-//!   deleted is stepped over. Another author's insertion is marked
-//!   deleted on top of it: a suggestion inside a suggestion.
-//! - **Formatting** ([`Command::ToggleFormat`] over a selection) is made,
-//!   and the range is marked with what changed.
-//! - **A cut** is refused while suggesting (the copy half is fine with
-//!   [`Command::Copy`]).
-//!
-//! Everything else (splitting a block, block types, moving blocks) passes
-//! through unrecorded: paragraph breaks and structure are not suggestions
-//! in this version.
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::engine::command::{Command, CommandArgs, CommandStep, Direction, Granularity, MoveUnit};
+use crate::engine::command::{Command, CommandArgs, CommandStep, Direction, MoveUnit};
 use crate::engine::config::Rejection;
 use crate::engine::editor::Editor;
-use crate::engine::plugin::{EnginePlugin, Interception, PluginResult};
 use crate::engine::selection::Selection;
+use crate::model::letter_lists::LetterList;
 use crate::model::{
     AttrKind, AttrSpec, AttrValue, Document, Expansion, Mark, MarkSpec, Range, Result, Schema,
     SchemaError,
@@ -123,7 +24,6 @@ pub const FORMAT_CHANGE: &str = "format-change";
 pub const ID_ATTR: &str = "id";
 
 crate::model::pub_for_internals_item! {
-    /// The plugin's name.
     pub const PLUGIN: &str = "suggest-changes";
 }
 pub(crate) const INSERT_COMMAND: &str = "suggest.insert";
@@ -138,10 +38,12 @@ const FORMAT_MARK_KEY: &str = "format";
 const FORMAT_ON_KEY: &str = "on";
 const DELETED_KEY: &str = "deleted";
 const INSERTED_KEY: &str = "inserted";
+const EVERY_KEY: &str = "everyLetter";
+const OBJECT_PREFIX: &str = "suggestion.";
 
 /// The side object holding what suggestion `id` says about itself.
 pub fn object_name(id: &str) -> String {
-    format!("suggestion.{id}")
+    format!("{OBJECT_PREFIX}{id}")
 }
 
 /// Declare the three marks on `schema`. None of them grows over text
@@ -152,13 +54,23 @@ pub fn object_name(id: &str) -> String {
 /// The schema's error when a mark of one of these names is already there.
 pub fn add_marks(schema: &mut Schema) -> std::result::Result<(), SchemaError> {
     for name in [INSERTION, DELETION, FORMAT_CHANGE] {
-        schema.add_mark(
-            MarkSpec::with_attr(name, AttrSpec::new(ID_ATTR, AttrKind::Str))
-                .expansion(Expansion::None)
-                .inclusive(false),
-        )?;
+        schema.add_mark(mark_spec(name))?;
     }
     Ok(())
+}
+
+pub(crate) fn mark_spec(name: &str) -> MarkSpec {
+    let mut spec = MarkSpec::with_attr(name, AttrSpec::new(ID_ATTR, AttrKind::Str))
+        .expansion(Expansion::None)
+        .inclusive(false);
+    let list = PartKind::of_mark(name).and_then(record_key);
+    spec.letters_in = list.map(|list| LetterList {
+        id_attr: ID_ATTR,
+        object_prefix: OBJECT_PREFIX,
+        list,
+        names_every_letter: EVERY_KEY,
+    });
+    spec
 }
 
 /// What kind of change one part of a suggestion is.
@@ -258,9 +170,6 @@ impl Suggestion {
 }
 
 /// Every suggestion in `doc`, in the order of where each starts.
-///
-/// A suggestion mark whose side object is gone belongs to no suggestion
-/// and is left out ([module docs](self#a-mark-without-its-record)).
 pub fn suggestions(doc: &Document) -> Vec<Suggestion> {
     let mut order: Vec<String> = Vec::new();
     let mut parts: BTreeMap<String, Vec<Part>> = BTreeMap::new();
@@ -310,7 +219,6 @@ pub fn suggestions(doc: &Document) -> Vec<Suggestion> {
 }
 
 crate::model::pub_for_internals_item! {
-    /// One suggestion by id.
     pub fn suggestion(doc: &Document, id: &str) -> Option<Suggestion> {
         suggestions(doc).into_iter().find(|s| s.id == id)
     }
@@ -366,10 +274,6 @@ pub(crate) fn id_at(doc: &Document, pos: usize, kind: PartKind) -> Option<String
 
 /// Write suggestion `id`'s side object when it has none yet.
 ///
-/// Its lists of the characters the suggestion marked start empty, and
-/// the plugin fills them as it marks. A suggestion whose marks an
-/// application sets itself leaves them empty, and its marks decide it.
-///
 /// # Errors
 ///
 /// The store's error.
@@ -383,6 +287,13 @@ pub fn record(doc: &mut Document, id: &str, author: &str, time: i64) -> Result<(
     doc.object_put(&[&name, TIME_KEY], AttrValue::Int(time))?;
     doc.object_put_list(&[&name, DELETED_KEY])?;
     doc.object_put_list(&[&name, INSERTED_KEY])?;
+    let kept = |mark| {
+        let spec = doc.schema().mark(mark);
+        spec.is_some_and(|spec| spec.letters_in.is_some())
+    };
+    if kept(DELETION) && kept(INSERTION) {
+        doc.object_put(&[&name, EVERY_KEY], true)?;
+    }
     Ok(())
 }
 
@@ -487,8 +398,9 @@ fn own_insertions(doc: &Document, range: Range, author: &str) -> HashSet<usize> 
             let list = lists
                 .entry(id.clone())
                 .or_insert_with(|| listed(doc, &id, PartKind::Insertion));
+            let every = names_every_letter(doc, &id);
             let own = match list {
-                Some(list) => its_own_in_part(doc, Range::new(start, end), list),
+                Some(list) => its_own_in_part(doc, Range::new(start, end), list, every),
                 None => vec![Range::new(start, end)],
             };
             out.extend(
@@ -605,14 +517,26 @@ fn its_own_ranges_last_first(doc: &Document, id: &str, kind: PartKind) -> Vec<Ra
     let Some(listed) = listed(doc, id, kind) else {
         return ranges;
     };
+    let every = names_every_letter(doc, id);
     let mut out = Vec::new();
     for part in ranges {
-        out.extend(its_own_in_part(doc, part, &listed).into_iter().rev());
+        out.extend(its_own_in_part(doc, part, &listed, every).into_iter().rev());
     }
     out
 }
 
-fn its_own_in_part(doc: &Document, part: Range, listed: &HashSet<String>) -> Vec<Range> {
+fn names_every_letter(doc: &Document, id: &str) -> bool {
+    doc.object_get(&[&object_name(id), EVERY_KEY])
+        .and_then(|every| every.as_bool())
+        .unwrap_or(false)
+}
+
+fn its_own_in_part(
+    doc: &Document,
+    part: Range,
+    listed: &HashSet<String>,
+    every: bool,
+) -> Vec<Range> {
     let on_list: Vec<bool> = (part.start..part.end)
         .map(|pos| element_id(doc, pos).is_some_and(|e| listed.contains(e.as_str())))
         .collect();
@@ -620,11 +544,11 @@ fn its_own_in_part(doc: &Document, part: Range, listed: &HashSet<String>) -> Vec
         on_list.iter().position(|&l| l),
         on_list.iter().rposition(|&l| l),
     ) else {
-        return vec![part];
+        return if every { Vec::new() } else { vec![part] };
     };
     let mut pieces: Vec<Range> = Vec::new();
     for (i, &l) in on_list.iter().enumerate() {
-        if !(l || i < first || i > last) {
+        if !(l || !every && (i < first || i > last)) {
             continue;
         }
         let pos = part.start + i;
@@ -711,11 +635,6 @@ pub(crate) fn reject(doc: &mut Document, id: &str) -> Result<bool> {
 }
 
 crate::model::pub_for_internals_item! {
-    /// Accept every suggestion, last first. Answers how many there were.
-    ///
-    /// # Errors
-    ///
-    /// The store's error.
     pub fn accept_all(doc: &mut Document) -> Result<usize> {
         let ids: Vec<String> = suggestions(doc).into_iter().rev().map(|s| s.id).collect();
         for id in &ids {
@@ -726,11 +645,6 @@ crate::model::pub_for_internals_item! {
 }
 
 crate::model::pub_for_internals_item! {
-    /// Reject every suggestion, last first. Answers how many there were.
-    ///
-    /// # Errors
-    ///
-    /// The store's error.
     pub fn reject_all(doc: &mut Document) -> Result<usize> {
         let ids: Vec<String> = suggestions(doc).into_iter().rev().map(|s| s.id).collect();
         for id in &ids {
@@ -760,92 +674,6 @@ fn decide_command(name: &str, id: Option<&str>) -> Command {
     Command::Custom {
         name: name.into(),
         args,
-    }
-}
-
-/// Where the suggesting plugin's clock comes from: milliseconds the
-/// application chooses (wall-clock by default).
-pub type Clock = std::rc::Rc<dyn Fn() -> i64>;
-
-fn wall_clock() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// The plugin that turns edits into suggestions while it is on
-/// ([module docs](self)). Off when installed.
-pub struct SuggestChanges {
-    enabled: bool,
-    author: String,
-    clock: Clock,
-    next: u64,
-    salt: String,
-}
-
-impl std::fmt::Debug for SuggestChanges {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SuggestChanges")
-            .field("enabled", &self.enabled)
-            .field("author", &self.author)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for SuggestChanges {
-    fn default() -> SuggestChanges {
-        SuggestChanges::new("")
-    }
-}
-
-impl SuggestChanges {
-    /// Suggesting as `author`, off.
-    pub fn new(author: impl Into<String>) -> SuggestChanges {
-        SuggestChanges {
-            enabled: false,
-            author: author.into(),
-            clock: std::rc::Rc::new(wall_clock),
-            next: 0,
-            salt: uuid::Uuid::new_v4().simple().to_string()[..8].to_owned(),
-        }
-    }
-
-    /// Whether edits are recorded as suggestions.
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    /// Record edits as suggestions (`true`) or make them (`false`).
-    pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    /// Who the suggestions are by.
-    pub fn author(&self) -> &str {
-        &self.author
-    }
-
-    /// Suggest as `author` from now on.
-    pub fn set_author(&mut self, author: impl Into<String>) {
-        self.author = author.into();
-    }
-
-    /// Stamp suggestions with `clock`'s milliseconds.
-    pub fn set_clock(&mut self, clock: Clock) {
-        self.clock = clock;
-    }
-
-    fn fresh_id(&mut self) -> String {
-        self.next += 1;
-        format!("{}-{}", self.salt, self.next)
-    }
-
-    fn args(&mut self) -> CommandArgs {
-        CommandArgs::new()
-            .with("author", self.author.as_str())
-            .with("id", self.fresh_id().as_str())
-            .with("time", AttrValue::Int((self.clock)()))
     }
 }
 
@@ -1021,82 +849,4 @@ pub(crate) fn decide(ed: &mut Editor, args: &CommandArgs, accepting: bool) -> Re
     let head = ed.selection().head().min(len.saturating_sub(1)).max(1);
     let _ = ed.set_selection(Selection::caret(head));
     Ok(CommandStep::done())
-}
-
-fn custom(name: &str, args: CommandArgs) -> Interception {
-    Interception::Replace(Command::Custom {
-        name: name.into(),
-        args,
-    })
-}
-
-impl EnginePlugin for SuggestChanges {
-    fn name(&self) -> &str {
-        PLUGIN
-    }
-
-    fn install(&mut self, editor: &mut Editor) -> PluginResult<()> {
-        editor.register_command(INSERT_COMMAND, suggest_insert)?;
-        editor.register_command(DELETE_COMMAND, suggest_delete)?;
-        editor.register_command(FORMAT_COMMAND, suggest_format)?;
-        editor.register_command(ACCEPT_COMMAND, |ed, args| decide(ed, args, true))?;
-        editor.register_command(REJECT_COMMAND, |ed, args| decide(ed, args, false))?;
-        Ok(())
-    }
-
-    fn uninstall(&mut self, editor: &mut Editor) {
-        for name in [
-            INSERT_COMMAND,
-            DELETE_COMMAND,
-            FORMAT_COMMAND,
-            ACCEPT_COMMAND,
-            REJECT_COMMAND,
-        ] {
-            editor.unregister_command(name);
-        }
-    }
-
-    fn before_command(&mut self, cmd: &Command, editor: &Editor) -> Interception {
-        if !self.enabled || !matches!(editor.selection(), Selection::Text { .. }) {
-            return Interception::Pass;
-        }
-        match cmd {
-            Command::InsertText(text) => {
-                let args = self.args().with("text", text.as_str());
-                custom(INSERT_COMMAND, args)
-            }
-            Command::Paste(payload) => {
-                let args = self.args().with("text", payload.text.as_str());
-                custom(INSERT_COMMAND, args)
-            }
-            Command::DeleteBackward(g) | Command::DeleteForward(g) => {
-                let direction = if matches!(cmd, Command::DeleteForward(_)) {
-                    "forward"
-                } else {
-                    "backward"
-                };
-                let granularity = if *g == Granularity::Word {
-                    "word"
-                } else {
-                    "grapheme"
-                };
-                let args = self
-                    .args()
-                    .with("direction", direction)
-                    .with("granularity", granularity);
-                custom(DELETE_COMMAND, args)
-            }
-            Command::ToggleFormat(mark) if !editor.selection().is_collapsed() => {
-                let mut args = self.args().with("mark", mark.name.as_str());
-                if let Some(value) = mark.attrs.values().next().and_then(AttrValue::as_str) {
-                    args = args.with("value", value);
-                }
-                custom(FORMAT_COMMAND, args)
-            }
-            Command::Cut => Interception::Reject(Rejection::Plugin(
-                "cutting is not suggested yet; copy instead".into(),
-            )),
-            _ => Interception::Pass,
-        }
-    }
 }

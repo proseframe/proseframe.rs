@@ -49,7 +49,8 @@ layout internal made public; no host hook to register a dictionary.
    in order: if the shaper moved the next word whole to the next row, or cut a word too wide for
    a row, the row takes the latest break point of that word that fits with the hyphen's width
    (measured once per line with `Shaper::measure_run_text`). The rows above it are shaped again as
-   one piece, the row is shaped alone with the hyphen character added after its text, and the rest
+   one piece (two when the row is inside a word cut over several rows, so that word's rows stay
+   its own), the row is shaped alone with the hyphen character added after its text, and the rest
    of the line is wrapped again from the break with the hanging indent. When the row comes back
    wider than its room, or the rows above it come back as a different number of rows, the line
    keeps the shaper's rows from there. A row directly after `max_consecutive` hyphenated rows is
@@ -87,7 +88,7 @@ three when the line's first row has a first-line or hanging indent:
 | What | Calls, at most |
 | --- | --- |
 | the line's greedy wrap | one pass |
-| each row broken with a hyphen | two passes (the rows above it, the rest of the line) and one shape of the row with its hyphen |
+| each row broken with a hyphen | two passes (the rows above it, the rest of the line), one shape of the row with its hyphen, and one more when the row is inside a word too long for a row |
 | measuring the hyphen | one `measure_run_text` per line that has break points |
 | aligned rows | as before: the hyphen joins the row's last piece, no extra call |
 
@@ -104,9 +105,9 @@ Checked in the code on this branch.
 | Store adapters (memory, Automerge, Yrs) | none: `lang` is a block attribute written key by key (`model/blocks.rs`), so it merges and reloads like `align` (tested on Automerge and Yrs); soft hyphens are text |
 | Shapers (GPUI, egui, cosmic, `MonoShaper`) | none: they never see a soft hyphen (`view/layout.rs`, `shape_with_atoms`), and a hyphenated row is an ordinary `Shaper::shape` call with no wrap limit (`view/layout/hyphenated.rs`, `with_hyphen`) |
 | GPUI fork | none |
-| GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/paint_hooks.rs:303`), the hyphen inside it |
+| GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/glyphs.rs:303`), the hyphen inside it |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:228`) |
-| Cosmic renderer | none: `SkiaHooks::text` adds `line_left` (`proseframe-cosmic/src/hooks.rs:67`) |
+| Cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
 | `row_glyphs` (extensions) | core: a glyph past its row's last character is that character's (`view/glyphs.rs`, `RowGlyphs::byte`) |
 | Reflow motion, accessibility, find, copy | none: they read fragments, glyphs and the document text |
 | A third-party front end | none, if it paints every paint line as it was shaped; a paint line may draw one glyph past its row's text |

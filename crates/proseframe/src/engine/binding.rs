@@ -4,7 +4,7 @@ use std::ops::Range as Indices;
 use crate::model::{AttrRef, Change};
 use crate::model::{Result, Splice};
 
-use crate::engine::command::{Applied, Command, Outcome};
+use crate::engine::command::{Applied, Command, Effect, Outcome, Writes};
 use crate::engine::config::Rejection;
 use crate::engine::editor::Editor;
 use crate::engine::selection::Selection;
@@ -51,9 +51,7 @@ pub enum SyncHint {
 impl Editor {
     /// Bind this editor to a field ([`crate::adapter::front_end::binding`]): its
     /// document's history goes off, Undo and Redo are passed on, and its
-    /// text's edits are recorded as splices from here on. Its document is
-    /// meant to hold one block, whose text is the field's; a block boundary
-    /// reads as a line break.
+    /// text's edits are recorded as splices from here on.
     pub fn bind(&mut self, binding: Binding) {
         self.doc.set_history_enabled(false);
         self.doc.record_splices(true);
@@ -68,8 +66,6 @@ impl Editor {
     /// The edits this bound editor made to its text since the last call,
     /// oldest first, in the field's positions: the document's positions
     /// less one, its root marker. Empty when the editor is not bound.
-    /// [`FieldEdit::composing`] says whether a composition is open now, so
-    /// call this after each command, as [`TextBinding::forward`] does.
     pub fn take_splices(&mut self) -> Vec<FieldEdit> {
         let composing = self.is_composing();
         self.doc
@@ -95,13 +91,7 @@ impl Editor {
     /// Make this bound editor's text `value`, by the smallest splice that
     /// does it, off the record: nothing for [`Self::take_splices`] to hand
     /// back. A value it already shows touches nothing, and answers no
-    /// change. With [`SyncHint::Remote`] the selection follows the text it
-    /// was on, as a merge maps it, so a peer's insert before the caret
-    /// keeps the caret on its character; with [`SyncHint::Undo`] the caret
-    /// goes to the end of the range the undo changed.
-    ///
-    /// Refused with [`Rejection::NotBound`] on an editor that is not bound,
-    /// whose history would keep the change.
+    /// change.
     ///
     /// # Errors
     ///
@@ -150,16 +140,8 @@ impl Editor {
 
     pub(crate) fn bound_refuses(&self, cmd: &Command) -> bool {
         self.bound.is_some()
-            && matches!(
-                cmd,
-                Command::ToggleFormat(_)
-                    | Command::ClearFormatting
-                    | Command::SetLink { .. }
-                    | Command::UnsetLink
-                    | Command::ToggleLink { .. }
-                    | Command::SetAlignment(_)
-                    | Command::SetTextDirection(_)
-            )
+            && (cmd.effect() == Effect::Writes(Writes::Formatting)
+                || matches!(cmd, Command::SetTextDirection(_)))
     }
 }
 
@@ -238,13 +220,7 @@ impl TextBinding {
 
     /// Hand what the bound editor typed since the last call to the outer
     /// editor, as one [`Command::EditTextAttr`]: one outer transaction,
-    /// grouped there as typing. An input method's composition is one outer
-    /// undo entry: the binding opens an outer undo group at its first edit
-    /// and closes it once the composition has ended (canceling it, so no
-    /// entry is left, when the composition ended where it began). When the
-    /// outer editor refuses the edit (a line break in a single-line field),
-    /// the bound editor is brought back to the field's value. Answers the
-    /// outer outcome, `None` when there was nothing to hand over.
+    /// grouped there as typing.
     ///
     /// # Errors
     ///
@@ -303,8 +279,7 @@ impl TextBinding {
     /// What a host calls after each command it ran on the bound editor:
     /// a forwarded Undo or Redo runs on the outer editor
     /// ([`Self::forward_history`]), anything else hands its splices over
-    /// ([`Self::forward`]). Answers the outer outcome, if anything ran
-    /// there.
+    /// ([`Self::forward`]).
     ///
     /// # Errors
     ///
@@ -327,8 +302,7 @@ impl TextBinding {
     /// records it gave ([`Outcome::changes`], or what a view collected): a
     /// change naming the field's side object, or one whose objects are not
     /// known, brings the field's value in ([`Self::sync`]); any other
-    /// leaves the bound editor alone. Answers the bound editor's outcome
-    /// when it synced.
+    /// leaves the bound editor alone.
     ///
     /// # Errors
     ///

@@ -5,7 +5,7 @@ use common::article;
 use common::{layout_for, marks_document, shaper};
 use proseframe::extension::layout::Affinity;
 use proseframe::extension::shaper::{Shaper, StyledRun};
-use proseframe::model::Range;
+use proseframe::model::{Mark, Range, builtin, testing};
 
 const WIDTH: f32 = 700.0;
 
@@ -203,4 +203,27 @@ fn an_inline_atom_reserves_room_on_its_row() {
             atom.requested_width
         );
     }
+}
+
+#[test]
+fn inline_code_is_set_at_its_fraction_of_the_size_around_it() {
+    let mut doc = testing::fresh();
+    doc.insert(1, "x123 y").unwrap();
+    doc.set_mark(2..5, &Mark::flag(builtin::CODE), true)
+        .unwrap();
+    doc.take_changes();
+    let widths = |code_size| {
+        let mut shaper = shaper();
+        shaper.typography.code_size = code_size;
+        let mut layout = layout_for(&doc, WIDTH, shaper.typography.clone());
+        layout.layout_all(&doc, &shaper);
+        let xs = &layout.block_layout(0).expect("laid out").fragments[0].xs;
+        (xs[1], xs[4] - xs[1])
+    };
+    let ((before, whole), (still, half)) = (widths(1.0), widths(0.5));
+    assert_eq!(before, still, "the text around it keeps its size");
+    assert!(
+        (half - whole / 2.0).abs() < 0.1,
+        "{half} is half of {whole}"
+    );
 }

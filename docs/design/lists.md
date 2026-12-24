@@ -114,9 +114,9 @@ Checked in the code on this branch.
 | Store adapters (memory, Automerge, Yrs) | none: block attributes written key by key (`model/blocks.rs`, `write_block`), so a peer's numbering and another's marker both survive a merge (tested on Automerge and Yrs, and in the collaborative property) |
 | Shapers (GPUI, egui, cosmic) | `shape_label` sets the disc for `◦` and `▪` and measures it (`gpui/shaper.rs`, `egui/shaper.rs`, `proseframe-cosmic/src/shaper.rs`; cosmic adds a direct `swash` dependency, the version cosmic-text already builds) |
 | `MonoShaper` | none: it draws no ink |
-| GPUI front end | the toolkit's marker and the element hooks' marker paint a `DrawnBullet` as a quad (`gpui/toolkit.rs`, `gpui/paint_hooks.rs`) |
+| GPUI front end | the toolkit's marker and the element hooks' marker paint a `DrawnBullet` as a quad (`gpui/toolkit.rs`, `gpui/glyphs.rs`) |
 | egui front end | the surface draws a `DrawnBullet` as a circle stroke or a filled rectangle (`egui/toolkit.rs`); no seam type changed |
-| Cosmic renderer | `SkiaHooks::marker` paints a `DrawnBullet` as a quad (`proseframe-cosmic/src/hooks.rs`) |
+| Cosmic renderer | `SkiaSurface` paints a `DrawnBullet` marker as a quad (`proseframe-cosmic/src/surface.rs`) |
 | Front-end traits | none changed. `BulletShape` and `DrawnBullet` are public only under the `internals` feature (`adapter::front_end::shaper`), which the cosmic crate uses |
 | Accessibility (GPUI and egui) | none of their own: both build their tree with `Accessible::tree`, whose `set_text_run_properties` (`accesskit_runs.rs`) writes a run's `marker` as its description, before a table cell's |
 | A third-party front end | none, unless it builds its own accessibility nodes from `TextRunNode`: then it reads `marker`. Its own shaper shapes `◦` and `▪` as text, as before |

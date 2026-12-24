@@ -1,57 +1,6 @@
 //! Caret stops with **inline containers** in the text
 //! ([`crate::model::inline`]): where a caret may stand, and where an arrow
 //! lands (`docs/tickets/proseframe-inline-containers.md`, "Caret stops").
-//!
-//! # The rule
-//!
-//! A *stop* is a caret position a caret may stand at, or a node selection
-//! of a selectable inline atom (or of an [`atom`](crate::model::InlineSpec::atom)
-//! inline container) that an arrow reaches. In document order:
-//!
-//! 1. **A position where text is refused is no stop**, inside a node whose
-//!    type says [`caret_where_text_allowed`](crate::model::InlineSpec::caret_where_text_allowed):
-//!    the start of a member whose content is `reference text*`, the end of
-//!    a group whose content ends with a member. Nor is a position inside
-//!    hidden text ([`crate::engine::hidden`]).
-//! 2. **Some tokens fold their two sides into one stop**: a token whose
-//!    boundary is [`TokenBoundary::Merge`] (the stop stands on the side it
-//!    prefers, or on the side where a caret may stand when only one may),
-//!    a broken token (one that pairs with nothing, which reads as no
-//!    character) and a hidden one (each on its lower side). Tokens that
-//!    touch fold together.
-//! 3. **Each press moves to the next stop**, crossing every refused
-//!    position and every folded token on the way. So crossing a
-//!    [`TokenBoundary::Distinct`] token whose two sides are stops costs one
-//!    press, and crossing anything invisible costs nothing more.
-//!
-//! The engine decides stops without pixels. The view checks its side of
-//! the bargain: a token a press crosses must show, with room or with a
-//! change drawn while the caret is inside
-//! ([`crate::extension::inline`], "Invisible stops").
-//!
-//! # Where it runs
-//!
-//! - Every text selection is put on stops where it is set, and after a
-//!   command maps it: a caret on the nearest stop, a
-//!   range's ends outward, and over a node whose type says
-//!   [`selection_covers_whole`](crate::model::InlineSpec::selection_covers_whole)
-//!   to the node's edge.
-//! - Left and Right, in a schema that declares an inline
-//!   container: a press inside a textblock goes to the next stop. At the
-//!   block's edge the arrow does what it always did.
-//! - Word movement and a double click's word read tokens as word
-//!   boundaries (a folded token is no boundary),
-//!   and land on stops.
-//! - A vertical move or a click lands on the stop nearest its x (the
-//!   view's).
-//!
-//! # What the reference says
-//!
-//! Nothing a test could pin. Beside and inside a node with content,
-//! ProseMirror's `selectHorizontally` declines and the browser moves the
-//! caret (slice 0's run, §2), which a headless run cannot see. The
-//! backdrop port ([`crate::engine::Command::CaptureArrow`]) declines there
-//! too; the press the browser would make is this walk.
 
 use std::collections::BTreeSet;
 
@@ -180,8 +129,8 @@ impl<'a> Stops<'a> {
     pub(crate) fn text_of(&self, pos: usize) -> Range {
         let cache = &self.doc.cache;
         let index = cache.block_index_at(pos.saturating_sub(1));
-        let start = cache.block_start(index) + 1;
-        Range::new(start, start + cache.block_parts(index).1)
+        let (start, end) = cache.text_bounds(index);
+        Range::new(start, end)
     }
 
     fn fold_at(&self, t: usize) -> Option<Option<usize>> {
@@ -410,10 +359,7 @@ impl Editor {
 
     /// Whether a caret may stand at `pos` and stops there
     /// ([module docs](self)): a legal text position, outside hidden text,
-    /// and on a stop of the inline containers around it. With no inline
-    /// container in the schema, every text position outside hidden text
-    /// is one. Before any run drawn at `pos`: [`Self::is_caret_stop_at`]
-    /// takes an offset into it.
+    /// and on a stop of the inline containers around it.
     pub fn is_caret_stop(&self, pos: usize) -> bool {
         self.is_caret_stop_at(TextEnd::at(pos))
     }
@@ -431,11 +377,7 @@ impl Editor {
     /// The stops a plain Left and a plain Right press would land on from
     /// a caret at `pos`, as `(before, after)`: a caret, or a node
     /// selection of an inline atom or of an
-    /// [`atom`](crate::model::InlineSpec::atom) inline container. Within
-    /// the caret's textblock: `None` on a side where the press leaves the
-    /// block (it lands in the block beside, as it always has), and where
-    /// `pos` holds no caret. A caret among drawn text is
-    /// [`Stop::Caret`] of its position.
+    /// [`atom`](crate::model::InlineSpec::atom) inline container.
     pub fn stops_around(&self, pos: usize) -> (Option<Stop>, Option<Stop>) {
         let from = Selection::caret(pos);
         let side = |forward| match self.walk(&from, forward, false) {

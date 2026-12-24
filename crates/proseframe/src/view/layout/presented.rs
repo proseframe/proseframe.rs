@@ -3,18 +3,16 @@ use std::rc::Rc;
 
 use crate::engine::{Boundary, NodeRef};
 use crate::model::{Block, Document, Schema};
-use crate::view::extension::{MeasureText, ShaperText};
-use crate::view::node::{Insets, NodeInfo};
+use crate::view::extension::ShaperText;
+use crate::view::node::Insets;
 use crate::view::presentation::{GapHeight, NodeLook, Presentation};
 use crate::view::shaper::Shaper;
 
-use super::{
-    DocumentLayout, InsetsKey, KeptInsets, NodeSlot, Rect, Resynced, SameAttrs, Slot, is_list_entry,
-};
+use super::{DocumentLayout, InsetsKey, KeptInsets, NodeSlot, Rect, Resynced, SameAttrs, Slot};
 use crate::engine::moving::PlaceFinder;
 
 #[cfg(test)]
-mod follow_tests;
+pub(super) mod follow_tests;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PresentedNode {
@@ -95,16 +93,10 @@ fn placement(presentation: &Presentation) -> (Vec<NodeRef>, Vec<crate::view::pre
     )
 }
 
-/// The presentation ([`crate::view::presentation`]).
 impl DocumentLayout {
     /// Show the document as `presentation` says, from the next placement
     /// on ([`crate::view::presentation`]): the nodes it names dimmed or
-    /// collapsed, and its gaps open. The layout takes in `doc`'s changes
-    /// first ([`Self::sync`]), finds the nodes and the places in it, and
-    /// follows them through later edits until the next call. A change of
-    /// what is collapsed or of the gaps counts as a presentation change
-    /// ([`Self::presentation_changes`]), which a motion animates; one of
-    /// the opacities alone is paint and does not.
+    /// collapsed, and its gaps open.
     pub fn set_presentation(&mut self, doc: &Document, presentation: Presentation) {
         self.sync(doc);
         if presentation == self.presentation {
@@ -119,7 +111,7 @@ impl DocumentLayout {
             self.presentation_changes += 1;
             self.reflow_changes += 1;
             #[cfg(feature = "reflow")]
-            if self.reflow_snapshots {
+            if self.reflow.snapshots {
                 self.keep_reflow_snapshot(snapshot);
             }
         }
@@ -169,13 +161,11 @@ impl DocumentLayout {
     /// The gaps open, as placed: each one's index in the presentation's
     /// gaps and its frame in document space, from the top of the room it
     /// keeps to the top of the gap the room leaves after itself, as wide
-    /// as what it holds room for would be there. For a gap sized by a node
-    /// the frame is the node's own frame on the page after the move, where
-    /// an image of it lands ([`crate::view::presentation`], "The landing is
-    /// exact"). A gap whose place is not found is left out.
+    /// as what it holds room for would be there.
     pub fn gap_frames(&mut self) -> Vec<(usize, Rect)> {
         self.ensure_places();
-        self.gaps
+        self.gap
+            .placed
             .iter()
             .filter(|gap| gap.boundary_block.is_some())
             .map(|gap| {
@@ -189,17 +179,7 @@ impl DocumentLayout {
 
     /// The room `node` takes in the flow where it stands: its frame (its
     /// view's insets included) and the gap it leaves after itself, so the
-    /// distance from its frame's top to where what follows it begins. A
-    /// node-sized gap at the node's own place ([`GapHeight::Node`]) opens
-    /// exactly this much.
-    ///
-    /// For a host that moves a gap of its own ([`GapHeight::Px`]) to or
-    /// from a node's room on its own clock: a node arriving, collapsed while
-    /// its gap opens, or one leaving, its room taken before it is removed
-    /// and closed after. Its blocks are laid out with `shaper` first, so the
-    /// room is measured, never an estimate; what the presentation does to
-    /// the node (collapsed or not) does not change it. `None` when the node
-    /// is not found.
+    /// distance from its frame's top to where what follows it begins.
     pub fn node_room(&mut self, doc: &Document, node: NodeRef, shaper: &dyn Shaper) -> Option<f32> {
         self.sync(doc);
         self.ensure_nodes(doc, shaper);
@@ -224,7 +204,8 @@ impl DocumentLayout {
         self.ensure_places();
         let takes_room =
             |slot: &Slot| !slot.collapsed && !(slot.hiding.whole && slot.hiding.band.is_none());
-        self.gaps
+        self.gap
+            .placed
             .iter()
             .filter_map(|gap| {
                 let at = gap.boundary_block?.min(self.slots.len());
@@ -237,7 +218,8 @@ impl DocumentLayout {
     }
 
     pub(super) fn gap_rooms_placed(&self) -> Vec<(Boundary, f32, f32, f32, f32)> {
-        self.gaps
+        self.gap
+            .placed
             .iter()
             .filter(|gap| gap.boundary_block.is_some())
             .map(|gap| {
@@ -279,13 +261,14 @@ impl DocumentLayout {
                 .iter()
                 .rposition(|(i, _, _)| *i < index)
                 .map_or(0, |p| p + 1);
-            out.insert(at, (index, (slot.place.x, slot.place.y), layout));
+            let place = self.place_of(slot);
+            out.insert(at, (index, (place.x, place.y), layout));
         }
         out
     }
 
     pub(super) fn presenting(&self) -> bool {
-        !self.presented.is_empty() || !self.gaps.is_empty()
+        !self.presented.is_empty() || !self.gap.placed.is_empty()
     }
 
     pub(super) fn present(&mut self, doc: &Document) {
@@ -329,7 +312,7 @@ impl DocumentLayout {
                 top: 0.0,
             })
             .collect();
-        self.gaps = gaps;
+        self.gap.placed = gaps;
         #[cfg(test)]
         if follow_tests::reference() {
             self.locate_gaps_reference(doc);
@@ -368,14 +351,14 @@ impl DocumentLayout {
         self.presented = presented;
         let schema = doc.schema();
         let mut finder = PlaceFinder::new(doc);
-        for g in 0..self.gaps.len() {
-            let before = self.gaps[g].boundary.index;
-            let placed = self.gaps[g].boundary_block.is_some();
-            let index = match self.gaps[g].anchor {
+        for g in 0..self.gap.placed.len() {
+            let before = self.gap.placed[g].boundary.index;
+            let placed = self.gap.placed[g].boundary_block.is_some();
+            let index = match self.gap.placed[g].anchor {
                 GapAnchor::Block(key) => {
                     let index = self.follow_key(key, before, &mut keys);
                     if index.is_none() {
-                        self.gaps[g].anchor = GapAnchor::Gone;
+                        self.gap.placed[g].anchor = GapAnchor::Gone;
                     }
                     index
                 }
@@ -383,10 +366,10 @@ impl DocumentLayout {
                 GapAnchor::Gone => None,
             };
             match index {
-                Some(index) => self.gaps[g].boundary.index = index,
-                None => self.gaps[g].boundary_block = None,
+                Some(index) => self.gap.placed[g].boundary.index = index,
+                None => self.gap.placed[g].boundary_block = None,
             }
-            if let Some(node) = self.gaps[g].node.clone() {
+            if let Some(node) = self.gap.placed[g].node.clone() {
                 let followed = self
                     .follow_key(node.first_key, node.blocks.start, &mut keys)
                     .and_then(|index| {
@@ -400,15 +383,15 @@ impl DocumentLayout {
                     });
                 match followed {
                     Some((blocks, _)) => {
-                        if let Some(node) = &mut self.gaps[g].node {
+                        if let Some(node) = &mut self.gap.placed[g].node {
                             node.blocks = blocks;
                         }
                     }
-                    None => self.gaps[g].node = None,
+                    None => self.gap.placed[g].node = None,
                 }
             }
-            let after = self.gaps[g].boundary.index;
-            let kept = match (&self.gaps[g].height, &self.gaps[g].reach) {
+            let after = self.gap.placed[g].boundary.index;
+            let kept = match (&self.gap.placed[g].height, &self.gap.placed[g].reach) {
                 (GapHeight::Px(_), Some(reach)) => resynced.kept(reach, before, after),
                 _ => None,
             };
@@ -423,8 +406,8 @@ impl DocumentLayout {
                     .expect("kept in the document");
                 start..start + r.len()
             };
-            let box_now = placed.then(|| self.gap_box(schema, &self.gaps[g].chain));
-            let gap = &mut self.gaps[g];
+            let box_now = placed.then(|| self.gap_box(schema, &self.gap.placed[g].chain));
+            let gap = &mut self.gap.placed[g];
             gap.measured = None;
             gap.reach = gap.reach.as_ref().map(moved);
             if let Some((x, width)) = box_now {
@@ -457,7 +440,7 @@ impl DocumentLayout {
 
     fn locate_gaps(&mut self, doc: &Document) {
         let mut finder = PlaceFinder::new(doc);
-        for g in 0..self.gaps.len() {
+        for g in 0..self.gap.placed.len() {
             self.locate_gap(doc, g, &mut finder);
         }
         self.gaps_located();
@@ -465,21 +448,21 @@ impl DocumentLayout {
 
     fn locate_gap(&mut self, doc: &Document, g: usize, finder: &mut PlaceFinder<'_>) {
         let schema = doc.schema();
-        let to = self.gaps[g].boundary;
-        self.gaps[g].boundary_block = None;
-        self.gaps[g].measured = None;
-        self.gaps[g].reach = None;
+        let to = self.gap.placed[g].boundary;
+        self.gap.placed[g].boundary_block = None;
+        self.gap.placed[g].measured = None;
+        self.gap.placed[g].reach = None;
         if to.index > self.slots.len() {
             return;
         }
         let (place, reach) = finder.find(to);
-        self.gaps[g].reach = Some(reach);
+        self.gap.placed[g].reach = Some(reach);
         let Some(place) = place else {
             return;
         };
         let around = place.containers;
         let chain = place.chain;
-        let node = match self.gaps[g].height {
+        let node = match self.gap.placed[g].height {
             GapHeight::Px(_) => None,
             GapHeight::Node(node) => {
                 let Some((blocks, level)) = find(doc, &node) else {
@@ -497,7 +480,7 @@ impl DocumentLayout {
             Some(node) => self.node_box_at(schema, node, &chain),
             None => self.gap_box(schema, &chain),
         };
-        let gap = &mut self.gaps[g];
+        let gap = &mut self.gap.placed[g];
         gap.boundary = place.boundary;
         gap.boundary_block = Some(to.index);
         gap.around = around;
@@ -508,24 +491,25 @@ impl DocumentLayout {
     }
 
     pub(super) fn rebox_gaps(&mut self, schema: &Schema) {
-        for g in 0..self.gaps.len() {
-            if self.gaps[g].boundary_block.is_none() {
+        for g in 0..self.gap.placed.len() {
+            if self.gap.placed[g].boundary_block.is_none() {
                 continue;
             }
-            let chain = &self.gaps[g].chain;
-            let (x, width) = match &self.gaps[g].node {
+            let chain = &self.gap.placed[g].chain;
+            let (x, width) = match &self.gap.placed[g].node {
                 Some(node) => self.node_box_at(schema, node, chain),
                 None => self.gap_box(schema, chain),
             };
-            let gap = &mut self.gaps[g];
+            let gap = &mut self.gap.placed[g];
             gap.x = x;
             gap.width = width;
         }
     }
 
     fn gaps_located(&mut self) {
-        self.gaps_unmeasured = self
-            .gaps
+        self.gap.unmeasured = self
+            .gap
+            .placed
             .iter()
             .any(|gap| gap.node.is_some() && gap.boundary_block.is_some());
         self.places_dirty = true;
@@ -551,16 +535,7 @@ impl DocumentLayout {
             }
         };
         if viewed {
-            let (mut left, mut right) = (0.0, 0.0);
-            for (level, entry) in chain.iter().enumerate() {
-                if is_list_entry(schema, entry) {
-                    left += self.typography.list_indent;
-                } else if self.container_view(schema, entry).is_some() {
-                    let insets = self.cached_insets(&self.container_key(entry, level));
-                    left += insets.left;
-                    right += insets.right;
-                }
-            }
+            let (left, right) = self.chain_padding(schema, chain.iter().enumerate());
             return (left, (self.width - left - right).max(0.0));
         }
         let moved = self.moved_block(node, chain, node.blocks.start);
@@ -674,59 +649,59 @@ impl DocumentLayout {
     }
 
     pub(super) fn size_gaps(&mut self) {
-        for g in 0..self.gaps.len() {
-            let room = match (&self.gaps[g].height, &self.gaps[g].node) {
+        for g in 0..self.gap.placed.len() {
+            let room = match (&self.gap.placed[g].height, &self.gap.placed[g].node) {
                 (GapHeight::Px(px), _) => {
                     let px = if px.is_nan() { 0.0 } else { px.max(0.0) };
                     (px, 0.0)
                 }
-                (GapHeight::Node(_), Some(node)) => match self.gaps[g].measured {
+                (GapHeight::Node(_), Some(node)) => match self.gap.placed[g].measured {
                     Some(room) => room,
                     None => self.room_here(node),
                 },
                 (GapHeight::Node(_), None) => (0.0, 0.0),
             };
-            self.gaps[g].room = room;
+            self.gap.placed[g].room = room;
         }
     }
 
     pub(super) fn ensure_gaps(&mut self, doc: &Document, shaper: &dyn Shaper) {
-        if self.gaps.iter().all(|gap| gap.node.is_none())
-            || (!self.gaps_unmeasured && self.gap_rooms_stamp == Some(self.invalidations))
+        if self.gap.placed.iter().all(|gap| gap.node.is_none())
+            || (!self.gap.unmeasured && self.gap.rooms_stamp == Some(self.tally.invalidations))
         {
             return;
         }
-        self.gaps_unmeasured = false;
-        if self.gap_rooms_stamp != Some(self.invalidations) {
-            self.gap_rooms.clear();
+        self.gap.unmeasured = false;
+        if self.gap.rooms_stamp != Some(self.tally.invalidations) {
+            self.gap.rooms.clear();
         }
-        self.gap_rooms_stamp = Some(self.invalidations);
+        self.gap.rooms_stamp = Some(self.tally.invalidations);
         let schema = doc.schema().clone();
-        for g in 0..self.gaps.len() {
-            let Some(node) = self.gaps[g].node.clone() else {
+        for g in 0..self.gap.placed.len() {
+            let Some(node) = self.gap.placed[g].node.clone() else {
                 continue;
             };
-            if self.gaps[g].boundary_block.is_none() {
+            if self.gap.placed[g].boundary_block.is_none() {
                 continue;
             }
             for index in node.blocks.clone() {
                 self.ensure_block(doc, index, shaper);
             }
-            let chain = self.gaps[g].chain.clone();
+            let chain = self.gap.placed[g].chain.clone();
             let above = self.above(&node);
             let first = &self.slots[node.blocks.start].block;
             if first.parents.get(..above) == Some(chain.as_slice()) {
-                self.gaps[g].measured = None;
+                self.gap.placed[g].measured = None;
                 continue;
             }
             let key: RoomKey = (node.first_key, node.level, chain.clone());
-            if let Some(&room) = self.gap_rooms.get(&key) {
-                self.gaps[g].measured = Some(room);
+            if let Some(&room) = self.gap.rooms.get(&key) {
+                self.gap.placed[g].measured = Some(room);
                 continue;
             }
             let room = self.room_moved(doc, &schema, &node, &chain, shaper);
-            self.gap_rooms.insert(key, room);
-            self.gaps[g].measured = Some(room);
+            self.gap.rooms.insert(key, room);
+            self.gap.placed[g].measured = Some(room);
         }
         self.places_dirty = true;
     }
@@ -753,11 +728,11 @@ impl DocumentLayout {
             };
             let level = shift(slot.level);
             let key = InsetsKey::Container(entry, level, slot.attrs.clone().map(SameAttrs));
-            let insets = match self.node_insets.get(&key) {
+            let insets = match self.node_cache.insets.get(&key) {
                 Some(kept) if kept.measured => kept.insets,
                 _ => {
-                    let insets = self.ask_insets_at(n, level, &ShaperText(shaper));
-                    self.node_insets.insert(
+                    let insets = self.ask_insets(&self.nodes[n], level, &ShaperText(shaper));
+                    self.node_cache.insets.insert(
                         key,
                         KeptInsets {
                             insets,
@@ -799,30 +774,6 @@ impl DocumentLayout {
                     .map_or(self.nodes[n].insets, |(_, insets)| *insets)
             },
         )
-    }
-
-    fn ask_insets_at(&self, n: usize, level: usize, text: &dyn MeasureText) -> Insets {
-        let node = &self.nodes[n];
-        let first = &self.slots[node.blocks.start];
-        let info = NodeInfo {
-            type_name: &node.type_name,
-            node: self.node_ref(node),
-            entry: node.entry.as_deref(),
-            attrs: node.attrs.as_deref(),
-            level,
-            block: node.entry.is_none().then_some(&first.block),
-            blocks: node.blocks.clone(),
-            selected: false,
-            opacity: 1.0,
-            collapsed: false,
-            frame: Rect::default(),
-            text_frame: Rect::default(),
-            insets: Insets::ZERO,
-            first_row: None,
-            last_row: None,
-            typography: &self.typography,
-        };
-        node.view.insets(&info, text).sanitized()
     }
 
     fn look(&mut self) {

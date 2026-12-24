@@ -46,6 +46,10 @@ fn a_clamp_shows_its_first_lines_and_says_it_cut_the_rest() {
     assert_eq!(host.frame_state().max_scroll(), 0.0);
     let last = fitted.last_line.unwrap();
     assert_eq!((last.top, last.height), (PADDING + ROW, ROW));
+
+    assert_eq!(LineClamp::new(0).lines, 1, "a zero-line clamp is one line");
+    let mut host = clamped(&[FOUR_ROWS], 250.0, Some(LineClamp::new(0)));
+    assert_eq!(host.measure(250.0).height, PADDING + ROW + PADDING);
 }
 
 #[test]
@@ -197,6 +201,45 @@ fn easing_it_open_draws_the_whole_content_with_the_changed_parts_faded() {
 }
 
 #[test]
+fn a_cut_line_keeps_the_side_its_paragraph_begins_on() {
+    const HEBREW: &str = "אאאא בבבב גגגג דדדד הההה וווו זזזז חחחח טטטט";
+    const LATIN_INSIDE: &str = "אאאא בבבב גגגג דדדד eeee וווו זזזז חחחח טטטט";
+    const HEBREW_INSIDE: &str = "aaaa bbbb cccc dddd הההה ffff gggg hhhh iiii";
+    let cases = [
+        ("right to left", HEBREW, 60.0, 80.0, true),
+        ("up to the room", HEBREW, 50.0, 60.0, true),
+        ("no room for a letter", HEBREW, 165.0, 170.0, true),
+        ("Latin in Hebrew", LATIN_INSIDE, 90.0, 100.0, true),
+        ("Hebrew in Latin", HEBREW_INSIDE, 90.0, 70.0, false),
+    ];
+    for (name, text, room, cut, rtl) in cases {
+        let clamp = LineClamp::new(2).trailing_room(room);
+        let mut host = clamped(&[text], 250.0, Some(clamp));
+        let last = host.measure(250.0).last_line.unwrap();
+        let ellipsis = if rtl { cut - ADVANCE } else { cut };
+        let end = if rtl { ellipsis } else { cut + ADVANCE };
+        assert_eq!((last.end_x, last.rtl), (PADDING + end, rtl), "{name}");
+        let shown = clips(&host.prepare().steps)[1];
+        let (inner, outer) = if rtl {
+            (shown.x, shown.right())
+        } else {
+            (shown.right(), -shown.x)
+        };
+        assert_eq!(inner, cut, "{name}");
+        assert!(outer > 1_000.0, "{name}: {shown:?}");
+        let drawn = host.draw().into_iter().find_map(|d| match &d {
+            Drawn::Label { text, .. } if text == ELLIPSIS => d.rect(),
+            _ => None,
+        });
+        assert_eq!(drawn.map(|rect| rect.x), Some(ellipsis), "{name}");
+    }
+
+    let whole = clamped(&["אאאא"], 250.0, None).measure(250.0);
+    let last = whole.last_line.unwrap();
+    assert_eq!((last.end_x, last.rtl), (PADDING + 130.0, true));
+}
+
+#[test]
 fn lifting_the_clamp_moves_nothing_drawn_before_the_cut() {
     let mut host = clamped(
         &[FOUR_ROWS],
@@ -220,13 +263,6 @@ fn lifting_the_clamp_moves_nothing_drawn_before_the_cut() {
         clamped_text.iter().all(|t| *t == whole_text[0]),
         "{clamped_text:?}"
     );
-}
-
-#[test]
-fn a_zero_line_clamp_is_one_line() {
-    assert_eq!(LineClamp::new(0).lines, 1);
-    let mut host = clamped(&[FOUR_ROWS], 250.0, Some(LineClamp::new(0)));
-    assert_eq!(host.measure(250.0).height, PADDING + ROW + PADDING);
 }
 
 fn clips(steps: &[Step]) -> Vec<Rect> {

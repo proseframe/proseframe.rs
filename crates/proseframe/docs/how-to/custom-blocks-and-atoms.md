@@ -45,7 +45,7 @@ editor.config_mut().allowed_blocks.insert("callout".to_owned());
 assert!(editor.execute(retype).unwrap().is_applied());
 ```
 
-The command now runs, and Enter at the end of the callout makes a paragraph. Behavior the spec cannot express, such as refusing to split the block at all, goes in an [engine plugin](formatting-and-shortcuts.md#intercept-commands-with-a-plugin).
+The command now runs, and Enter at the end of the callout makes a paragraph. Behavior the spec cannot express, such as refusing to split the block at all, goes in a [plugin](formatting-and-shortcuts.md#intercept-commands-with-a-plugin).
 
 ## Draw it
 

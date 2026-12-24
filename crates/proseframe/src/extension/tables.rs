@@ -2,11 +2,6 @@
 //! space, and the two hit tests a table adds (which slot is under a point,
 //! and which column edge a resize handle is on).
 //!
-//! Nothing here shapes text or touches a window. [`crate::extension::layout::
-//! DocumentLayout`] owns one [`TableBox`] per table of the document and
-//! places every cell's blocks inside it; this module is the arithmetic
-//! that decides the boxes.
-//!
 //! # Attribution
 //!
 //! The column-width rule is a port of prosemirror-tables'

@@ -188,19 +188,43 @@ fn a_teammate_removing_the_first_block_keeps_what_i_did_at_once_to_the_blocks_ar
 }
 
 #[test]
-fn letters_typed_in_a_removed_first_block_keep_a_paragraph_then_gain_an_empty_one() {
+fn letters_typed_in_a_removed_first_block_keep_one_paragraph() {
     if !testing::skip_unless_merge() {
         return;
     }
-    let (writer, teammate, _) = first_block_removed_by_a_teammate(|w, ids| {
-        let end = w.read().block(&ids[0]).unwrap().end();
-        w.insert(&end, "!").map(|_| ())
-    });
-    for doc in [&writer, &teammate] {
-        assert_eq!(texts(doc), ["!", "two", "three"]);
-    }
-    exchanged(&writer, &teammate);
-    for doc in [&writer, &teammate] {
-        assert_eq!(texts(doc), ["", "!", "two", "three"]);
+    let typed = |doc: &Document<Chosen>, text: &str| {
+        doc.edit(EditOptions::undoable("Write"), |w| {
+            let start = w.read().first_block().start();
+            w.insert(&start, text).map(|_| ())
+        })
+        .unwrap();
+    };
+    for typed_before_they_meet in [None, Some("a"), Some("b"), Some("ab")] {
+        let what = format!("{typed_before_they_meet:?}");
+        let (writer, teammate, _) = first_block_removed_by_a_teammate(|w, ids| {
+            let end = w.read().block(&ids[0]).unwrap().end();
+            w.insert(&end, "!").map(|_| ())
+        });
+        for doc in [&writer, &teammate] {
+            assert_eq!(texts(doc), ["!", "two", "three"], "{what}");
+        }
+        let typists = typed_before_they_meet.unwrap_or_default();
+        if typists.contains('a') {
+            typed(&writer, "A");
+        }
+        if typists.contains('b') {
+            typed(&teammate, "B");
+        }
+        for _ in 0..3 {
+            exchanged(&writer, &teammate);
+        }
+        assert_eq!(texts(&writer), texts(&teammate), "{what}");
+        let now = texts(&writer);
+        assert_eq!(now.len(), 3, "{what}: {now:?}");
+        let mut letters: Vec<char> = now[0].chars().collect();
+        letters.sort_unstable();
+        let wanted = format!("!{}", typists.to_uppercase());
+        assert_eq!(String::from_iter(letters), wanted, "{what}");
+        assert_eq!(now[1..], ["two", "three"], "{what}");
     }
 }

@@ -2,51 +2,8 @@ use crate::harness;
 use harness::notation::malformed;
 use harness::*;
 
-use proseframe::engine::{ClipboardPayload, Command, Editor};
+use proseframe::engine::{ClipboardPayload, Command};
 use proseframe::model::testing;
-
-type Case = (&'static str, &'static str, &'static str);
-
-fn editor_at(start: &str) -> Editor {
-    editor_for(&Built::from_notation(start))
-}
-
-fn press(ed: &mut Editor, keys: &str) -> Vec<String> {
-    let mut refused = Vec::new();
-    for k in keys.split_whitespace() {
-        let act = match k.strip_prefix("type:") {
-            Some(text) => Act::Command(Command::InsertText(text.to_owned())),
-            None => key(k),
-        };
-        if let Some(why) = perform(ed, &act).expect("the key runs") {
-            refused.push(format!("{k}: {why}"));
-        }
-    }
-    refused
-}
-
-fn each_ends_as(cases: &[Case]) {
-    for (start, keys, want) in cases {
-        let mut ed = editor_at(start);
-        let refused = press(&mut ed, keys);
-        assert_eq!(
-            shown(&ed),
-            *want,
-            "{keys} on {start} (refused: {refused:?})"
-        );
-        assert_eq!(
-            malformed(ed.document()),
-            Vec::<String>::new(),
-            "{keys} on {start}"
-        );
-    }
-}
-
-fn copied(start: &str) -> ClipboardPayload {
-    let mut ed = editor_at(start);
-    let outcome = ed.execute(Command::Copy).unwrap();
-    outcome.clipboard().expect("a copy").clone()
-}
 
 fn pasted_html(start: &str, html: &str) -> String {
     let mut ed = editor_at(start);
@@ -107,6 +64,16 @@ fn backspace_at_the_start_of_a_block_joins_it_to_what_is_before() {
             r#"doc(blockquote(p("ab"), p("<a>cd"), p("ef")))"#,
             "backspace",
             r#"doc(blockquote(p("ab")), p("<a>cd"), blockquote(p("ef")))"#,
+        ),
+        (
+            r#"doc(blockquote(p("ab")), p("<a>cd"))"#,
+            "backspace",
+            r#"doc(blockquote(p("ab<a>cd")))"#,
+        ),
+        (
+            r#"doc(blockquote(p("ab")), h1("<a>cd"))"#,
+            "backspace",
+            r#"doc(blockquote(p("ab<a>cd")))"#,
         ),
         (
             r#"doc(section(p("ab")), p("<a>cd"))"#,
@@ -204,6 +171,16 @@ fn enter_splits_the_block_and_an_empty_item_or_quoted_paragraph_steps_out() {
             r#"doc(blockquote(p("ab"), p("<a>")))"#,
             "enter",
             r#"doc(blockquote(p("ab")), p("<a>"))"#,
+        ),
+        (
+            r#"doc(blockquote(p("ab"), p("<a>"), p("cd")))"#,
+            "enter",
+            r#"doc(blockquote(p("ab")), p("<a>"), blockquote(p("cd")))"#,
+        ),
+        (
+            r#"doc(ul(li(p("xy"), blockquote(p("ab"), p("<a>"), p("cd")))))"#,
+            "enter",
+            r#"doc(ul(li(p("xy"), blockquote(p("ab")), p("<a>"), blockquote(p("cd")))))"#,
         ),
         (
             r#"doc(pre("ab<a>"))"#,

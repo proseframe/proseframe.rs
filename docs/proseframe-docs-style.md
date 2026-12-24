@@ -115,7 +115,7 @@ Only `yrs` and `egui` are called experimental. No other page talks about project
 | command | a `Command`. You "run" one, never "dispatch" it |
 | surface | one editing area, configured by a `SurfaceConfig` |
 | input rule | text rewritten as you type it, such as `# ` becoming a heading |
-| engine plugin, view extension | a hook on commands (`EnginePlugin`), and a feature that draws or handles input in the view (`Extension`) |
+| plugin, view extension | a document's rules on commands (`Plugin`), and a feature that draws or handles input in the view (`Extension`) |
 | view | the framework-neutral layer that lays out, hit-tests and paints |
 | front-end adapter | the GPUI or egui connector, or one you write |
 | merge, replica | combining two copies of a document, and such a copy |

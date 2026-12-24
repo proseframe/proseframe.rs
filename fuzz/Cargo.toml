@@ -1,0 +1,49 @@
+[package]
+name = "proseframe-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libfuzzer-sys = "0.4"
+proseframe = { path = "../crates/proseframe", features = ["automerge", "yrs", "internals"] }
+automerge = "0.12"
+
+[patch.crates-io]
+automerge = { git = "https://github.com/dawsonpvosburg-cmyk/automerge", rev = "baa383dea0e2ac97a39228d009abfd1e3ed18700" }
+
+[profile.release]
+debug = "line-tables-only"
+
+[[bin]]
+name = "load_automerge"
+path = "fuzz_targets/load_automerge.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "load_yrs"
+path = "fuzz_targets/load_yrs.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "merge_saved"
+path = "fuzz_targets/merge_saved.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "paste_html"
+path = "fuzz_targets/paste_html.rs"
+test = false
+doc = false

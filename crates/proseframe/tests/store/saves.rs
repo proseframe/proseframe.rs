@@ -37,3 +37,24 @@ pub(crate) fn a_field_text_survives_a_save_and_a_load_with_its_ids_and_cursors(
         "the next survivor"
     );
 }
+
+pub(crate) fn the_deepest_object_a_store_writes_survives_a_save_and_a_load(
+    mut store: Box<dyn Store>,
+    load: fn(&[u8]) -> Box<dyn Store>,
+) {
+    let l = layout(store.as_mut());
+    let mut at = l.objects.clone();
+    while let Ok(next) = store.put_object(&at, "in", Kind::Map) {
+        at = next;
+    }
+    let loaded = load(&store.save().unwrap());
+    assert!(loaded.hydrate(&l.objects).is_ok());
+}
+
+pub(crate) fn unhex(parts: &[&str]) -> Vec<u8> {
+    let s: String = parts.concat();
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}

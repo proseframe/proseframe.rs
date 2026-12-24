@@ -188,13 +188,13 @@ fn a_frame_over_right_to_left_paragraphs_does_not_panic() {
                 size: size(px(width), px(600.0)),
             };
             view.update(cx, |view, _| {
-                let prepaint = view.prepaint_with(bounds, Theme::light(), shaper, true);
+                let drawn = view.draw_with(bounds, Theme::light(), shaper, true);
                 assert!(
-                    !prepaint.blocks.is_empty(),
+                    drawn.iter().any(|d| d.is_text()),
                     "{width}: the paragraphs are on screen"
                 );
                 let _ = view.execute(proseframe::engine::Command::SelectAll);
-                view.prepaint_with(bounds, Theme::light(), shaper, true);
+                view.draw_with(bounds, Theme::light(), shaper, true);
             });
         }
     });

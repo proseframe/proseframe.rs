@@ -1,39 +1,5 @@
 //! Fields: strings that belong to a node but are not part of the flow,
 //! which merge character by character and undo with the document.
-//!
-//! A caption, a callout's title, a card's label: the user edits it in
-//! place, but the document owns it. Undo is the document's (typing in
-//! the field groups like typing anywhere), collaboration is the
-//! document's (two people typing in it at once both keep their
-//! characters), and a copy or a move of the node carries it.
-//!
-//! A field is a **text object of its own** in a side object
-//! ([`crate::model::objects`]), not a string scalar, which would keep one
-//! person's whole value, and not a list of characters, which nothing else
-//! would read as text. A text under the root is the document's sequence;
-//! a text under any other map is a field
-//! ([`crate::store::Store::text_object_create`]). Two kinds of field:
-//!
-//! - an instanced container's **text attribute**
-//!   ([`crate::model::AttrKind::Text`]), made with the container's side
-//!   object and named `AttrRef::container(&id, key)`;
-//! - a text a host keeps in a **named side object** of its own, made with
-//!   [`crate::document::ObjectWriter::put_text`] and named `AttrRef::object(name, key)`:
-//!   a document's title, say.
-//!
-//! A field is read whole ([`Contents::text_attr`](crate::model::Contents::text_attr)) and edited by
-//! [`Splice`]s in its own character positions
-//! ([`crate::document::Edit::edit_text_attr`]): one change and one undo entry, which
-//! the undo history groups by its own rule (`crate::model::undo`,
-//! "Grouping"): consecutive splices that touch, on the same field, inside
-//! the delay, join; a field's splice never joins an edit of the body or of
-//! another field, nor a body edit a field's.
-//!
-//! A field's text object is made in the same change as the map holding
-//! it, never on its first edit: two replicas that each made it at one key
-//! could keep only one of the two (a Yjs map keeps one value per key).
-//! An edit of a field that is not there is refused
-//! ([`ModelError::UnknownField`]).
 
 use std::fmt;
 
@@ -196,18 +162,6 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Edit the field by `splices`, applied in order, each in the
-        /// positions the one before left: one change and one undo entry,
-        /// grouped by the field's own rule (module docs). A field of a
-        /// container is checked against the attribute's spec as it ends up
-        /// (one line, a length) before anything is written.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::UnknownField`] when the field is not there,
-        /// [`ModelError::InvalidRange`] for a splice past its end,
-        /// [`ModelError::Schema`] for a result the spec refuses, and the
-        /// store's error.
         fn edit_text_attr(&mut self, attr: &AttrRef, splices: &[Splice]) -> Result<()> {
             let text = self
                 .field_text(attr)
@@ -243,30 +197,8 @@ impl Document {
     }
 
     pub_for_internals_item! {
-        /// Put a new field text holding `initial` at a path of a side object
-        /// ([`crate::model::objects`]), replacing whatever was there: what a
-        /// host's own field (a document's title) is made with, read and edited
-        /// as `AttrRef::object(path[0], key)` for a key straight under the
-        /// object. One change and one undo entry.
-        ///
-        /// Make a field once, with the map that holds it where you can
-        /// ([`ObjectWriter::set`](crate::document::ObjectWriter::set) with an
-        /// [`crate::model::ObjectValue::Text`] inside a map): two replicas that each make one at
-        /// one key may keep only one of them.
-        ///
-        /// # Errors
-        ///
-        /// [`ModelError::Invariant`] when the path does not lead to a map,
-        /// [`ModelError::Unsupported`] on a store without field texts, and the
-        /// store's error.
         fn object_put_text(&mut self, path: &[&str], initial: &str) -> Result<()> {
-            let (owner, key) = self.writable_path(path)?;
-            let object = path[0].to_owned();
-            self.record(|d| {
-                d.p_put_object(&owner, &key, &crate::store::Value::Text(initial.to_owned()))?;
-                d.pending_object(&object);
-                Ok(())
-            })
+            self.write_path(path, &crate::store::Value::Text(initial.to_owned()))
         }
     }
 

@@ -2,22 +2,6 @@ use crate::model::schema::{AttrKind, AttrSpec, AttrValue, builtin};
 
 /// Which way a text block's paragraph runs: HTML's `dir` and CSS's
 /// `direction`, and Word's paragraph direction (`w:bidi`).
-///
-/// The paragraph's direction is the base the Unicode Bidirectional
-/// Algorithm (UAX #9) orders its text from: a right-to-left paragraph
-/// starts at the right, sets an English phrase inside it left to right,
-/// and puts its start alignment, its indents and its list marker on the
-/// right. Text inside a paragraph is ordered by its characters either way,
-/// so a Hebrew quotation in an English paragraph reads right to left.
-///
-/// Stored as a string in the block's [`builtin::DIR`] attribute
-/// (`From<TextDirection> for AttrValue`); read back with
-/// `TextDirection::try_from(value)`. A block without the attribute is
-/// [`TextDirection::Auto`], the default.
-///
-/// A shaper meets it too ([`crate::adapter::front_end::shaper::ShapeRequest::direction`]):
-/// the layout asks for one directional run at a time, `Ltr` or `Rtl`, and
-/// for everything else `Auto`, which leaves the order to the text stack.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TextDirection {

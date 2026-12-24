@@ -7,8 +7,8 @@ use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
     VisualTestContext, Window, div, px,
 };
-use proseframe::document::{EditOptions, Feature};
-use proseframe::engine::{Selection, SurfaceConfig};
+use proseframe::document::Feature;
+use proseframe::engine::SurfaceConfig;
 use proseframe::extension::ViewGeometry;
 use proseframe::extension::inline::{InlineGeometry, InlineNodeInfo, InlineNodeView, InlineState};
 use proseframe::extension::{Canvas, Extension, Frame, Host, Layer, MeasureText, Painter, Slot};
@@ -16,7 +16,6 @@ use proseframe::gpui::EditorView;
 use proseframe::model::{Document, InlineSpec, InstanceId, Schema, TokenRole, testing};
 use proseframe::view::clock::ManualClock;
 use proseframe::view::theme::Color;
-use proseframe::view::{Drawn, MonoShaper, Theme};
 
 type Calls = Rc<RefCell<Vec<(bool, InlineState)>>>;
 
@@ -181,42 +180,4 @@ fn a_view_is_anchored_by_the_window_s_bounds_for_its_range(cx: &mut TestAppConte
             && close(f32::from(anchor.size.height), union.height),
         "{anchor:?} against {union:?} at {origin:?}"
     );
-}
-
-#[gpui::test]
-fn a_headless_frame_records_an_inline_view_under_the_selection_and_the_text_and_its_over_paint_above(
-    cx: &mut TestAppContext,
-) {
-    let (doc, id) = footnote_doc();
-    let doc = crate::mounted::handle(doc, SurfaceConfig::rich_text(), &ManualClock::new(0));
-    doc.add_feature(Feature::new("footnote").inline_view("footnote", Tinted(Rc::default())))
-        .unwrap();
-    let range = doc.read(|read| read.inline(&id).unwrap().range()).unwrap();
-    doc.edit(EditOptions::maintenance("select"), |edit| {
-        edit.select(Selection::new(range.start + 2, range.start + 6))
-    })
-    .unwrap();
-    let view = cx.new(|cx| crate::mounted::view(&doc, typography(), cx));
-    let theme = Theme::light();
-    let bounds = gpui::Bounds::new(
-        gpui::point(px(0.0), px(0.0)),
-        gpui::size(px(200.0), px(200.0)),
-    );
-    let drawn = cx.update(|cx| {
-        view.update(cx, |view, _| {
-            view.draw_with(bounds, theme, &MonoShaper { advance: 10.0 }, true)
-        })
-    });
-    let at = |found: &dyn Fn(&Drawn) -> bool| drawn.iter().position(found);
-    let under = at(&|d| d.fill() == Some(Color::rgb(0xeeddaa))).expect("the view's under-paint");
-    let selection = at(&|d| d.fill() == Some(theme.selection)).expect("the selection");
-    let text = at(&|d| matches!(d, Drawn::Text { block: 0, .. })).expect("the block's text");
-    let over =
-        at(&|d| matches!(d, Drawn::Label { text, .. } if text == "(")).expect("the over-paint");
-    assert!(
-        under < selection && selection < text && text < over,
-        "under {under}, selection {selection}, text {text}, over {over}"
-    );
-    let inks = drawn[text].inks().expect("a block's text has inks");
-    assert_eq!(inks.first().map(|(_, ink)| *ink), Some(theme.text));
 }

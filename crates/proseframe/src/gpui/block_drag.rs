@@ -1,11 +1,7 @@
 //! The GPUI front end of Notion-style block drag
 //! ([`crate::view::block_drag`]): the handle beside the hovered block, the
 //! lifted run following the pointer, its settle onto its landing, and the
-//! commit when it lands. The look is the host's to tune or replace
-//! ([`BlockDragLook`]; [`DefaultLook`] is a plain one).
-//!
-//! A host installs the extension and draws the overlay after the editor,
-//! over the same box:
+//! commit when it lands.
 //!
 //! ```ignore
 //! let drag = BlockDragState::new().shared();
@@ -17,11 +13,6 @@
 //!     .child(editor.clone())
 //!     .children(proseframe::gpui::block_drag::overlay(&editor, &drag, &look, window, cx))
 //! ```
-//!
-//! The overlay reads the view's layout when it is built, so built after
-//! the editor in the same render it is one frame behind the page; the
-//! lifted run is drawn from [`NodeImageElement`]s, which read this frame's
-//! layout when they paint.
 
 use std::rc::Rc;
 
@@ -36,6 +27,7 @@ use crate::view::block_drag::{
 };
 use crate::view::presentation::Presentation;
 
+use super::doors::ViewGeometry;
 use super::{EditorView, NodeImageElement};
 
 /// What a handle is drawn from.
@@ -98,8 +90,7 @@ pub trait BlockDragLook {
     /// What is drawn over one node's image in a lifted run, filling its
     /// scaled frame: a host's inert copy of the chrome its node view hosts
     /// (a hosted element cannot be in two places), or what the host draws
-    /// over the node's text on the page (other people's carets). `None`:
-    /// nothing.
+    /// over the node's text on the page (other people's carets).
     fn node_chrome(
         &self,
         _node: NodeRef,
@@ -222,9 +213,7 @@ struct Frame {
 /// The block drag's overlay over `view`: the handle while a node is
 /// hovered, the lifted run while one is carried or settling, and a cover
 /// that takes the page's hover while a run is in the hand. Put it after
-/// the editor, in a box at the editor's origin. Schedules the commit when
-/// a settling run lands ([`finish`]). `None` while there is nothing to
-/// draw.
+/// the editor, in a box at the editor's origin.
 pub fn overlay(
     view: &Entity<EditorView>,
     state: &SharedBlockDrag,
@@ -354,7 +343,7 @@ pub fn overlay(
 fn reflow_moving(view: &EditorView) -> bool {
     #[cfg(feature = "reflow")]
     {
-        view.core().reflow().is_moving()
+        view.view.front_end().reflow().is_moving()
     }
     #[cfg(not(feature = "reflow"))]
     {
@@ -366,17 +355,17 @@ fn reflow_moving(view: &EditorView) -> bool {
 fn clear_still(view: &mut EditorView, cx: &mut Context<EditorView>) {
     #[cfg(feature = "reflow")]
     {
-        let on = view.core().reflow().is_enabled();
+        let on = view.view.front_end().reflow().is_enabled();
         if on {
-            view.set_reflow(false);
+            view.style_mut().set_reflow(false);
         }
-        view.set_presentation(Presentation::new(), cx);
+        view.style_mut().set_presentation(Presentation::new(), cx);
         if on {
-            view.set_reflow(true);
+            view.style_mut().set_reflow(true);
         }
     }
     #[cfg(not(feature = "reflow"))]
-    view.set_presentation(Presentation::new(), cx);
+    view.style_mut().set_presentation(Presentation::new(), cx);
 }
 
 /// The run has landed (or the host lands it now): the move, a kept text
@@ -391,7 +380,7 @@ pub fn finish(view: &mut EditorView, state: &SharedBlockDrag, cx: &mut Context<E
     };
     let moved = run_finish(view, &finish);
     if moved {
-        view.set_presentation(Presentation::new(), cx);
+        view.style_mut().set_presentation(Presentation::new(), cx);
     } else {
         clear_still(view, cx);
     }
