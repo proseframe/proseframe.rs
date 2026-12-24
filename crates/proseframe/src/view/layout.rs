@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -12,6 +13,7 @@ use crate::model::{
 
 use crate::engine::drawn::{Drawn, DrawnPreview, DrawnRun, TextEnd};
 use crate::engine::hidden::{BlockHiding, Hidden, Hiding, Placeholder, PlaceholderBreaks};
+use crate::sums::Sums;
 use crate::view::extension::{
     AtomInfo, BlockChange, BlockInfo, BlockParts, BlockRenderer, ColoredRange, InlineRenderer,
     MeasureText, Part, PartsBlock, ShaperText, TextBlock, TextColors,
@@ -41,7 +43,7 @@ mod image;
 mod presented;
 mod spaced;
 mod spoken;
-mod starts;
+mod stack;
 mod tabbed;
 mod wrapped;
 
@@ -49,6 +51,7 @@ pub use drawn::LaidOutDrawn;
 pub(crate) use drawn::{block_offset_in, preview_in};
 pub(crate) use spoken::SpokenBlock;
 use spoken::{BlockText, Looked};
+use stack::{Edge, Stack, StackItem};
 
 pub use image::NodeImage;
 
@@ -1752,7 +1755,9 @@ struct Slot {
     height: f32,
     layout: Option<Rc<BlockLayout>>,
     layout_generation: u64,
-    place: Place,
+    x: f32,
+    width: f32,
+    top: Edge,
     cell: Option<CellSlot>,
     style: Option<BlockStyle>,
     reread: bool,
@@ -1823,8 +1828,8 @@ struct NodeSlot {
     dwidth: f32,
     insets: Insets,
     key: u64,
-    top: f32,
-    bottom: f32,
+    top: Edge,
+    bottom: Edge,
 }
 
 impl NodeSlot {
@@ -1850,9 +1855,17 @@ impl NodeSlot {
             dwidth: 0.0,
             insets: Insets::ZERO,
             key,
-            top: 0.0,
-            bottom: 0.0,
+            top: Edge::default(),
+            bottom: Edge::default(),
         }
+    }
+}
+
+fn place_in(stack: &Stack, slot: &Slot) -> Place {
+    Place {
+        x: slot.x,
+        y: stack.at(slot.top),
+        width: slot.width,
     }
 }
 
@@ -1976,12 +1989,6 @@ struct Renumber {
     at: usize,
     end: usize,
     carried: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StackItem {
-    Block(usize),
-    Table(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2113,7 +2120,7 @@ pub struct LayoutPass {
 #[derive(Debug)]
 pub struct DocumentLayout {
     slots: Vec<Slot>,
-    starts: starts::Starts,
+    starts: Sums<usize>,
     object_users: HashMap<String, BTreeSet<usize>>,
     tally: Tally,
     walk: Walk,
@@ -2122,6 +2129,7 @@ pub struct DocumentLayout {
     grids_dirty: bool,
     width_preview: Option<(TableId, Vec<f32>)>,
     places_dirty: bool,
+    resized: Vec<usize>,
     width: f32,
     typography: Typography,
     avg_char_width: f32,
@@ -2178,6 +2186,7 @@ struct Tally {
     spoken_built: u64,
     no_break_violations: usize,
     invalidations: u64,
+    blocks_placed: u64,
     invisible_stops: usize,
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     invisible_reported: HashSet<(String, TokenRole)>,
@@ -2225,16 +2234,17 @@ impl NodeEdges {
 
 #[derive(Debug, Default)]
 struct Walk {
-    stack: Vec<StackItem>,
-    stack_y: Vec<f32>,
-    stack_pre: Vec<f32>,
-    stack_end: f32,
+    stack: Stack,
+    plain: bool,
+    table_tops: Vec<Edge>,
+    tables_placed: bool,
     table_right: Vec<f32>,
 }
 
 #[derive(Debug, Default)]
 struct PartsState {
     stale: bool,
+    left: Cell<bool>,
     later: bool,
     asked: Vec<(usize, BlockChange)>,
     gone: Vec<(usize, Block)>,
@@ -2315,7 +2325,7 @@ impl DocumentLayout {
         let avg_char_width = first_char_width(&typography);
         let mut layout = DocumentLayout {
             slots: Vec::new(),
-            starts: starts::Starts::default(),
+            starts: Sums::default(),
             object_users: HashMap::new(),
             tally: Tally::default(),
             walk: Walk::default(),
@@ -2324,6 +2334,7 @@ impl DocumentLayout {
             grids_dirty: true,
             width_preview: None,
             places_dirty: true,
+            resized: Vec::new(),
             width: 600.0,
             typography,
             avg_char_width,
@@ -3050,7 +3061,7 @@ impl DocumentLayout {
 
     #[cfg(feature = "reflow")]
     pub(crate) fn reflow_snapshot_now(&mut self) -> crate::view::reflow::Snapshot {
-        self.ensure_places();
+        self.settle_tables();
         let content_height = self.content_height();
         let gaps = self
             .gap_frames_between()
@@ -3071,7 +3082,7 @@ impl DocumentLayout {
             gaps,
             edited: false,
             rewritten: Vec::new(),
-            places: self.slots.iter().map(|slot| slot.place).collect(),
+            places: self.slots.iter().map(|slot| self.place_of(slot)).collect(),
             heights: self.slots.iter().map(|slot| slot.height).collect(),
             whole: self
                 .slots
@@ -3139,7 +3150,7 @@ impl DocumentLayout {
         let stamp = self.tally.invalidations + 1;
         let mut dropped = false;
         let mut start = 0;
-        for slot in &mut self.slots {
+        for (index, slot) in self.slots.iter_mut().enumerate() {
             let text = start + 1;
             start += 1 + slot.chars;
             let wanted_preview = drawn
@@ -3177,13 +3188,13 @@ impl DocumentLayout {
                 .collect();
             slot.spoken = None;
             if slot.layout.take().is_some() {
+                self.resized.push(index);
                 dropped = true;
             }
             slot.layout_generation = stamp;
         }
         if dropped {
             self.tally.invalidations = stamp;
-            self.places_dirty = true;
         }
     }
 
@@ -3236,9 +3247,10 @@ impl DocumentLayout {
             if let Some(layout) = slot.layout.take()
                 && theirs
             {
-                replaced.push((index, slot.place, layout));
+                replaced.push((index, place_in(&self.walk.stack, slot), layout));
             }
             slot.layout_generation = stamp;
+            self.resized.push(index);
             dropped = true;
         }
         if !heights.is_empty() {
@@ -3256,7 +3268,6 @@ impl DocumentLayout {
         }
         if dropped {
             self.tally.invalidations = stamp;
-            self.places_dirty = true;
         }
         if theirs {
             self.hide.changes += 1;
@@ -3632,7 +3643,7 @@ impl DocumentLayout {
                 self.note_object_users(index);
             }
             self.starts
-                .rebuild(self.slots.iter().map(|slot| 1 + slot.chars));
+                .replace_from(from, self.slots[from..].iter().map(|slot| 1 + slot.chars));
             self.places_dirty = true;
             self.nodes_dirty = true;
             dropped = true;
@@ -3772,7 +3783,7 @@ impl DocumentLayout {
             .map(|i| self.fresh_slot(doc, i, stamp))
             .collect();
         self.starts
-            .rebuild(self.slots.iter().map(|slot| 1 + slot.chars));
+            .replace_from(0, self.slots.iter().map(|slot| 1 + slot.chars));
         let every = Renumber {
             at: 0,
             end: self.slots.len(),
@@ -3804,11 +3815,9 @@ impl DocumentLayout {
             height,
             layout: None,
             layout_generation,
-            place: Place {
-                x: 0.0,
-                y: 0.0,
-                width: self.width,
-            },
+            x: 0.0,
+            width: self.width,
+            top: Edge::default(),
             cell: None,
             style: None,
             reread: true,
@@ -3879,10 +3888,11 @@ impl DocumentLayout {
             let mut unchanged = !was_fresh;
             let mut was_numbered = None;
             if reread {
+                self.resized.push(index);
                 let info = doc.block(index).expect("block exists");
                 debug_assert_eq!(
                     info.range.start,
-                    self.starts.start(index),
+                    self.starts.before(index),
                     "block {index}'s position"
                 );
                 let chars = info.range.len().saturating_sub(1);
@@ -4002,7 +4012,6 @@ impl DocumentLayout {
         for index in retyped {
             let height = self.slot_estimate(schema, index);
             self.slots[index].height = height;
-            self.places_dirty = true;
         }
         if self.rebuild_tables(doc) {
             self.rebuild_grids();
@@ -4067,7 +4076,7 @@ impl DocumentLayout {
             &slot.block,
             Some(slot.key),
             (slot.chars, &slot.parts),
-            slot.place.width,
+            slot.width,
         )
     }
 
@@ -4187,6 +4196,7 @@ impl DocumentLayout {
         let first = self.in_view.clone().filter(|_| later);
         let blocks: Vec<usize> = match first {
             Some(first) => {
+                self.parts.left.set(true);
                 for (index, slot) in self.slots.iter_mut().enumerate() {
                     slot.parts_left |= !first.contains(&index);
                 }
@@ -4226,11 +4236,11 @@ impl DocumentLayout {
             slot.parts = parts;
             slot.drop_layout(stamp);
             self.slots[index].height = self.slot_estimate(schema, index);
+            self.resized.push(index);
             changed = true;
         }
         if changed {
             self.tally.invalidations = stamp;
-            self.places_dirty = true;
         }
     }
 
@@ -4260,9 +4270,16 @@ impl DocumentLayout {
     /// every block again, and the layout has asked the blocks it laid out
     /// but not yet these. [`Self::ask_more`] asks them.
     pub fn has_blocks_to_ask(&self) -> bool {
-        self.slots.iter().any(|slot| slot.parts_left)
+        self.has_parts_left()
             || !self.hide.hidden.left().is_empty()
             || !self.hide.drawn.left().is_empty()
+    }
+
+    fn has_parts_left(&self) -> bool {
+        self.parts
+            .left
+            .set(self.parts.left.get() && self.slots.iter().any(|slot| slot.parts_left));
+        self.parts.left.get()
     }
 
     /// Ask up to `count` of the blocks still to be asked
@@ -5014,7 +5031,7 @@ impl DocumentLayout {
             let (x, width) = self.base_box(slot);
             let (left, right) = slot.pad;
             let (x, width) = (x + left, (width - left - right).max(1.0));
-            if (slot.place.x - x).abs() > 0.01 || (slot.place.width - width).abs() > 0.01 {
+            if (slot.x - x).abs() > 0.01 || (slot.width - width).abs() > 0.01 {
                 widths.push((index, x, width));
             }
         }
@@ -5028,8 +5045,8 @@ impl DocumentLayout {
         let body_size = self.typography.body_size;
         for (index, x, width) in widths {
             let slot = &mut self.slots[index];
-            slot.place.x = x;
-            slot.place.width = width;
+            slot.x = x;
+            slot.width = width;
             slot.drop_layout(stamp);
             if slot.hiding.whole {
                 slot.height = hidden_height(&slot.hiding);
@@ -5099,13 +5116,13 @@ impl DocumentLayout {
     /// The tables of the document, in the order the model reports them,
     /// each placed.
     pub fn tables(&mut self) -> &[TableBox] {
-        self.ensure_places();
+        self.settle_tables();
         &self.tables
     }
 
     /// The box of one table by id.
     pub fn table_box(&mut self, id: &TableId) -> Option<&TableBox> {
-        self.ensure_places();
+        self.settle_tables();
         self.tables.iter().find(|t| t.id == *id)
     }
 
@@ -5129,21 +5146,174 @@ impl DocumentLayout {
     /// in. `None` when no table's frame holds the point, and `None` for
     /// a table with no slot to name (a zero-sized one).
     pub fn table_slot_at_point(&mut self, x: f32, y: f32) -> Option<(usize, usize, usize)> {
-        self.ensure_places();
+        self.settle_tables();
         let index = self.tables.iter().position(|t| t.contains(x, y))?;
         let table = &self.tables[index];
         Some((index, table.row_at(y)?, table.column_at(x)?))
     }
 
     fn ensure_places(&mut self) {
-        if !self.places_dirty {
+        let resized = std::mem::take(&mut self.resized);
+        if self.places_dirty || (!resized.is_empty() && !self.walk.plain) {
+            self.place_all();
             return;
         }
-        self.places_dirty = false;
-        self.walk.stack.clear();
+        let mut items: Vec<usize> = resized
+            .into_iter()
+            .map(|index| self.slots[index].top.item)
+            .collect();
+        items.sort_unstable();
+        items.dedup();
+        for item in items {
+            self.place_resized(item);
+        }
+    }
+
+    fn settle_tables(&mut self) {
+        self.ensure_places();
+        if self.walk.tables_placed {
+            return;
+        }
+        self.walk.tables_placed = true;
+        for (table, top) in self.tables.iter_mut().zip(&self.walk.table_tops) {
+            table.y = self.walk.stack.at(*top);
+        }
+    }
+
+    fn table_top(&self, t: usize) -> f32 {
+        self.walk.stack.at(self.walk.table_tops[t])
+    }
+
+    fn place_of(&self, slot: &Slot) -> Place {
+        place_in(&self.walk.stack, slot)
+    }
+
+    fn place_resized(&mut self, item: usize) {
+        self.walk.tables_placed = false;
+        let blocks = match self.walk.stack.items[item] {
+            StackItem::Block(index) => vec![index],
+            StackItem::Table(t) => {
+                self.size_table(t);
+                self.place_cells(t);
+                let cells = self.tables[t].cells.iter();
+                cells.flat_map(|cell| cell.blocks.clone()).collect()
+            }
+        };
+        self.tally.blocks_placed += blocks.len() as u64;
+        let height = self.item_height(item);
+        self.walk.stack.set_height(item, height);
+        let mut closes: Vec<usize> = blocks
+            .iter()
+            .flat_map(|&index| marks_at(&self.edges.closes, index))
+            .map(|&(_, n)| n)
+            .filter(|&n| self.nodes[n].cell.is_none())
+            .collect();
+        closes.sort_by_key(|&n| std::cmp::Reverse(self.nodes[n].level));
+        let mut below = f64::from(height) - self.trailing_under(item, height);
+        for n in closes {
+            below += f64::from(self.nodes[n].insets.bottom);
+            self.nodes[n].bottom = Edge { item, below };
+        }
+    }
+
+    fn item_height(&self, item: usize) -> f32 {
+        match self.walk.stack.items[item] {
+            StackItem::Block(index) => self.slots[index].height,
+            StackItem::Table(t) => self.tables[t].stack_height(),
+        }
+    }
+
+    fn trailing_under(&self, item: usize, height: f32) -> f64 {
+        self.item_trailing(self.walk.stack.items[item])
+            .unwrap_or(0.0)
+            .clamp(0.0, height.max(0.0))
+            .into()
+    }
+
+    fn size_table(&mut self, t: usize) {
+        let cells = std::mem::take(&mut self.tables[t].cells);
+        let hidden = !self.hide.hidden.is_empty()
+            && cells.iter().any(|cell| !cell.blocks.is_empty())
+            && cells
+                .iter()
+                .flat_map(|cell| cell.blocks.iter())
+                .all(|&b| self.slots.get(b).is_some_and(|slot| slot.hiding.whole));
+        let rows = self.tables[t].map.height();
+        let row_y = if hidden {
+            vec![0.0; rows + 1]
+        } else {
+            let min_row = 2.0 * (self.typography.table.border + self.typography.cell_padding_y)
+                + self.typography.body_line_height;
+            tables::row_edges(rows, &cells, min_row, |cell| self.cell_content_height(cell))
+        };
+        let table = &mut self.tables[t];
+        table.cells = cells;
+        table.row_y = row_y;
+        table.hidden = hidden;
+    }
+
+    fn place_cells(&mut self, t: usize) {
         let framed = !self.edges.opens.is_empty();
-        let collapsing = !self.edges.vopens.is_empty() || self.slots.iter().any(|s| s.collapsed);
-        let general = framed || collapsing || !self.gap.placed.is_empty();
+        let pad =
+            f64::from(self.typography.table.border) + f64::from(self.typography.cell_padding_y);
+        let Edge { item, below: top } = self.walk.table_tops[t];
+        let cells = std::mem::take(&mut self.tables[t].cells);
+        for cell in &cells {
+            let Some(row_top) = self.tables[t].row_y.get(cell.rect.top).copied() else {
+                continue;
+            };
+            let mut below = top + f64::from(row_top) + pad;
+            for &index in &cell.blocks {
+                if index >= self.slots.len() {
+                    continue;
+                }
+                if framed {
+                    for &(_, n) in marks_at(&self.edges.opens, index) {
+                        if self.nodes[n].cell.is_some() {
+                            self.nodes[n].top = Edge { item, below };
+                            below += f64::from(self.nodes[n].insets.top);
+                        }
+                    }
+                }
+                self.slots[index].top = Edge { item, below };
+                let height = self.slots[index].height;
+                below += f64::from(height);
+                if framed
+                    && marks_at(&self.edges.closes, index)
+                        .iter()
+                        .any(|&(_, n)| self.nodes[n].cell.is_some())
+                {
+                    let trailing = f64::from(
+                        self.item_trailing(StackItem::Block(index))
+                            .unwrap_or(0.0)
+                            .clamp(0.0, height.max(0.0)),
+                    );
+                    let mut bottom = below - trailing;
+                    for &(_, n) in marks_at(&self.edges.closes, index) {
+                        if self.nodes[n].cell.is_some() {
+                            bottom += f64::from(self.nodes[n].insets.bottom);
+                            self.nodes[n].bottom = Edge {
+                                item,
+                                below: bottom,
+                            };
+                        }
+                    }
+                    below = bottom + trailing;
+                }
+            }
+        }
+        self.tables[t].cells = cells;
+    }
+
+    fn place_all(&mut self) {
+        self.places_dirty = false;
+        self.walk.tables_placed = false;
+        self.tally.blocks_placed += self.slots.len() as u64;
+        self.walk.stack.items.clear();
+        let collapsed = self.slots.iter().any(|slot| slot.collapsed);
+        let collapsing = !self.edges.vopens.is_empty() || collapsed;
+        let general = !self.edges.opens.is_empty() || collapsing || !self.gap.placed.is_empty();
+        self.walk.plain = !collapsed && self.gap.placed.is_empty();
         let mut item_of_table = vec![usize::MAX; self.tables.len()];
         let mut item_of_block: Vec<usize> = Vec::new();
         let mut opens: Vec<(usize, usize)> = Vec::new();
@@ -5151,48 +5321,50 @@ impl DocumentLayout {
         let mut vopens: Vec<(usize, usize)> = Vec::new();
         let mut vcloses: Vec<(usize, usize)> = Vec::new();
         for index in 0..self.slots.len() {
+            let items = &mut self.walk.stack.items;
             let item = match self.slots[index].cell {
                 Some(cell) => {
                     if item_of_table[cell.table] == usize::MAX {
-                        item_of_table[cell.table] = self.walk.stack.len();
-                        self.walk.stack.push(StackItem::Table(cell.table));
+                        item_of_table[cell.table] = items.len();
+                        items.push(StackItem::Table(cell.table));
                     }
                     item_of_table[cell.table]
                 }
                 None => {
-                    self.walk.stack.push(StackItem::Block(index));
-                    self.walk.stack.len() - 1
+                    items.push(StackItem::Block(index));
+                    items.len() - 1
                 }
             };
+            self.slots[index].top = Edge { item, below: 0.0 };
             if !general {
                 continue;
             }
             item_of_block.push(item);
-            for &(_, n) in marks_at(&self.edges.opens, index) {
-                if self.nodes[n].cell.is_none() {
-                    opens.push((item, n));
-                }
-            }
-            for &(_, n) in marks_at(&self.edges.closes, index) {
-                if self.nodes[n].cell.is_none() {
-                    closes.push((item, n));
-                }
-            }
-            for &(_, n) in marks_at(&self.edges.vopens, index) {
-                if self.nodes[n].cell.is_none() {
-                    vopens.push((item, n));
-                }
-            }
-            for &(_, n) in marks_at(&self.edges.vcloses, index) {
-                if self.nodes[n].cell.is_none() {
-                    vcloses.push((item, n));
-                }
+            for (marks, out) in [
+                (&self.edges.opens, &mut opens),
+                (&self.edges.closes, &mut closes),
+                (&self.edges.vopens, &mut vopens),
+                (&self.edges.vcloses, &mut vcloses),
+            ] {
+                let outside = marks_at(marks, index)
+                    .iter()
+                    .filter(|&&(_, n)| self.nodes[n].cell.is_none());
+                out.extend(outside.map(|&(_, n)| (item, n)));
             }
         }
-        opens.sort_by_key(|&(item, n)| (item, self.nodes[n].level));
-        closes.sort_by_key(|&(item, n)| (item, std::cmp::Reverse(self.nodes[n].level)));
-        vopens.sort_by_key(|&(item, n)| (item, self.nodes[n].level));
-        vcloses.sort_by_key(|&(item, n)| (item, std::cmp::Reverse(self.nodes[n].level)));
+        for opens in [&mut opens, &mut vopens] {
+            opens.sort_by_key(|&(item, n)| (item, self.nodes[n].level));
+        }
+        for closes in [&mut closes, &mut vcloses] {
+            closes.sort_by_key(|&(item, n)| (item, std::cmp::Reverse(self.nodes[n].level)));
+        }
+        self.walk.table_tops = item_of_table
+            .into_iter()
+            .map(|item| match item {
+                usize::MAX => Edge::default(),
+                item => Edge { item, below: 0.0 },
+            })
+            .collect();
         self.table_collapsed = self
             .tables
             .iter()
@@ -5208,105 +5380,30 @@ impl DocumentLayout {
                 }
             })
             .collect();
-        let min_row = 2.0 * (self.typography.table.border + self.typography.cell_padding_y)
-            + self.typography.body_line_height;
-        for index in 0..self.tables.len() {
-            let (rows, cells) = {
-                let table = &self.tables[index];
-                (
-                    table.map.height(),
-                    std::mem::take(&mut self.tables[index].cells),
-                )
-            };
-            let hidden = !self.hide.hidden.is_empty()
-                && cells.iter().any(|cell| !cell.blocks.is_empty())
-                && cells
-                    .iter()
-                    .flat_map(|cell| cell.blocks.iter())
-                    .all(|&b| self.slots.get(b).is_some_and(|slot| slot.hiding.whole));
-            let row_y = if hidden {
-                vec![0.0; rows + 1]
-            } else {
-                tables::row_edges(rows, &cells, min_row, |cell| self.cell_content_height(cell))
-            };
-            self.tables[index].cells = cells;
-            self.tables[index].row_y = row_y;
-            self.tables[index].hidden = hidden;
+        for t in 0..self.tables.len() {
+            self.size_table(t);
         }
-        self.walk.stack_y.clear();
-        self.walk.stack_y.reserve(self.walk.stack.len());
-        self.walk.stack_pre.clear();
         self.end_trailing = None;
         if !self.gap.placed.is_empty() {
             self.size_gaps();
         }
-        let mut y = 0.0;
-        if !general {
-            for item in 0..self.walk.stack.len() {
-                self.walk.stack_y.push(y);
-                match self.walk.stack[item] {
-                    StackItem::Block(index) => {
-                        self.slots[index].place.y = y;
-                        y += self.slots[index].height;
-                    }
-                    StackItem::Table(t) => {
-                        self.tables[t].y = y;
-                        y += self.tables[t].stack_height();
-                    }
-                }
-            }
-        } else {
-            y = self.place_stack(&item_of_block, &opens, &closes);
+        if general {
+            self.place_stack(&item_of_block, &opens, &closes);
             self.place_collapsed(&vopens, &vcloses);
-        }
-        self.walk.stack_end = y;
-        let pad_y = self.typography.cell_padding_y;
-        for t in 0..self.tables.len() {
-            let cells = std::mem::take(&mut self.tables[t].cells);
-            let top = self.tables[t].y;
-            for cell in &cells {
-                let Some(row_top) = self.tables[t].row_y.get(cell.rect.top).copied() else {
-                    continue;
-                };
-                let mut y = top + row_top + self.typography.table.border + pad_y;
-                for &index in &cell.blocks {
-                    if index >= self.slots.len() {
-                        continue;
-                    }
-                    if framed {
-                        for &(_, n) in marks_at(&self.edges.opens, index) {
-                            if self.nodes[n].cell.is_some() {
-                                self.nodes[n].top = y;
-                                y += self.nodes[n].insets.top;
-                            }
-                        }
-                    }
-                    self.slots[index].place.y = y;
-                    let height = self.slots[index].height;
-                    y += height;
-                    if framed
-                        && marks_at(&self.edges.closes, index)
-                            .iter()
-                            .any(|&(_, n)| self.nodes[n].cell.is_some())
-                    {
-                        let trailing = self
-                            .item_trailing(StackItem::Block(index))
-                            .unwrap_or(0.0)
-                            .clamp(0.0, height.max(0.0));
-                        let mut bottom = y - trailing;
-                        let closes = marks_at(&self.edges.closes, index).len();
-                        for k in 0..closes {
-                            let n = marks_at(&self.edges.closes, index)[k].1;
-                            if self.nodes[n].cell.is_some() {
-                                bottom += self.nodes[n].insets.bottom;
-                                self.nodes[n].bottom = bottom;
-                            }
-                        }
-                        y = bottom + trailing;
-                    }
-                }
+        } else {
+            let heights: Vec<f32> = (0..self.walk.stack.items.len())
+                .map(|item| self.item_height(item))
+                .collect();
+            let mut end = 0.0;
+            let mut tops = Vec::with_capacity(heights.len());
+            for &height in &heights {
+                tops.push(end);
+                end += f64::from(height);
             }
-            self.tables[t].cells = cells;
+            self.walk.stack.place(&tops, &tops, end, heights);
+        }
+        for t in 0..self.tables.len() {
+            self.place_cells(t);
         }
     }
 
@@ -5315,10 +5412,13 @@ impl DocumentLayout {
         item_of_block: &[usize],
         opens: &[(usize, usize)],
         closes: &[(usize, usize)],
-    ) -> f32 {
-        let len = self.walk.stack.len();
-        self.walk.stack_y.resize(len, 0.0);
-        self.walk.stack_pre.resize(len, 0.0);
+    ) {
+        let len = self.walk.stack.items.len();
+        let heights: Vec<f32> = (0..len).map(|item| self.item_height(item)).collect();
+        let mut outer = vec![0.0; len];
+        let mut tops = vec![0.0; len];
+        let mut opened: Vec<(usize, usize, f64)> = Vec::new();
+        let mut closed: Vec<(usize, usize, f64)> = Vec::new();
         let mut gaps: Vec<(usize, usize)> = self
             .gap
             .placed
@@ -5336,7 +5436,7 @@ impl DocumentLayout {
         let mut next_gap = 0;
         let (mut o, mut c) = (0, 0);
         let mut y = 0.0;
-        let mut previous: Option<(usize, f32)> = None;
+        let mut previous: Option<usize> = None;
         let mut waiting: Vec<usize> = Vec::new();
         let mut done: Vec<usize> = Vec::new();
         for item in 0..=len {
@@ -5345,7 +5445,7 @@ impl DocumentLayout {
                 continue;
             }
             let mut ending: Vec<usize> = Vec::new();
-            if let Some((at, _)) = previous {
+            if let Some(at) = previous {
                 while let Some(&(close_at, n)) = closes.get(c)
                     && close_at == at
                 {
@@ -5353,11 +5453,8 @@ impl DocumentLayout {
                     c += 1;
                 }
             }
-            let trailing = previous.map_or(0.0, |(at, height)| {
-                self.item_trailing(self.walk.stack[at])
-                    .unwrap_or(0.0)
-                    .clamp(0.0, height.max(0.0))
-            });
+            let last = previous.unwrap_or(0);
+            let trailing = previous.map_or(0.0, |at| self.trailing_under(at, heights[at]));
             let mut here: Vec<usize> = Vec::new();
             while let Some(&(gap_item, g)) = gaps.get(next_gap)
                 && gap_item <= item
@@ -5370,8 +5467,8 @@ impl DocumentLayout {
                 if !ending.is_empty() {
                     let mut bottom = y - trailing;
                     for &n in &ending {
-                        bottom += self.nodes[n].insets.bottom;
-                        self.nodes[n].bottom = bottom;
+                        bottom += f64::from(self.nodes[n].insets.bottom);
+                        closed.push((last, n, bottom));
                     }
                     y = bottom + trailing;
                 }
@@ -5383,8 +5480,8 @@ impl DocumentLayout {
                 if !inside.is_empty() {
                     let mut bottom = y - trailing;
                     for &n in &inside {
-                        bottom += self.nodes[n].insets.bottom;
-                        self.nodes[n].bottom = bottom;
+                        bottom += f64::from(self.nodes[n].insets.bottom);
+                        closed.push((last, n, bottom));
                     }
                     y = bottom + trailing;
                 }
@@ -5394,8 +5491,8 @@ impl DocumentLayout {
                         && open_at == item
                     {
                         if self.gap.placed[first].holds(&self.nodes[n]) {
-                            self.nodes[n].top = y;
-                            y += self.nodes[n].insets.top;
+                            opened.push((item, n, y));
+                            y += f64::from(self.nodes[n].insets.top);
                             done.push(n);
                         }
                         k += 1;
@@ -5407,60 +5504,57 @@ impl DocumentLayout {
                         y += gap_trailing;
                     }
                     let (core, after) = self.gap.placed[g].room;
-                    self.gap.placed[g].top = y;
-                    y += core;
-                    gap_trailing = after;
+                    self.gap.placed[g].top = y as f32;
+                    y += f64::from(core);
+                    gap_trailing = f64::from(after);
                 }
                 if !around.is_empty() {
                     let mut bottom = y;
                     for &n in &around {
-                        bottom += self.nodes[n].insets.bottom;
-                        self.nodes[n].bottom = bottom;
+                        bottom += f64::from(self.nodes[n].insets.bottom);
+                        closed.push((last, n, bottom));
                     }
                     y = bottom;
                 }
                 y += gap_trailing;
                 if item == len {
-                    self.end_trailing = Some(gap_trailing);
+                    self.end_trailing = Some(gap_trailing as f32);
                 }
             }
             for w in waiting.drain(..) {
-                self.walk.stack_y[w] = y;
-                self.walk.stack_pre[w] = 0.0;
+                outer[w] = y;
+                tops[w] = y;
             }
             if item == len {
                 break;
             }
-            let before = y;
+            outer[item] = y;
             while let Some(&(open_at, n)) = opens.get(o)
                 && open_at == item
             {
                 if !done.contains(&n) {
-                    self.nodes[n].top = y;
-                    y += self.nodes[n].insets.top;
+                    opened.push((item, n, y));
+                    y += f64::from(self.nodes[n].insets.top);
                 }
                 o += 1;
             }
-            self.walk.stack_pre[item] = y - before;
-            self.walk.stack_y[item] = y;
-            let height = match self.walk.stack[item] {
-                StackItem::Block(index) => {
-                    self.slots[index].place.y = y;
-                    self.slots[index].height
-                }
-                StackItem::Table(t) => {
-                    self.tables[t].y = y;
-                    self.tables[t].stack_height()
-                }
-            };
-            y += height;
-            previous = Some((item, height));
+            tops[item] = y;
+            y += f64::from(heights[item]);
+            previous = Some(item);
         }
-        y
+        for (item, n, y) in opened {
+            let below = y - tops[item];
+            self.nodes[n].top = Edge { item, below };
+        }
+        for (item, n, y) in closed {
+            let below = y - tops[item];
+            self.nodes[n].bottom = Edge { item, below };
+        }
+        self.walk.stack.place(&outer, &tops, y, heights);
     }
 
     fn place_collapsed(&mut self, vopens: &[(usize, usize)], vcloses: &[(usize, usize)]) {
-        let len = self.walk.stack.len();
+        let len = self.walk.stack.items.len();
         let (mut o, mut c) = (0, 0);
         let mut item = 0;
         while item < len {
@@ -5468,7 +5562,8 @@ impl DocumentLayout {
                 item += 1;
                 continue;
             }
-            let mut y = self.walk.stack_y[item];
+            let first = item;
+            let mut below = 0.0;
             while item < len && self.item_collapsed(item) {
                 while let Some(&(at, _)) = vopens.get(o)
                     && at < item
@@ -5478,40 +5573,40 @@ impl DocumentLayout {
                 while let Some(&(at, n)) = vopens.get(o)
                     && at == item
                 {
-                    self.nodes[n].top = y;
-                    y += self.nodes[n].insets.top;
+                    self.nodes[n].top = Edge { item: first, below };
+                    below += f64::from(self.nodes[n].insets.top);
                     o += 1;
                 }
-                let height = match self.walk.stack[item] {
-                    StackItem::Block(index) => {
-                        self.slots[index].place.y = y;
-                        self.slots[index].height
-                    }
-                    StackItem::Table(t) => {
-                        self.tables[t].y = y;
-                        self.tables[t].stack_height()
-                    }
-                };
-                y += height;
+                let top = Edge { item: first, below };
+                match self.walk.stack.items[item] {
+                    StackItem::Block(index) => self.slots[index].top = top,
+                    StackItem::Table(t) => self.walk.table_tops[t] = top,
+                }
+                let height = self.item_height(item);
+                below += f64::from(height);
                 while let Some(&(at, _)) = vcloses.get(c)
                     && at < item
                 {
                     c += 1;
                 }
                 if vcloses.get(c).is_some_and(|&(at, _)| at == item) {
-                    let trailing = self
-                        .own_trailing(self.walk.stack[item])
-                        .unwrap_or(0.0)
-                        .clamp(0.0, height.max(0.0));
-                    let mut bottom = y - trailing;
+                    let trailing = f64::from(
+                        self.own_trailing(self.walk.stack.items[item])
+                            .unwrap_or(0.0)
+                            .clamp(0.0, height.max(0.0)),
+                    );
+                    let mut bottom = below - trailing;
                     while let Some(&(at, n)) = vcloses.get(c)
                         && at == item
                     {
-                        bottom += self.nodes[n].insets.bottom;
-                        self.nodes[n].bottom = bottom;
+                        bottom += f64::from(self.nodes[n].insets.bottom);
+                        self.nodes[n].bottom = Edge {
+                            item: first,
+                            below: bottom,
+                        };
                         c += 1;
                     }
-                    y = bottom + trailing;
+                    below = bottom + trailing;
                 }
                 item += 1;
             }
@@ -5519,7 +5614,7 @@ impl DocumentLayout {
     }
 
     fn item_collapsed(&self, item: usize) -> bool {
-        match self.walk.stack.get(item) {
+        match self.walk.stack.items.get(item) {
             Some(StackItem::Block(index)) => self.slots[*index].collapsed,
             Some(StackItem::Table(t)) => self.table_collapsed.get(*t).copied().unwrap_or(false),
             None => false,
@@ -5559,7 +5654,7 @@ impl DocumentLayout {
     /// Height of the whole document (measured blocks plus estimates).
     pub fn total_height(&mut self) -> f32 {
         self.ensure_places();
-        self.walk.stack_end
+        self.walk.stack.end()
     }
 
     /// Height of the content: [`Self::total_height`] less the gap the last
@@ -5571,6 +5666,7 @@ impl DocumentLayout {
         let trailing = self.end_trailing.unwrap_or_else(|| {
             self.walk
                 .stack
+                .items
                 .iter()
                 .rev()
                 .find_map(|item| self.item_trailing(*item))
@@ -5582,29 +5678,31 @@ impl DocumentLayout {
     /// Top of a block in document space.
     pub fn block_top(&mut self, index: usize) -> f32 {
         self.ensure_places();
-        self.slots.get(index).map(|s| s.place.y).unwrap_or(0.0)
+        self.slots
+            .get(index)
+            .map_or(0.0, |s| self.walk.stack.at(s.top))
     }
 
     /// Left edge of a block's box in document space: 0 for every block
     /// outside a table, the cell's content edge inside one.
     pub fn block_left(&mut self, index: usize) -> f32 {
         self.ensure_places();
-        self.slots.get(index).map(|s| s.place.x).unwrap_or(0.0)
+        self.slots.get(index).map_or(0.0, |s| s.x)
     }
 
     /// The width a block is laid out at: the content width outside a
     /// table, the cell's content width inside one.
     pub fn block_width(&self, index: usize) -> f32 {
-        self.slots
-            .get(index)
-            .map(|s| s.place.width)
-            .unwrap_or(self.width)
+        self.slots.get(index).map(|s| s.width).unwrap_or(self.width)
     }
 
     /// Where a block's box sits and how wide it is.
     pub fn block_place(&mut self, index: usize) -> Place {
         self.ensure_places();
-        self.slots.get(index).map(|s| s.place).unwrap_or_default()
+        self.slots
+            .get(index)
+            .map(|s| self.place_of(s))
+            .unwrap_or_default()
     }
 
     /// Current height of a block (measured or estimated).
@@ -5622,27 +5720,11 @@ impl DocumentLayout {
 
     fn item_at_y(&mut self, y: f32) -> usize {
         self.ensure_places();
-        if self.walk.stack_pre.is_empty() {
-            return self
-                .walk
-                .stack_y
-                .partition_point(|top| *top <= y)
-                .saturating_sub(1);
-        }
-        let (mut lo, mut hi) = (0, self.walk.stack_y.len());
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if self.walk.stack_y[mid] - self.walk.stack_pre[mid] <= y {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        let mut item = lo.saturating_sub(1);
+        let mut item = self.walk.stack.item_at(y);
         while item > 0 && self.item_collapsed(item) {
             item -= 1;
         }
-        while item + 1 < self.walk.stack.len() && self.item_collapsed(item) {
+        while item + 1 < self.walk.stack.items.len() && self.item_collapsed(item) {
             item += 1;
         }
         item
@@ -5657,13 +5739,16 @@ impl DocumentLayout {
     /// The block a document-space point is over, columns included.
     pub fn block_at_point(&mut self, x: f32, y: f32) -> usize {
         self.ensure_places();
-        if self.walk.stack.is_empty() {
+        if self.walk.stack.items.is_empty() {
             return 0;
         }
         let item = self.item_at_y(y);
-        match self.walk.stack[item] {
+        match self.walk.stack.items[item] {
             StackItem::Block(index) => index,
-            StackItem::Table(t) => self.block_in_table(t, x, y),
+            StackItem::Table(t) => {
+                self.tables[t].y = self.table_top(t);
+                self.block_in_table(t, x, y)
+            }
         }
     }
 
@@ -5693,7 +5778,7 @@ impl DocumentLayout {
             let mut chosen = cell.blocks[0];
             for &index in &cell.blocks {
                 let slot = &self.slots[index];
-                if y >= slot.place.y {
+                if y >= self.walk.stack.at(slot.top) {
                     chosen = index;
                 }
             }
@@ -5708,7 +5793,7 @@ impl DocumentLayout {
 
     /// The block containing a document position.
     pub fn block_at_position(&self, pos: usize) -> usize {
-        self.starts.block_at(pos)
+        self.starts.last_starting(|start| start <= pos)
     }
 
     /// The first and last block whose **text** a document range covers,
@@ -5752,7 +5837,7 @@ impl DocumentLayout {
     /// Marker position of a block.
     pub fn block_start(&self, index: usize) -> usize {
         if index < self.slots.len() {
-            self.starts.start(index)
+            self.starts.before(index)
         } else {
             0
         }
@@ -5795,8 +5880,8 @@ impl DocumentLayout {
         let slot = &mut self.slots[index];
         if (slot.height - layout.height).abs() > 0.01 {
             slot.height = layout.height;
-            self.places_dirty = true;
         }
+        self.resized.push(index);
         slot.layout = Some(layout.clone());
         #[cfg(feature = "reflow")]
         if self.reflow.snapshots && slot.letters.is_none() {
@@ -5810,7 +5895,7 @@ impl DocumentLayout {
 
     fn layout_block(&mut self, doc: &Document, index: usize, shaper: &dyn Shaper) -> BlockLayout {
         let slot = &self.slots[index];
-        let (block, width) = (slot.block.clone(), slot.place.width);
+        let (block, width) = (slot.block.clone(), slot.width);
         self.layout_block_as(doc, index, block, width, shaper)
     }
 
@@ -6739,7 +6824,7 @@ impl DocumentLayout {
             }
         }
         let mut item = self.item_at_y(start);
-        pass.first_block = match self.walk.stack[item] {
+        pass.first_block = match self.walk.stack.items[item] {
             StackItem::Block(index) => index,
             StackItem::Table(t) => self.tables[t]
                 .cells
@@ -6748,12 +6833,12 @@ impl DocumentLayout {
                 .unwrap_or(0),
         };
         let mut end_block = pass.first_block;
-        while item < self.walk.stack.len() {
+        while item < self.walk.stack.items.len() {
             self.ensure_places();
-            if self.walk.stack_y[item] >= limit {
+            if self.walk.stack.top(item) >= limit {
                 break;
             }
-            match self.walk.stack[item] {
+            match self.walk.stack.items[item] {
                 StackItem::Block(index) => {
                     if self.slots[index].layout.is_none() {
                         self.ensure_block(doc, index, shaper);
@@ -6763,7 +6848,7 @@ impl DocumentLayout {
                 }
                 StackItem::Table(t) => {
                     let cells = std::mem::take(&mut self.tables[t].cells);
-                    let top = self.tables[t].y;
+                    let top = self.table_top(t);
                     let row_y = self.tables[t].row_y.clone();
                     for cell in &cells {
                         let Some(cell_top) = row_y.get(cell.rect.top) else {
@@ -6795,14 +6880,14 @@ impl DocumentLayout {
     }
 
     fn blocks_in_band(&mut self, start: f32, limit: f32) -> Range<usize> {
-        if self.walk.stack.is_empty() {
+        if self.walk.stack.items.is_empty() {
             return 0..0;
         }
         let mut item = self.item_at_y(start);
         let mut first = None;
         let mut end = 0;
-        while item < self.walk.stack.len() && self.walk.stack_y[item] < limit {
-            let blocks = match self.walk.stack[item] {
+        while item < self.walk.stack.items.len() && self.walk.stack.top(item) < limit {
+            let blocks = match self.walk.stack.items[item] {
                 StackItem::Block(index) => index..index + 1,
                 StackItem::Table(t) => {
                     let cells = &self.tables[t].cells;
@@ -6859,26 +6944,26 @@ impl DocumentLayout {
     ) -> Vec<(usize, Place, Rc<BlockLayout>)> {
         self.ensure_places();
         let mut out: Vec<(usize, Place, Rc<BlockLayout>)> = Vec::new();
-        if self.walk.stack.is_empty() {
+        if self.walk.stack.items.is_empty() {
             return out;
         }
         let first = self.item_at_y(viewport.start);
-        for item in first..self.walk.stack.len() {
-            if self.walk.stack_y[item] >= viewport.end {
+        for item in first..self.walk.stack.items.len() {
+            if self.walk.stack.top(item) >= viewport.end {
                 break;
             }
-            match self.walk.stack[item] {
+            match self.walk.stack.items[item] {
                 StackItem::Block(index) => {
                     let slot = &self.slots[index];
                     if (slot.hiding.whole && slot.hiding.band.is_none()) || slot.collapsed {
                         continue;
                     }
                     if let Some(layout) = &slot.layout {
-                        out.push((index, slot.place, layout.clone()));
+                        out.push((index, self.place_of(slot), layout.clone()));
                     }
                 }
                 StackItem::Table(t) => {
-                    let table = &self.tables[t];
+                    let (table, top) = (&self.tables[t], self.table_top(t));
                     if table.hidden || self.table_collapsed.get(t).copied().unwrap_or(false) {
                         continue;
                     }
@@ -6886,16 +6971,16 @@ impl DocumentLayout {
                         let Some(cell_top) = table.row_y.get(cell.rect.top) else {
                             continue;
                         };
-                        if table.y + cell_top >= viewport.end {
+                        if top + cell_top >= viewport.end {
                             continue;
                         }
                         for &index in &cell.blocks {
                             let slot = &self.slots[index];
-                            if slot.place.y + slot.height < viewport.start {
+                            if self.walk.stack.at(slot.top) + slot.height < viewport.start {
                                 continue;
                             }
                             if let Some(layout) = &slot.layout {
-                                out.push((index, slot.place, layout.clone()));
+                                out.push((index, self.place_of(slot), layout.clone()));
                             }
                         }
                     }
@@ -7744,7 +7829,7 @@ impl DocumentLayout {
     /// next. `None` over a block's own box.
     pub fn gap_boundary_at_point(&mut self, doc: &Document, _x: f32, y: f32) -> Option<usize> {
         self.ensure_places();
-        if self.walk.stack.is_empty() || y.is_nan() {
+        if self.walk.stack.items.is_empty() || y.is_nan() {
             return None;
         }
         if y < 0.0 {
@@ -7754,13 +7839,13 @@ impl DocumentLayout {
             return Some(self.slots.len());
         }
         let item = self.item_at_y(y);
-        let top = self.walk.stack_y[item];
-        if let StackItem::Block(index) = self.walk.stack[item]
+        let top = self.walk.stack.top(item);
+        if let StackItem::Block(index) = self.walk.stack.items[item]
             && self.slots[index].hiding.whole
         {
             return None;
         }
-        let (height, gap_after) = match self.walk.stack[item] {
+        let (height, gap_after) = match self.walk.stack.items[item] {
             StackItem::Block(index) => (
                 self.slots[index].height,
                 self.style_of(
@@ -7784,7 +7869,7 @@ impl DocumentLayout {
     /// or a NaN point.
     pub fn boundary_at(&mut self, doc: &Document, x: f32, y: f32) -> Option<BoundaryLine> {
         self.ensure_places();
-        if self.walk.stack.is_empty() || x.is_nan() || y.is_nan() {
+        if self.walk.stack.items.is_empty() || x.is_nan() || y.is_nan() {
             return None;
         }
         for (boundary, top, room, _, _) in self.gap_rooms_placed() {
@@ -7810,13 +7895,13 @@ impl DocumentLayout {
             item + 1
         };
         let before = (0..next).rev().find(|&i| !self.item_collapsed(i));
-        let after = (next..self.walk.stack.len()).find(|&i| !self.item_collapsed(i));
+        let after = (next..self.walk.stack.items.len()).find(|&i| !self.item_collapsed(i));
         let line_y = match (before, after) {
-            (None, Some(after)) => self.walk.stack_y[after],
+            (None, Some(after)) => self.walk.stack.top(after),
             (Some(before), None) => self.item_box(doc, before).1,
             (Some(before), Some(after)) => {
                 let above = self.item_box(doc, before).1;
-                (above + self.walk.stack_y[after]) / 2.0
+                (above + self.walk.stack.top(after)) / 2.0
             }
             (None, None) => top,
         };
@@ -7864,8 +7949,8 @@ impl DocumentLayout {
     }
 
     fn item_box(&self, doc: &Document, item: usize) -> (f32, f32) {
-        let top = self.walk.stack_y[item];
-        let (height, gap_after) = match self.walk.stack[item] {
+        let top = self.walk.stack.top(item);
+        let (height, gap_after) = match self.walk.stack.items[item] {
             StackItem::Block(index) => (
                 self.slots[index].height,
                 self.typography
@@ -7901,7 +7986,7 @@ impl DocumentLayout {
     }
 
     fn item_first_block(&self, item: usize) -> usize {
-        match self.walk.stack.get(item) {
+        match self.walk.stack.items.get(item) {
             Some(StackItem::Block(index)) => *index,
             Some(StackItem::Table(t)) => self.tables[*t]
                 .cells
@@ -7925,10 +8010,14 @@ impl DocumentLayout {
             let (item, top, height) = match self.cell_table(before, level) {
                 Some(t) => (
                     StackItem::Table(t),
-                    self.tables[t].y,
+                    self.table_top(t),
                     self.tables[t].stack_height(),
                 ),
-                None => (StackItem::Block(index), before.place.y, before.height),
+                None => (
+                    StackItem::Block(index),
+                    self.walk.stack.at(before.top),
+                    before.height,
+                ),
             };
             let collapsed = match item {
                 StackItem::Block(_) => before.collapsed,
@@ -7945,7 +8034,7 @@ impl DocumentLayout {
                 .iter()
                 .map(|&(_, n)| &self.nodes[n])
                 .filter(|node| node.level >= level)
-                .map(|node| node.bottom)
+                .map(|node| self.walk.stack.at(node.bottom))
                 .fold(top + height - trailing, f32::max);
             let room = if gap.boundary < gap.end {
                 trailing
@@ -7967,14 +8056,14 @@ impl DocumentLayout {
             return self.content_height() - rise;
         };
         let top = match self.cell_table(slot, level) {
-            Some(t) => self.tables[t].y,
-            None => slot.place.y,
+            Some(t) => self.table_top(t),
+            None => self.walk.stack.at(slot.top),
         };
         marks_at(&self.edges.opens, gap.boundary)
             .iter()
             .map(|&(_, n)| &self.nodes[n])
             .filter(|node| node.level >= level)
-            .map(|node| node.top)
+            .map(|node| self.walk.stack.at(node.top))
             .fold(top, f32::min)
             - rise
     }
@@ -8338,6 +8427,7 @@ impl DocumentLayout {
         let item = self
             .walk
             .stack
+            .items
             .iter()
             .position(|i| *i == StackItem::Table(table))?;
         let mut next = item;
@@ -8346,9 +8436,9 @@ impl DocumentLayout {
                 next.checked_sub(1)?
             } else {
                 let after = next + 1;
-                (after < self.walk.stack.len()).then_some(after)?
+                (after < self.walk.stack.items.len()).then_some(after)?
             };
-            let hidden = match self.walk.stack[next] {
+            let hidden = match self.walk.stack.items[next] {
                 StackItem::Block(index) => self.slots[index].hiding.whole,
                 StackItem::Table(t) => self.tables[t].hidden,
             };
@@ -8356,7 +8446,7 @@ impl DocumentLayout {
                 break;
             }
         }
-        match self.walk.stack[next] {
+        match self.walk.stack.items[next] {
             StackItem::Block(index) if up => {
                 let rows = self.ensure_block(doc, index, shaper).rows();
                 Some((index, rows - 1))
@@ -8636,13 +8726,21 @@ impl DocumentLayout {
     fn placed_frame(&self, n: usize) -> Option<Rect> {
         let node = &self.nodes[n];
         node.shown?;
+        Some(self.frame_of(node))
+    }
+
+    fn frame_of(&self, node: &NodeSlot) -> Rect {
         let (x, width) = self.base_box(&self.slots[node.blocks.start]);
-        Some(Rect::new(
+        let (top, bottom) = (
+            self.walk.stack.at(node.top),
+            self.walk.stack.at(node.bottom),
+        );
+        Rect::new(
             x + node.dx,
-            node.top,
+            top,
             (width - node.dwidth).max(0.0),
-            (node.bottom - node.top).max(0.0),
-        ))
+            (bottom - top).max(0.0),
+        )
     }
 
     fn exposed_node(&self, n: usize, frame: Rect) -> ExposedNode {
@@ -8698,7 +8796,7 @@ impl DocumentLayout {
             None => (0.0, 0.0),
         };
         let x = layout.text_x + x0;
-        let at = (slot.place.x, slot.place.y);
+        let at = (slot.x, self.walk.stack.at(slot.top));
         Some(layout.placed_range_row(&MarkRow { row, x, width }, index, at))
     }
 }
@@ -9416,6 +9514,9 @@ impl Unsettled {
         self.0 == 0
     }
 }
+
+#[cfg(test)]
+mod placing_tests;
 
 #[cfg(test)]
 mod empty_hint_tests {

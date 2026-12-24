@@ -134,17 +134,17 @@ impl NodeView for Card {
     }
 }
 
-struct Rng(u64);
+pub(in crate::view::layout) struct Rng(pub(in crate::view::layout) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(in crate::view::layout) fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(in crate::view::layout) fn below(&mut self, n: usize) -> usize {
         if n == 0 {
             0
         } else {
@@ -152,12 +152,12 @@ impl Rng {
         }
     }
 
-    fn chance(&mut self, one_in: usize) -> bool {
+    pub(in crate::view::layout) fn chance(&mut self, one_in: usize) -> bool {
         self.below(one_in) == 0
     }
 }
 
-fn schema() -> Schema {
+pub(in crate::view::layout) fn schema() -> Schema {
     let mut schema = Schema::builtin();
     schema
         .add_block(BlockSpec::container("aside").instanced())
@@ -188,7 +188,7 @@ fn some_block(rng: &mut Rng) -> Block {
     }
 }
 
-fn some_document(rng: &mut Rng, blocks: usize) -> Document {
+pub(in crate::view::layout) fn some_document(rng: &mut Rng, blocks: usize) -> Document {
     let mut doc = testing::fresh_with_schema(schema());
     for i in 0..blocks {
         let block = some_block(rng);
@@ -215,7 +215,7 @@ fn some_marker(rng: &mut Rng, doc: &Document) -> (usize, usize) {
     (index, doc.block(index).unwrap().range.start)
 }
 
-fn some_edit(rng: &mut Rng, doc: &mut Document) {
+pub(in crate::view::layout) fn some_edit(rng: &mut Rng, doc: &mut Document) {
     match rng.below(11) {
         0..=2 => {
             let at = somewhere(rng, doc);
@@ -256,7 +256,7 @@ fn some_edit(rng: &mut Rng, doc: &mut Document) {
     }
 }
 
-fn some_presentation(rng: &mut Rng, doc: &Document) -> Presentation {
+pub(in crate::view::layout) fn some_presentation(rng: &mut Rng, doc: &Document) -> Presentation {
     let mut presentation = Presentation::new();
     for _ in 0..rng.below(16) {
         let at = Boundary {
@@ -316,7 +316,7 @@ fn state(layout: &mut DocumentLayout) -> String {
     let slots: Vec<_> = layout
         .slots
         .iter()
-        .map(|slot| (slot.key, slot.place.y, slot.collapsed, slot.fade))
+        .map(|slot| (slot.key, layout.place_of(slot).y, slot.collapsed, slot.fade))
         .collect();
     format!(
         "gaps {gaps:?}\nnodes {:?}\nframes {frames:?}\nunmeasured {}\nslots {slots:?}",
@@ -331,7 +331,7 @@ fn as_reference<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-fn layout() -> DocumentLayout {
+pub(in crate::view::layout) fn layout() -> DocumentLayout {
     let mut layout = DocumentLayout::new(Typography::default());
     layout.set_width(600.0);
     layout.set_node_view("callout", Rc::new(Card));

@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::store::{MarkSet, ObjectId, Segment, Store};
+use crate::sums::Sums;
 
 use crate::model::blocks::{Block, PositionedBlock};
 use crate::model::changes::Touches;
@@ -412,7 +413,7 @@ impl<'a> AtomClaims<'a> {
     }
 
     pub(crate) fn base(&self, b: usize) -> usize {
-        self.cache.starts[b] + 1
+        self.cache.block_start(b) + 1
     }
 
     pub(crate) fn block_count(&self) -> usize {
@@ -549,7 +550,7 @@ counters!(
 #[derive(Debug)]
 pub(crate) struct SpanCache {
     blocks: Vec<Arc<CachedBlock>>,
-    starts: Vec<usize>,
+    starts: Sums<usize>,
     by_id: RefCell<IdIndex>,
     counts: RefCell<ClaimCounts>,
     unread_from: Cell<usize>,
@@ -621,7 +622,7 @@ impl SpanCache {
         }
         let mut cache = SpanCache {
             blocks: blocks.into_iter().map(Arc::new).collect(),
-            starts: Vec::new(),
+            starts: Sums::default(),
             by_id: RefCell::default(),
             counts: RefCell::default(),
             unread_from: Cell::new(0),
@@ -631,7 +632,7 @@ impl SpanCache {
             foreign_marks,
             touches: Touches::default(),
         };
-        cache.recompute_starts(0);
+        cache.sizes_changed_from(0);
         Ok(cache)
     }
 
@@ -654,22 +655,13 @@ impl SpanCache {
                 .all(|(a, b)| a.same_shape(b))
     }
 
-    fn recompute_starts(&mut self, from: usize) {
-        self.starts.truncate(from);
-        let mut pos = if from == 0 {
-            0
-        } else {
-            self.starts[from - 1] + 1 + self.blocks[from - 1].len
-        };
-        for block in &self.blocks[from..] {
-            self.starts.push(pos);
-            pos += 1 + block.len;
-        }
+    fn sizes_changed_from(&mut self, from: usize) {
+        self.starts
+            .replace_from(from, self.blocks[from..].iter().map(|b| 1 + b.len));
     }
 
     pub(crate) fn total_len(&self) -> usize {
-        let last = self.blocks.len() - 1;
-        self.starts[last] + 1 + self.blocks[last].len
+        self.starts.before(self.blocks.len())
     }
 
     pub(crate) fn block_count(&self) -> usize {
@@ -677,31 +669,29 @@ impl SpanCache {
     }
 
     pub(crate) fn is_block_start(&self, pos: usize) -> bool {
-        self.starts.binary_search(&pos).is_ok()
+        pos < self.total_len() && self.block_start(self.block_index_at(pos)) == pos
     }
 
     pub(crate) fn block_start(&self, index: usize) -> usize {
-        self.starts[index]
+        self.starts.before(index)
     }
 
     pub(crate) fn block_index_at(&self, pos: usize) -> usize {
-        self.starts.partition_point(|s| *s <= pos).saturating_sub(1)
+        self.starts.last_starting(|start| start <= pos)
     }
 
     pub(crate) fn block_info(&self, index: usize) -> PositionedBlock {
         let block = self.blocks[index].block.clone();
+        let start = self.block_start(index);
         PositionedBlock {
             index,
-            range: Range::new(
-                self.starts[index],
-                self.starts[index] + 1 + self.blocks[index].len,
-            ),
+            range: Range::new(start, start + 1 + self.blocks[index].len),
             block,
         }
     }
 
     pub(crate) fn text_bounds(&self, index: usize) -> (usize, usize) {
-        let start = self.starts[index] + 1;
+        let start = self.block_start(index) + 1;
         (start, start + self.blocks[index].len)
     }
 
@@ -732,7 +722,7 @@ impl SpanCache {
             return None;
         }
         let b = self.block_index_at(pos);
-        Some((b, pos - self.starts[b]))
+        Some((b, pos - self.block_start(b)))
     }
 
     pub(crate) fn spans(&self) -> Vec<Span> {
@@ -931,7 +921,7 @@ impl SpanCache {
     fn resolve_across_blocks(&self) -> Vec<BlockClaims> {
         let mut candidates: BTreeMap<ClaimKey, Vec<usize>> = BTreeMap::new();
         for (b, block) in self.blocks.iter().enumerate() {
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             let memo = block.memo.get().expect("every block's part is read");
             for (key, offs) in &memo.candidates {
                 candidates
@@ -943,7 +933,7 @@ impl SpanCache {
         let mut out: Vec<BlockClaims> = vec![BlockClaims::default(); self.blocks.len()];
         for (pos, key) in resolve_claims(&candidates) {
             let b = self.block_index_at(pos);
-            out[b].by_off.insert(pos - self.starts[b] - 1, key);
+            out[b].by_off.insert(pos - self.block_start(b) - 1, key);
         }
         out
     }
@@ -1137,7 +1127,7 @@ impl SpanCache {
             if !keep(*kind) {
                 continue;
             }
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             let (start, end) = (base + range.start, base + range.end);
             hull = Some(match hull {
                 None => Range::new(start, end),
@@ -1186,7 +1176,7 @@ impl SpanCache {
             return out;
         }
         for (b, block) in self.blocks.iter().enumerate() {
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             out.extend(
                 block
                     .mark_spans()
@@ -1211,7 +1201,7 @@ impl SpanCache {
             .collect();
         let mut out: BTreeMap<InstanceId, Range> = BTreeMap::new();
         for (b, block) in self.blocks.iter().enumerate() {
-            let base = self.starts[b] + 1;
+            let base = self.block_start(b) + 1;
             let memo = block
                 .memo
                 .get()
@@ -1325,8 +1315,8 @@ impl SpanCache {
         }
         let end = range.end.min(self.total_len());
         let mut b = self.block_index_at(range.start);
-        while b < self.blocks.len() && self.starts[b] < end {
-            let marker = self.starts[b];
+        while b < self.blocks.len() && self.block_start(b) < end {
+            let marker = self.block_start(b);
             if marker >= range.start {
                 out.push(Piece::Block(b));
             }
@@ -1370,7 +1360,8 @@ impl SpanCache {
         block.runs.insert(i, run);
         block.len += n;
         block.normalize();
-        self.recompute_starts(b + 1);
+        let len = block.len;
+        self.starts.resize(b, 1 + len - n, 1 + len);
         Ok(b)
     }
 
@@ -1440,7 +1431,12 @@ impl SpanCache {
             }
         }
         let first = first.min(b).min(lowest);
-        self.recompute_starts(first + 1);
+        if removed {
+            self.sizes_changed_from(first);
+        } else {
+            let now = 1 + self.blocks[first].len;
+            self.starts.resize(first, now + len, now);
+        }
         Ok((first, removed))
     }
 
@@ -1461,7 +1457,7 @@ impl SpanCache {
                 .push(Arc::new(CachedBlock::empty(Some(id), block)));
             let last = self.blocks.len() - 1;
             self.mark_unread(last);
-            self.recompute_starts(last);
+            self.sizes_changed_from(last);
             return Ok((last - 1, last));
         }
         let (b, off) = self.locate(pos).ok_or(Unsupported)?;
@@ -1469,7 +1465,7 @@ impl SpanCache {
             self.blocks
                 .insert(b, Arc::new(CachedBlock::empty(Some(id), block)));
             self.mark_unread(b);
-            self.recompute_starts(b);
+            self.sizes_changed_from(b);
             Ok((b, b + 1))
         } else {
             let local = off - 1;
@@ -1495,7 +1491,7 @@ impl SpanCache {
                     ends: OnceLock::new(),
                 }),
             );
-            self.recompute_starts(b + 1);
+            self.sizes_changed_from(b);
             Ok((b, b + 1))
         }
     }
@@ -1511,8 +1507,8 @@ impl SpanCache {
         }
         let mut touched: Option<(usize, usize)> = None;
         let mut b = self.block_index_at(range.start);
-        while b < self.blocks.len() && self.starts[b] < range.end {
-            let text_start = self.starts[b] + 1;
+        while b < self.blocks.len() && self.block_start(b) < range.end {
+            let text_start = self.block_start(b) + 1;
             let text_end = text_start + self.blocks[b].len;
             let lo = range.start.max(text_start);
             let hi = range.end.min(text_end);

@@ -12,7 +12,7 @@ use super::{DocumentLayout, InsetsKey, KeptInsets, NodeSlot, Rect, Resynced, Sam
 use crate::engine::moving::PlaceFinder;
 
 #[cfg(test)]
-mod follow_tests;
+pub(super) mod follow_tests;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PresentedNode {
@@ -261,7 +261,8 @@ impl DocumentLayout {
                 .iter()
                 .rposition(|(i, _, _)| *i < index)
                 .map_or(0, |p| p + 1);
-            out.insert(at, (index, (slot.place.x, slot.place.y), layout));
+            let place = self.place_of(slot);
+            out.insert(at, (index, (place.x, place.y), layout));
         }
         out
     }
