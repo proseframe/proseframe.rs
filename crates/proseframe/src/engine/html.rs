@@ -1870,6 +1870,13 @@ enum Finish {
     End,
 }
 
+#[derive(Clone, Debug)]
+struct WordList {
+    id: String,
+    outside: usize,
+    level: usize,
+}
+
 #[derive(Debug)]
 struct OpenBlock {
     block: Block,
@@ -1879,7 +1886,7 @@ struct OpenBlock {
     pending_breaks: usize,
     break_marks: BTreeSet<Mark>,
     strip_newline: bool,
-    mso_list: Option<String>,
+    mso_list: Option<WordList>,
     starts_cell: bool,
     physical: Option<Alignment>,
 }
@@ -2915,15 +2922,18 @@ impl Parser<'_> {
             "p" => {
                 match word_list_level(attrs, style) {
                     Some(depth) => {
-                        let (mut names, _) = self.chain();
-                        names.extend(
-                            std::iter::repeat_n(builtin::BULLET_ITEM, depth as usize)
-                                .map(str::to_owned),
-                        );
+                        self.finish_block(Finish::Child);
+                        let (names, _) = self.chain();
+                        let list = WordList {
+                            id: word_list_id(style),
+                            outside: names.len(),
+                            level: depth as usize,
+                        };
+                        let names = self.word_parents(names, &list, builtin::BULLET_ITEM);
                         let item = Block::new(builtin::BULLET_ITEM).with_parents(names);
                         self.start_block(item, true);
                         if let Some(block) = self.open.as_mut() {
-                            block.mso_list = Some(word_list_id(style));
+                            block.mso_list = Some(list);
                         }
                     }
                     None => {
@@ -3380,7 +3390,10 @@ impl Parser<'_> {
         let ordered = is_ordered_marker(&glyph);
         if ordered {
             item.type_name = builtin::ORDERED_ITEM.to_owned();
+            item.parents.truncate(list.outside);
+            item.parents = self.word_parents(item.parents, &list, builtin::ORDERED_ITEM);
         }
+        let list = list.id;
         let depth = self.schema.list_depth(&item);
         self.word_lists
             .retain(|(id, level), _| *id != list || *level <= depth);
@@ -3392,6 +3405,17 @@ impl Parser<'_> {
         if let Some(block) = self.open.as_mut() {
             block.block = item;
         }
+    }
+
+    fn word_parents(&self, mut outside: Vec<String>, list: &WordList, own: &str) -> Vec<String> {
+        let above = self.blocks.last().map(|above| &above.block);
+        for at in list.outside..list.outside + list.level {
+            let name = above
+                .and_then(|above| above.parents.iter().chain([&above.type_name]).nth(at))
+                .filter(|name| is_list_item_name(self.schema, name));
+            outside.push(name.map_or(own, String::as_str).to_owned());
+        }
+        outside
     }
 
     fn number_word_item(&mut self, item: &mut Block, glyph: &str, key: (String, usize)) {

@@ -887,6 +887,42 @@ fn word_item(list: &str, level: u8, glyph: &str, text: &str) -> String {
 }
 
 #[test]
+fn a_word_list_keeps_its_levels_whether_each_is_numbered_or_bulleted() {
+    let cases: [(&[(u8, &str, &str)], &str); 3] = [
+        (
+            &[(1, "6.", "Oats"), (2, "a.", "Rolled"), (3, "i.", "By hand")],
+            r#"doc(ol(li(p("Oats"), ol(li(p("Rolled"), ol(li(p("By hand"))))))))"#,
+        ),
+        (
+            &[
+                (1, "1.", "Oats"),
+                (2, "a.", "Rolled"),
+                (2, "b.", "Steel cut"),
+                (3, "\u{b7}", "By hand"),
+                (1, "2.", "Rye"),
+            ],
+            r#"doc(ol(li(p("Oats"), ol(li(p("Rolled")), li(p("Steel cut"), ul(li(p("By hand")))))), li(p("Rye"))))"#,
+        ),
+        (
+            &[
+                (1, "\u{b7}", "Oats"),
+                (2, "1.", "Rolled"),
+                (3, "\u{b7}", "By hand"),
+            ],
+            r#"doc(ul(li(p("Oats"), ol(li(p("Rolled"), ul(li(p("By hand"))))))))"#,
+        ),
+    ];
+    for (items, want) in cases {
+        let html: String = items
+            .iter()
+            .map(|(level, glyph, text)| word_item("1", *level, glyph, text))
+            .collect();
+        let ed = paste_html(EMPTY, &html);
+        assert_eq!(render(ed.document(), None), want);
+    }
+}
+
+#[test]
 fn a_lists_start_its_items_values_and_its_marker_styles_survive_a_paste_and_the_next_copy() {
     let word = [
         word_item("1", 1, "4.", "Fourth"),
