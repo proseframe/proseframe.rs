@@ -847,7 +847,7 @@ impl EditState {
         use crate::engine::{Direction, MoveUnit};
         let head = editor.selection().head_end();
         let (block, laid_out, _) = layout.reading_block(editor.document(), head, shaper)?;
-        if !laid_out.reorders() || !laid_out.drawn.is_empty() {
+        if !laid_out.drawn.is_empty() {
             return None;
         }
         let direction = if right != laid_out.visual.rtl {
@@ -855,10 +855,23 @@ impl EditState {
         } else {
             Direction::Backward
         };
-        let caret = editor.selection().is_collapsed()
-            && matches!(editor.selection(), crate::engine::Selection::Text { .. });
+        let steps = unit == MoveUnit::Grapheme && !extend && is_text_caret(editor);
+        if !laid_out.reorders() {
+            let enters_reordered = steps
+                && head == block_edge(editor, block, direction)?
+                && beside(editor, block, direction).is_some_and(|next| {
+                    layout
+                        .visual_entry_at(editor.document(), next, right, shaper)
+                        .is_some()
+                });
+            if !enters_reordered {
+                return None;
+            }
+            self.goal_x = None;
+            return Some(self.leave_block(editor, layout, shaper, (block, direction, right)));
+        }
         self.goal_x = None;
-        if unit != MoveUnit::Grapheme || extend || !caret {
+        if !steps {
             let outcome = execute(
                 editor,
                 layout,
@@ -875,32 +888,7 @@ impl EditState {
         let Some((end, landed)) =
             layout.visual_step_at(editor.document(), (head, affinity), right, shaper)
         else {
-            let range = editor.document().block(block)?.range;
-            let edge = match direction {
-                Direction::Forward => range.end - 1,
-                Direction::Backward => range.start + 1,
-            };
-            if let Err(error) = execute(
-                editor,
-                layout,
-                Command::MoveToEnd {
-                    end: crate::engine::drawn::TextEnd::at(edge),
-                    extend: false,
-                },
-            ) {
-                return Some(Err(error));
-            }
-            let outcome = execute(
-                editor,
-                layout,
-                Command::MoveBy {
-                    unit,
-                    direction,
-                    extend: false,
-                },
-            );
-            self.set_affinity(Affinity::Downstream);
-            return Some(outcome);
+            return Some(self.leave_block(editor, layout, shaper, (block, direction, right)));
         };
         let stepped = if end.pos > head.pos || (end.pos == head.pos && end.inner > head.inner) {
             Direction::Forward
@@ -931,6 +919,53 @@ impl EditState {
             Affinity::Downstream
         });
         Some(outcome)
+    }
+
+    fn leave_block(
+        &mut self,
+        editor: &mut Editor,
+        layout: &mut DocumentLayout,
+        shaper: &dyn Shaper,
+        (block, direction, right): (usize, crate::engine::Direction, bool),
+    ) -> Result<Outcome> {
+        let from = editor.selection().head_end();
+        let affinity = self.caret_affinity(editor, layout, shaper);
+        let go = |editor: &mut Editor, layout: &mut DocumentLayout, end: TextEnd| {
+            execute(editor, layout, Command::MoveToEnd { end, extend: false })
+        };
+        if let Some(edge) = block_edge(editor, block, direction)
+            && edge != from
+        {
+            go(editor, layout, edge)?;
+        }
+        let outcome = execute(
+            editor,
+            layout,
+            Command::MoveBy {
+                unit: crate::engine::MoveUnit::Grapheme,
+                direction,
+                extend: false,
+            },
+        )?;
+        self.set_affinity(Affinity::Downstream);
+        if !is_text_caret(editor) {
+            return Ok(outcome);
+        }
+        let head = editor.selection().head_end();
+        let Some((landed, ..)) = layout.reading_block(editor.document(), head, shaper) else {
+            return Ok(outcome);
+        };
+        let (end, affinity) = if landed == block {
+            (from, affinity)
+        } else {
+            match layout.visual_entry_at(editor.document(), landed, right, shaper) {
+                Some(entry) => entry,
+                None => return Ok(outcome),
+            }
+        };
+        let outcome = go(editor, layout, end)?;
+        self.set_affinity(affinity);
+        Ok(outcome)
     }
 
     /// Move to the start (`end` false) or end of the caret's visual row.
@@ -1122,4 +1157,30 @@ fn cell_position(editor: &Editor, table: &TableId, cell: &CellRef) -> Option<usi
     let map = editor.document().table(table)?;
     let index = map.cell(cell)?.first_block()?;
     Some(editor.document().block(index)?.range.start + 1)
+}
+
+fn is_text_caret(editor: &Editor) -> bool {
+    let selection = editor.selection();
+    selection.is_collapsed() && matches!(selection, crate::engine::Selection::Text { .. })
+}
+
+fn block_edge(
+    editor: &Editor,
+    block: usize,
+    direction: crate::engine::Direction,
+) -> Option<TextEnd> {
+    let range = editor.document().block(block)?.range;
+    Some(TextEnd::at(match direction {
+        crate::engine::Direction::Forward => range.end,
+        crate::engine::Direction::Backward => range.start + 1,
+    }))
+}
+
+fn beside(editor: &Editor, block: usize, direction: crate::engine::Direction) -> Option<usize> {
+    match direction {
+        crate::engine::Direction::Forward => {
+            (block + 1 < editor.document().block_count()).then_some(block + 1)
+        }
+        crate::engine::Direction::Backward => block.checked_sub(1),
+    }
 }

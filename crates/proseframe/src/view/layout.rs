@@ -1658,6 +1658,26 @@ impl BlockLayout {
         Some((landed, self.settled(landed, affinity)))
     }
 
+    pub(crate) fn visual_entry(&self, right: bool) -> (usize, Affinity) {
+        let row = if right == self.visual.rtl {
+            self.fragments.len() - 1
+        } else {
+            0
+        };
+        let (landed, upstream) = bidi::enter_row(
+            &self.text,
+            &self.fragments[row],
+            self.visual.row(row),
+            right,
+        );
+        let affinity = if upstream {
+            Affinity::Upstream
+        } else {
+            Affinity::Downstream
+        };
+        (landed, self.settled(landed, affinity))
+    }
+
     fn hit_reordered(&self, row: usize, frag: &LineFragment, x: f32) -> (usize, Affinity) {
         let runs = self.visual.row(row);
         let (mut offset, mut upstream) = bidi::hit(frag, runs, x);
@@ -8135,6 +8155,25 @@ impl DocumentLayout {
     ) -> Option<(TextEnd, Affinity)> {
         let (block, layout, laid) = self.reading_block(doc, end, shaper)?;
         let (landed, affinity) = layout.visual_step(laid, affinity, right)?;
+        let (offset, inner) = layout.block_offset(landed);
+        Some((
+            TextEnd::new(self.block_start(block) + 1 + offset, inner),
+            affinity,
+        ))
+    }
+
+    pub(crate) fn visual_entry_at(
+        &mut self,
+        doc: &Document,
+        block: usize,
+        right: bool,
+        shaper: &dyn Shaper,
+    ) -> Option<(TextEnd, Affinity)> {
+        let layout = self.ensure_block(doc, block, shaper);
+        if !layout.reorders() || !layout.drawn.is_empty() {
+            return None;
+        }
+        let (landed, affinity) = layout.visual_entry(right);
         let (offset, inner) = layout.block_offset(landed);
         Some((
             TextEnd::new(self.block_start(block) + 1 + offset, inner),
