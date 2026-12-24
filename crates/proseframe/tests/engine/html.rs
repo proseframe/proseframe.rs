@@ -362,6 +362,16 @@ fn pasted_lists_keep_their_kind_and_nesting_and_a_word_list_loses_its_typed_mark
         (EMPTY, "<li>lonely</li>", r#"doc(ul(li(p("lonely<a>"))))"#),
         (
             EMPTY,
+            "<table><tr><td>one<li>dot</li></td><td>two</td></tr></table>",
+            r#"doc(table(tr(td(p("one"), ul(li(p("dot")))), td(p("two<a>")))), p())"#,
+        ),
+        (
+            EMPTY,
+            "<blockquote>one<li>dot</li></blockquote>",
+            r#"doc(blockquote(p("one"), ul(li(p("dot<a>")))))"#,
+        ),
+        (
+            EMPTY,
             "<ul><li>a<ol><li>b<ul><li>c</li></ul></li></ol></li><li>d</li></ul><ol><li>e</li></ol>",
             r#"doc(ul(li(p("a"), ol(li(p("b"), ul(li(p("c")))))), li(p("d"))), ol(li(p("e<a>"))))"#,
         ),

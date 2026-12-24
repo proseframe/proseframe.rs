@@ -2397,7 +2397,7 @@ impl Parser<'_> {
                 let name = names.remove(at);
                 Block::new(name).with_parents(names)
             }
-            None => Block::new(builtin::BULLET_ITEM),
+            None => Block::new(builtin::BULLET_ITEM).with_parents(names),
         }
     }
 
