@@ -966,6 +966,49 @@ impl EditorView {
         self.took(&framed);
         surface.into_log()
     }
+
+    /// Delivers a pointer event to the extensions headless and returns
+    /// their answer. The view itself does nothing with the event. It
+    /// passes before the first frame, which [`Self::draw_with`] draws.
+    #[cfg(feature = "testing")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
+    pub fn pointer_event(
+        &mut self,
+        input: crate::view::extension::PointerInput,
+        shaper: &dyn crate::view::shaper::Shaper,
+    ) -> crate::view::extension::Dispatch {
+        self.view.with_bound(|bound| {
+            bound.with_control(shaper, |control, parts, session, posture| {
+                control.pointer_event(input, parts, session, posture)
+            })
+        })
+    }
+
+    /// Delivers a key to the extensions headless and returns their answer.
+    /// A key they pass is not run as a command.
+    #[cfg(feature = "testing")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
+    pub fn dispatch_key(
+        &mut self,
+        key: &crate::engine::Keystroke,
+        shaper: &dyn crate::view::shaper::Shaper,
+    ) -> crate::view::extension::Dispatch {
+        self.view.with_bound(|bound| {
+            bound.with_control(shaper, |control, parts, session, posture| {
+                control.dispatch_key(key, parts, session, posture)
+            })
+        })
+    }
+
+    /// Types text as the platform's input method does, over a range of the
+    /// document in UTF-16 units or over the selection, and returns whether
+    /// the view took it.
+    #[cfg(feature = "testing")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
+    pub fn insert_from_input(&mut self, range_utf16: Option<StdRange<usize>>, text: &str) -> bool {
+        self.view
+            .with_bound(|bound| bound.insert_from_input(range_utf16, text))
+    }
 }
 
 struct Framing {

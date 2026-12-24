@@ -739,7 +739,7 @@ impl Bound<'_> {
         prepared
     }
 
-    fn with_control<R>(
+    pub(crate) fn with_control<R>(
         &mut self,
         shaper: &dyn Shaper,
         f: impl FnOnce(&mut Controller, Parts<'_>, Session<'_>, Posture) -> R,
