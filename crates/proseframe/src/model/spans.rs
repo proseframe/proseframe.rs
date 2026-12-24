@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::model::sums::Sums;
 use crate::store::{MarkSet, ObjectId, Segment, Store};
-use crate::sums::Sums;
 
 use crate::model::blocks::{Block, PositionedBlock};
 use crate::model::changes::Touches;

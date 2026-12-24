@@ -13,7 +13,6 @@ pub mod extension;
 pub mod gpui;
 pub mod model;
 pub mod store;
-mod sums;
 pub mod view;
 
 #[cfg(any(feature = "egui", feature = "gpui-crates"))]

@@ -13,7 +13,7 @@ use crate::model::{
 
 use crate::engine::drawn::{Drawn, DrawnPreview, DrawnRun, TextEnd};
 use crate::engine::hidden::{BlockHiding, Hidden, Hiding, Placeholder, PlaceholderBreaks};
-use crate::sums::Sums;
+use crate::model::sums::Sums;
 use crate::view::extension::{
     AtomInfo, BlockChange, BlockInfo, BlockParts, BlockRenderer, ColoredRange, InlineRenderer,
     MeasureText, Part, PartsBlock, ShaperText, TextBlock, TextColors,

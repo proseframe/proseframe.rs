@@ -88,6 +88,7 @@ pub mod ranges;
 mod repair;
 pub mod schema;
 pub mod spans;
+pub(crate) mod sums;
 pub mod tablemap;
 pub mod tables;
 mod tabs;

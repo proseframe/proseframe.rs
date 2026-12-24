@@ -1,4 +1,4 @@
-use crate::sums::Sums;
+use crate::model::sums::Sums;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StackItem {
