@@ -770,7 +770,10 @@ impl Store for AutomergeStore {
             }
             return self.text_object_read(obj).map(Value::Text);
         }
-        let value = self.doc.hydrate(&id, None).map_err(Self::am)?;
+        let read = std::panic::AssertUnwindSafe(|| self.doc.hydrate(&id, None));
+        let value = std::panic::catch_unwind(read)
+            .map_err(|_| StoreError::InvalidData("an object Automerge panicked reading".into()))?
+            .map_err(Self::am)?;
         convert::value(&value)
     }
 
@@ -1436,19 +1439,7 @@ fn take_packet(doc: &mut AutoCommit, pieces: Pieces, waiting: &[Waiting]) -> Res
         .map(|change| (change.hash(), change.deps().to_vec()))
         .collect();
     let before = doc.get_heads();
-    match taking_in(doc, waiting, |doc| doc.apply_changes(changes)) {
-        Some(Ok(())) => {}
-        Some(Err(e)) => {
-            return Err(StoreError::InvalidData(format!(
-                "Automerge refused the changes: {e}"
-            )));
-        }
-        None => {
-            return Err(StoreError::InvalidData(
-                "changes Automerge could not apply: it panicked applying them".into(),
-            ));
-        }
-    }
+    taking_in(doc, waiting, |doc| doc.apply_changes(changes))?;
     let after = doc.get_heads();
     let new: HashSet<ChangeHash> = built_on
         .iter()
@@ -1484,36 +1475,46 @@ fn take_packet(doc: &mut AutoCommit, pieces: Pieces, waiting: &[Waiting]) -> Res
 }
 
 fn load_incremental(doc: &mut AutoCommit, bytes: &[u8], waiting: &[Waiting]) -> Result<()> {
-    match taking_in(doc, waiting, |doc| doc.load_incremental(bytes)) {
-        Some(Ok(_)) => Ok(()),
-        Some(Err(e)) => Err(StoreError::InvalidData(format!(
-            "not Automerge changes of this document: {e}"
-        ))),
-        None => Err(StoreError::InvalidData(
-            "bytes Automerge could not read: it panicked loading them".into(),
-        )),
-    }
+    taking_in(doc, waiting, |doc| doc.load_incremental(bytes))
 }
 
 fn taking_in<T>(
     doc: &mut AutoCommit,
     waiting: &[Waiting],
-    take: impl FnOnce(&mut AutoCommit) -> T,
-) -> Option<T> {
+    take: impl FnOnce(&mut AutoCommit) -> std::result::Result<T, automerge::AutomergeError>,
+) -> Result<()> {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let heads = doc.get_heads();
     let cursor = doc.diff_cursor();
-    let taken = catch_unwind(AssertUnwindSafe(|| take(doc))).ok();
-    if taken.is_none()
-        && let Ok(Ok(mut whole)) =
-            catch_unwind(AssertUnwindSafe(|| as_it_was(doc, &heads, &cursor)))
-    {
+    let why = match catch_unwind(AssertUnwindSafe(|| take(doc))) {
+        Ok(Ok(_)) if can_be_saved(doc, &heads) => return Ok(()),
+        Ok(Ok(_)) => "changes Automerge could not save again",
+        Ok(Err(e)) => {
+            return Err(StoreError::InvalidData(format!(
+                "Automerge refused the changes: {e}"
+            )));
+        }
+        Err(_) => "changes Automerge panicked taking in",
+    };
+    if let Ok(Ok(mut whole)) = catch_unwind(AssertUnwindSafe(|| as_it_was(doc, &heads, &cursor))) {
         for waiting in waiting {
             let _ = catch_unwind(AssertUnwindSafe(|| whole.load_incremental(&waiting.bytes)));
         }
         *doc = whole;
     }
-    taken
+    Err(StoreError::InvalidData(why.into()))
+}
+
+fn can_be_saved(doc: &mut AutoCommit, since: &[ChangeHash]) -> bool {
+    if doc.get_heads() == since {
+        return true;
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        doc.get_changes(since)
+            .iter()
+            .all(|change| doc.get_change_meta_by_hash(&change.hash()).is_some())
+    }))
+    .unwrap_or(false)
 }
 
 fn as_it_was(

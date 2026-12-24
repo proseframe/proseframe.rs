@@ -1,7 +1,7 @@
 use crate::isolated;
 use crate::untrusted::{
-    automerge_saves, edit_as_document, exercise, is_upstream, note, schema, seal, unseal, yrs_seal,
-    yrs_updates,
+    automerge_saves, by, edit_as_document, exercise, is_upstream, note, schema, seal, unseal,
+    yrs_seal, yrs_updates,
 };
 
 use std::cell::{Cell, RefCell};
@@ -305,6 +305,10 @@ fn yrs_updates_a_fuzz_target_crashed_on_are_refused() {
             "a number longer than 64 bits",
             "0101010008010161017dffffffffffffffffffffff0100",
         ),
+        (
+            "text that overlaps what fills a gap",
+            "0201000b000101000b0021010000000143a28e06000300280104bbc2c2c20a726f6f740234006f",
+        ),
     ] {
         assert!(
             YrsStore::load(&yrs_seal(&from_hex(update))).is_err(),
@@ -346,6 +350,51 @@ fn damaged_changes_a_fuzz_target_crashed_on_leave_the_document_as_its_store_is()
             assert!(doc.text().contains("second line"), "{what}");
         }
     }
+}
+
+#[test]
+fn a_document_saves_and_opens_again_whatever_damaged_change_it_was_sent() {
+    let base = note();
+    let mut peer = Document::open(
+        Box::new(by(3, AutomergeStore::load(&base).unwrap())),
+        schema(),
+    )
+    .unwrap();
+    peer.insert(3, "word ").unwrap();
+    peer.insert_table(peer.len(), 2, 2).unwrap();
+    peer.delete(4..6).unwrap();
+    let heads = AutomergeStore::load(&base)
+        .unwrap()
+        .as_autocommit_mut()
+        .get_heads();
+    let sent: Vec<Vec<u8>> = AutomergeStore::load(&peer.save().unwrap())
+        .unwrap()
+        .as_autocommit_mut()
+        .get_changes(&heads)
+        .iter()
+        .map(|change| change.raw_bytes().to_vec())
+        .collect();
+    quiet_panics();
+    let mut rng = Lcg(0x005e_edc4);
+    let mut taken = 0;
+    for case in 0..400 {
+        let mut damaged = sent.clone();
+        let one = &mut damaged[case % sent.len()];
+        let (typ, data) = unseal(one);
+        *one = seal(typ, &damage(&data, &[], &mut rng));
+        let damaged = damaged.concat();
+        let mut doc =
+            Document::open(Box::new(AutomergeStore::load(&base).unwrap()), schema()).unwrap();
+        let mut merged = false;
+        let panic = panicked(|| {
+            merged = doc.merge_saved(&damaged).is_ok();
+            doc.verify_cache().unwrap();
+            AutomergeStore::load(&doc.save().unwrap()).unwrap();
+        });
+        assert_eq!(panic, None, "case {case}");
+        taken += usize::from(merged);
+    }
+    assert!(taken > 20, "only {taken} of the damaged changes were taken");
 }
 
 #[test]

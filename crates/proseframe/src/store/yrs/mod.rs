@@ -292,8 +292,11 @@ impl YrsStore {
         let doc = make_doc(client);
         {
             let update = update::decode(bytes)?;
-            let mut txn = doc.transact_mut();
-            txn.apply_update(update)
+            let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                doc.transact_mut().apply_update(update)
+            }));
+            applied
+                .map_err(|_| StoreError::InvalidData("an update Yrs panicked applying".into()))?
                 .map_err(|e| StoreError::InvalidData(format!("Yrs refused the update: {e}")))?;
         }
         Ok(YrsStore::from_doc(doc, versions))
