@@ -168,7 +168,7 @@ Checked in the code on this branch.
 | GPUI front end | none: `paint_block_text` paints each paint line at `line_left` (`gpui/glyphs.rs:303`) |
 | cosmic shaper (`proseframe-cosmic/src/shaper.rs`) | the same mark for a `Rtl` run with no strong right-to-left character (`:321`, `:676`); every line set left-aligned (`:197`), since cosmic-text right-aligns a right-to-left line in its buffer and a run shaped with `wrap_width: f32::MAX` came back at x ≈ `f32::MAX`; cosmic-text does its own bidi and logical wrapping |
 | cosmic renderer | none: `SkiaSurface` paints each line where `BlockText::lines` places it, `line_left` included (`proseframe-cosmic/src/surface.rs`) |
-| egui shaper | names a line's glyphs a word at a time (`name_by_runs`, `egui/shaper.rs:811`). epaint shapes each run of one face in the direction harfrust guesses from its script (`epaint-0.36.2/src/text/text_layout.rs:1370`, `:1431`), so a Hebrew or Arabic word comes back in drawn order, joined, then zero-width echoes of its letters (`:383`, continuation glyphs that assume clusters ascend), and a letter's points or dots as glyphs of their own. Each word is matched from its last letter back, so rows break in reading order and each letter has its glyph's width. What it cannot do, with the line: a face that has both the right-to-left letters and the spaces between them makes the line one run, wrapped in drawn order, and it stays one row, wider than the column (`join_rows`, `:907`); a bracket from another face than its letters is drawn unmirrored, its run's direction guessed from the bracket alone; the bundled faces have no Hebrew or Arabic, so the host adds one |
+| egui shaper | names a line's glyphs a word at a time (`name_by_runs`, `egui/shaper.rs:811`). epaint shapes each run of one face in the direction harfrust guesses from its script (`epaint-0.36.2/src/text/text_layout.rs:1370`, `:1431`), so a Hebrew or Arabic word comes back in drawn order, joined, then zero-width echoes of its letters (`:383`, continuation glyphs that assume clusters ascend), and a letter's points or dots as glyphs of their own. Each word is matched from its last letter back, so rows break in reading order and each letter has its glyph's width. A line with right-to-left text is laid out in pieces (`pieces`): cut at each change of level, around the spaces inside right-to-left text and around each mirrored character, so a face that has both the letters and the spaces still wraps a word at a time, and a bracket is drawn as the one that faces the other way, whichever face it comes from. What it cannot do: the bundled faces have no Hebrew or Arabic, so the host adds one |
 | egui front end | none: the toolkit seam adds `line_left` (`view/seam/toolkit.rs:228`) |
 | Accessibility (GPUI and egui) | runs cut at each change of direction and report it (`view/a11y.rs:1021`, `accesskit_runs.rs:18`) |
 | A third-party front end's accessibility | sets `TextRunNode::right_to_left` as the run's direction; its positions already count from a right-to-left run's right edge |
@@ -228,8 +228,9 @@ cells, the mirror of a right-to-left paragraph, the substitution path, the shapi
 puts a right-to-left list item's indent and marker on the right.
 
 `tests/egui/right_to_left.rs`: AccessKit's text direction on each run; a long Hebrew line wraps in
-reading order with a space narrower than every letter; a word measures the same after pointed
-Hebrew, dotted Arabic or a bracket as alone, with the fixture faces installed.
+reading order with a space narrower than every letter; the same with a face that
+has the spaces too; a word measures the same after pointed Hebrew, dotted Arabic or a bracket as
+alone, and a bracket between right-to-left words faces them, with the fixture faces installed.
 `tests/egui/contracts.rs`: an `Rtl` run's glyphs name their own characters.
 
 `tests/engine/html.rs`: `dir` (any case) and `direction` read on the block and around it, not on

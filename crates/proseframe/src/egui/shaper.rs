@@ -1,11 +1,13 @@
 //! [`EguiShaper`]: `crate::extension::shaper::Shaper` over egui's own text
 //! layout.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
+use crate::model::TextDirection;
 use crate::view::Rect;
 use crate::view::bullet::{BulletShape, DISC, DrawnBullet};
 use crate::view::fonts::{FontDescriptor, FontWeight};
@@ -20,6 +22,7 @@ use crate::view::typography::Typography;
 use egui::epaint::text::{Galley, LayoutJob, LayoutSection, PlacedRow, TextWrapping};
 use egui::text::ByteIndex;
 use egui::{Align, Color32, FontFamily, Stroke, TextFormat};
+use unicode_bidi::{BidiInfo, Level};
 
 use crate::egui::fonts;
 
@@ -333,6 +336,7 @@ impl Shaper for EguiShaper {
             ));
         }
 
+        let rtl = request.direction.is_rtl_for(request.text);
         let mut out = ShapedLines::default();
         for line in hard_lines(request.text) {
             let text = line.text;
@@ -403,11 +407,13 @@ impl Shaper for EguiShaper {
                 });
                 faces.push((0, self.face_of(&plain, request.bold, request.mono)));
             }
-            let galley = self.layout(text.to_string(), sections, request.wrap_width);
+            let (drawn, cuts) = pieces(text, rtl);
+            let sections = cut_sections(sections, &cuts);
+            let galley = self.layout(drawn.to_string(), sections, request.wrap_width);
             let first_row = out.row;
             let (shaped, line_metrics) = build_line(
                 galley,
-                (text, request.direction == crate::model::TextDirection::Rtl),
+                (&drawn, rtl),
                 request.font_size,
                 faces,
                 line.start_byte,
@@ -501,6 +507,76 @@ impl Shaper for EguiShaper {
             .rect
             .width()
     }
+}
+
+fn pieces(text: &str, rtl: bool) -> (Cow<'_, str>, Vec<usize>) {
+    if !text.chars().any(is_right_to_left) {
+        return (Cow::Borrowed(text), Vec::new());
+    }
+    let base = if rtl { Level::rtl() } else { Level::ltr() };
+    let levels = BidiInfo::new(text, Some(base)).levels;
+    let mut drawn = String::with_capacity(text.len());
+    let mut cuts = Vec::new();
+    let mut before = None;
+    for (at, c) in text.char_indices() {
+        let level = levels[at];
+        let mirrored = level.is_rtl().then(|| mirror_of(c)).flatten();
+        let piece = (level, c.is_whitespace(), mirrored);
+        if before.is_some_and(|before| before != piece || mirrored.is_some()) {
+            cuts.push(at);
+        }
+        before = Some(piece);
+        drawn.push(mirrored.unwrap_or(c));
+    }
+    (Cow::Owned(drawn), cuts)
+}
+
+fn mirror_of(c: char) -> Option<char> {
+    const PAIRS: [(char, char); 18] = [
+        ('(', ')'),
+        ('[', ']'),
+        ('{', '}'),
+        ('<', '>'),
+        ('\u{ab}', '\u{bb}'),
+        ('\u{2039}', '\u{203a}'),
+        ('\u{2264}', '\u{2265}'),
+        ('\u{226a}', '\u{226b}'),
+        ('\u{2308}', '\u{2309}'),
+        ('\u{230a}', '\u{230b}'),
+        ('\u{27e8}', '\u{27e9}'),
+        ('\u{27ea}', '\u{27eb}'),
+        ('\u{3008}', '\u{3009}'),
+        ('\u{300a}', '\u{300b}'),
+        ('\u{300c}', '\u{300d}'),
+        ('\u{300e}', '\u{300f}'),
+        ('\u{3010}', '\u{3011}'),
+        ('\u{3014}', '\u{3015}'),
+    ];
+    PAIRS.iter().find_map(|&(open, close)| match c {
+        _ if c == open => Some(close),
+        _ if c == close => Some(open),
+        _ => None,
+    })
+}
+
+fn cut_sections(sections: Vec<LayoutSection>, cuts: &[usize]) -> Vec<LayoutSection> {
+    if cuts.is_empty() {
+        return sections;
+    }
+    let mut out = Vec::with_capacity(sections.len() + cuts.len());
+    for section in sections {
+        let Range { start, end } = section.byte_range;
+        let inside = cuts.iter().filter(|&&cut| start.0 < cut && cut < end.0);
+        let mut from = start;
+        for to in inside.map(|&cut| ByteIndex(cut)).chain([end]) {
+            out.push(LayoutSection {
+                byte_range: from..to,
+                ..section.clone()
+            });
+            from = to;
+        }
+    }
+    out
 }
 
 fn metrics_of(galley: &Galley) -> Option<(f32, f32)> {

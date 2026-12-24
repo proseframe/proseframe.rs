@@ -2,6 +2,9 @@ use crate::egui::common;
 use crate::egui::view_common::right_to_left;
 use crate::support::paragraphs;
 
+use egui::epaint::text::FontPriority;
+use proseframe::egui::shaper::{EguiLine, EguiShaper};
+
 use common::Driver;
 
 use right_to_left::{HEBREW, MIXED, long_hebrew};
@@ -53,10 +56,16 @@ fn the_widget_takes_right_to_left_text_with_accessibility_on() {
 
 #[test]
 fn a_long_hebrew_line_wraps_in_order_with_each_letter_its_own_width() {
+    let faces = [FontPriority::Lowest, FontPriority::Highest].map(with_hebrew_and_arabic_faces);
+    for shaper in [common::shaper(), shaper_of(&faces[0]), shaper_of(&faces[1])] {
+        long_hebrew_wraps(&shaper);
+    }
+}
+
+fn long_hebrew_wraps(shaper: &EguiShaper) {
     use proseframe::adapter::front_end::shaper::ShapeRequest;
     use proseframe::extension::shaper::{Shaper, StyledRun};
 
-    let shaper = common::shaper();
     let text = long_hebrew(12);
     let runs = [StyledRun::plain(text.len())];
     let wrap_width = 120.0;
@@ -110,12 +119,16 @@ fn a_long_hebrew_line_wraps_in_order_with_each_letter_its_own_width() {
     }
 }
 
-fn with_hebrew_and_arabic_faces() -> egui::Context {
-    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+fn shaper_of(ctx: &egui::Context) -> EguiShaper {
+    EguiShaper::new(ctx.clone(), common::typography())
+}
+
+fn with_hebrew_and_arabic_faces(priority: FontPriority) -> egui::Context {
+    use egui::epaint::text::{FontInsert, InsertFontFamily};
     let ctx = common::context();
     let fonts = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("../../fixtures/fonts");
-    for file in ["NotoSerifHebrew-Regular.ttf", "NotoNaskhArabic-Regular.ttf"] {
+    for file in ["NotoNaskhArabic-Regular.ttf", "NotoSerifHebrew-Regular.ttf"] {
         let bytes = std::fs::read(fonts.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         ctx.add_font(FontInsert::new(
             file,
@@ -124,7 +137,7 @@ fn with_hebrew_and_arabic_faces() -> egui::Context {
                 .iter()
                 .map(|(family, _)| InsertFontFamily {
                     family: egui::FontFamily::Name((*family).into()),
-                    priority: FontPriority::Lowest,
+                    priority: priority.clone(),
                 })
                 .collect(),
         ));
@@ -162,8 +175,8 @@ fn advances(shaper: &dyn proseframe::extension::shaper::Shaper, text: &str) -> V
 
 #[test]
 fn a_word_measures_the_same_after_pointed_or_dotted_letters_as_alone() {
-    let ctx = with_hebrew_and_arabic_faces();
-    let shaper = proseframe::egui::shaper::EguiShaper::new(ctx.clone(), common::typography());
+    let ctx = with_hebrew_and_arabic_faces(FontPriority::Lowest);
+    let shaper = shaper_of(&ctx);
     for (before, word) in [
         (
             "\u{5e9}\u{5b8}\u{5c1}\u{5dc}\u{5d5}\u{5b9}\u{5dd} ",
@@ -192,4 +205,71 @@ fn a_word_measures_the_same_after_pointed_or_dotted_letters_as_alone() {
     }
     let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
     output.textures_delta.clear();
+}
+
+fn drawn(shaper: &EguiShaper, text: &str) -> Vec<(char, char)> {
+    use proseframe::adapter::front_end::shaper::{GlyphIndex, ShapeRequest, ShapedLineData};
+    use proseframe::extension::shaper::{Shaper, StyledRun};
+
+    let runs = [StyledRun::plain(text.len())];
+    let shaped = shaper.shape(&ShapeRequest {
+        text,
+        runs: &runs,
+        font_size: 18.0,
+        line_height: 31.5,
+        bold: false,
+        mono: false,
+        ink: proseframe::view::theme::Color::rgb(0x11_11_11),
+        marks: proseframe::view::theme::MarkColors::default(),
+        wrap_width: f32::MAX,
+        scale: common::PIXELS_PER_POINT,
+        direction: proseframe::model::TextDirection::Auto,
+        no_break: &[],
+    });
+    let line = shaped.paint[0]
+        .line
+        .downcast::<EguiLine>()
+        .expect("egui's own line");
+    line.galley.rows[0]
+        .row
+        .glyphs
+        .iter()
+        .enumerate()
+        .filter_map(|(glyph, drawn)| {
+            let at = line.glyph(GlyphIndex { run: 0, glyph })?.byte_index;
+            Some((text.get(at..)?.chars().next()?, drawn.chr))
+        })
+        .collect()
+}
+
+#[test]
+fn a_bracket_between_right_to_left_words_is_drawn_facing_them() {
+    for ctx in [FontPriority::Lowest, FontPriority::Highest].map(with_hebrew_and_arabic_faces) {
+        let shaper = shaper_of(&ctx);
+        for (text, turned) in [
+            (
+                "\u{5e9}\u{5dc}\u{5d5}\u{5dd} (\u{5e2}\u{5d5}\u{5dc}\u{5dd}) \u{5d8}\u{5d5}\u{5d1}",
+                true,
+            ),
+            (
+                "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{ab}\u{5e2}\u{5d5}\u{5dc}\u{5dd}\u{bb} \u{5d8}\u{5d5}\u{5d1}",
+                true,
+            ),
+            ("one (two) \u{5e9}\u{5dc}\u{5d5}\u{5dd}", false),
+        ] {
+            let pairs = drawn(&shaper, text);
+            assert_eq!(pairs.len(), text.chars().count(), "{text:?}: {pairs:?}");
+            for (written, drawn) in pairs {
+                let faces_back = match written {
+                    '(' => ')',
+                    ')' => '(',
+                    '\u{ab}' => '\u{bb}',
+                    '\u{bb}' => '\u{ab}',
+                    other => other,
+                };
+                let expected = if turned { faces_back } else { written };
+                assert_eq!(drawn, expected, "{text:?}");
+            }
+        }
+    }
 }
