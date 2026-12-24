@@ -173,6 +173,16 @@ fn enter_splits_the_block_and_an_empty_item_or_quoted_paragraph_steps_out() {
             r#"doc(blockquote(p("ab")), p("<a>"))"#,
         ),
         (
+            r#"doc(blockquote(p("ab"), p("<a>"), p("cd")))"#,
+            "enter",
+            r#"doc(blockquote(p("ab")), p("<a>"), blockquote(p("cd")))"#,
+        ),
+        (
+            r#"doc(ul(li(p("xy"), blockquote(p("ab"), p("<a>"), p("cd")))))"#,
+            "enter",
+            r#"doc(ul(li(p("xy"), blockquote(p("ab")), p("<a>"), blockquote(p("cd")))))"#,
+        ),
+        (
             r#"doc(pre("ab<a>"))"#,
             "enter enter enter",
             r#"doc(pre("ab"), p("<a>"))"#,

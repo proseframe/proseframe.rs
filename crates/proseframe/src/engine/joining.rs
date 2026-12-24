@@ -550,17 +550,17 @@ impl Editor {
         if parent.isolating() {
             return Ok(None);
         }
-        if block.index + 1 < parent.end && block.index > parent.start {
-            if let Some(entry) = tree.container_entry(parent)
-                && let Some((name, _)) = self.doc.schema().container_instance(entry)
-            {
-                let fresh = crate::model::ContainerId::new(name).entry();
-                let entry = entry.to_owned();
-                self.grouped(|ed| {
-                    ed.doc
-                        .rename_container_run(block.index..parent.end, &entry, &fresh, true)
-                })?;
-            }
+        if block.index + 1 < parent.end
+            && block.index > parent.start
+            && let Some(entry) = tree.container_entry(parent)
+            && let Some((name, _)) = self.doc.schema().container_instance(entry)
+        {
+            let fresh = crate::model::ContainerId::new(name).entry();
+            let entry = entry.to_owned();
+            self.grouped(|ed| {
+                ed.doc
+                    .rename_container_run(block.index..parent.end, &entry, &fresh, true)
+            })?;
             return Ok(Some(CommandStep::done()));
         }
         let range = NodeRange::leaf(ancestors);
