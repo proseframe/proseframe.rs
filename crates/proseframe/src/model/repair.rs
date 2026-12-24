@@ -289,24 +289,28 @@ impl Document {
             self.checked = Some(self.change_mark());
             return;
         }
+        let wrote = self.write_aside(|d| {
+            d.write_structure_repair()?;
+            d.remove_marks(&bodyless)
+        });
+        self.checked = wrote.then(|| self.change_mark());
+    }
+
+    pub(crate) fn write_aside(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> bool {
         let journal = std::mem::take(&mut self.journal);
         let maps = std::mem::take(&mut self.step_maps);
         let new_markers = std::mem::take(&mut self.new_markers);
         self.begin_edit();
-        if self
-            .write_structure_repair()
-            .and_then(|()| self.remove_marks(&bodyless))
-            .is_ok()
-        {
+        let wrote = write(self).is_ok();
+        if wrote {
             self.commit_edit();
-            self.checked = Some(self.change_mark());
         } else {
             self.abandon_transaction();
-            self.checked = None;
         }
         self.journal = journal;
         self.step_maps = maps;
         self.new_markers = new_markers;
+        wrote
     }
 
     pub(crate) fn repair_structure(&mut self) -> Result<()> {

@@ -7,6 +7,7 @@ use crate::engine::command::{Command, CommandArgs, CommandStep, Direction, MoveU
 use crate::engine::config::Rejection;
 use crate::engine::editor::Editor;
 use crate::engine::selection::Selection;
+use crate::model::letter_lists::LetterList;
 use crate::model::{
     AttrKind, AttrSpec, AttrValue, Document, Expansion, Mark, MarkSpec, Range, Result, Schema,
     SchemaError,
@@ -37,10 +38,12 @@ const FORMAT_MARK_KEY: &str = "format";
 const FORMAT_ON_KEY: &str = "on";
 const DELETED_KEY: &str = "deleted";
 const INSERTED_KEY: &str = "inserted";
+const EVERY_KEY: &str = "everyLetter";
+const OBJECT_PREFIX: &str = "suggestion.";
 
 /// The side object holding what suggestion `id` says about itself.
 pub fn object_name(id: &str) -> String {
-    format!("suggestion.{id}")
+    format!("{OBJECT_PREFIX}{id}")
 }
 
 /// Declare the three marks on `schema`. None of them grows over text
@@ -51,13 +54,23 @@ pub fn object_name(id: &str) -> String {
 /// The schema's error when a mark of one of these names is already there.
 pub fn add_marks(schema: &mut Schema) -> std::result::Result<(), SchemaError> {
     for name in [INSERTION, DELETION, FORMAT_CHANGE] {
-        schema.add_mark(
-            MarkSpec::with_attr(name, AttrSpec::new(ID_ATTR, AttrKind::Str))
-                .expansion(Expansion::None)
-                .inclusive(false),
-        )?;
+        schema.add_mark(mark_spec(name))?;
     }
     Ok(())
+}
+
+pub(crate) fn mark_spec(name: &str) -> MarkSpec {
+    let mut spec = MarkSpec::with_attr(name, AttrSpec::new(ID_ATTR, AttrKind::Str))
+        .expansion(Expansion::None)
+        .inclusive(false);
+    let list = PartKind::of_mark(name).and_then(record_key);
+    spec.letters_in = list.map(|list| LetterList {
+        id_attr: ID_ATTR,
+        object_prefix: OBJECT_PREFIX,
+        list,
+        names_every_letter: EVERY_KEY,
+    });
+    spec
 }
 
 /// What kind of change one part of a suggestion is.
@@ -274,6 +287,13 @@ pub fn record(doc: &mut Document, id: &str, author: &str, time: i64) -> Result<(
     doc.object_put(&[&name, TIME_KEY], AttrValue::Int(time))?;
     doc.object_put_list(&[&name, DELETED_KEY])?;
     doc.object_put_list(&[&name, INSERTED_KEY])?;
+    let kept = |mark| {
+        let spec = doc.schema().mark(mark);
+        spec.is_some_and(|spec| spec.letters_in.is_some())
+    };
+    if kept(DELETION) && kept(INSERTION) {
+        doc.object_put(&[&name, EVERY_KEY], true)?;
+    }
     Ok(())
 }
 
@@ -378,8 +398,9 @@ fn own_insertions(doc: &Document, range: Range, author: &str) -> HashSet<usize> 
             let list = lists
                 .entry(id.clone())
                 .or_insert_with(|| listed(doc, &id, PartKind::Insertion));
+            let every = names_every_letter(doc, &id);
             let own = match list {
-                Some(list) => its_own_in_part(doc, Range::new(start, end), list),
+                Some(list) => its_own_in_part(doc, Range::new(start, end), list, every),
                 None => vec![Range::new(start, end)],
             };
             out.extend(
@@ -496,14 +517,26 @@ fn its_own_ranges_last_first(doc: &Document, id: &str, kind: PartKind) -> Vec<Ra
     let Some(listed) = listed(doc, id, kind) else {
         return ranges;
     };
+    let every = names_every_letter(doc, id);
     let mut out = Vec::new();
     for part in ranges {
-        out.extend(its_own_in_part(doc, part, &listed).into_iter().rev());
+        out.extend(its_own_in_part(doc, part, &listed, every).into_iter().rev());
     }
     out
 }
 
-fn its_own_in_part(doc: &Document, part: Range, listed: &HashSet<String>) -> Vec<Range> {
+fn names_every_letter(doc: &Document, id: &str) -> bool {
+    doc.object_get(&[&object_name(id), EVERY_KEY])
+        .and_then(|every| every.as_bool())
+        .unwrap_or(false)
+}
+
+fn its_own_in_part(
+    doc: &Document,
+    part: Range,
+    listed: &HashSet<String>,
+    every: bool,
+) -> Vec<Range> {
     let on_list: Vec<bool> = (part.start..part.end)
         .map(|pos| element_id(doc, pos).is_some_and(|e| listed.contains(e.as_str())))
         .collect();
@@ -511,11 +544,11 @@ fn its_own_in_part(doc: &Document, part: Range, listed: &HashSet<String>) -> Vec
         on_list.iter().position(|&l| l),
         on_list.iter().rposition(|&l| l),
     ) else {
-        return vec![part];
+        return if every { Vec::new() } else { vec![part] };
     };
     let mut pieces: Vec<Range> = Vec::new();
     for (i, &l) in on_list.iter().enumerate() {
-        if !(l || i < first || i > last) {
+        if !(l || !every && (i < first || i > last)) {
             continue;
         }
         let pos = part.start + i;

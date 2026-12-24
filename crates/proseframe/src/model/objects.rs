@@ -526,7 +526,7 @@ impl Document {
         Ok((owner, key.to_owned()))
     }
 
-    fn list_id(&self, path: &[&str]) -> Result<ObjectId> {
+    pub(crate) fn list_id(&self, path: &[&str]) -> Result<ObjectId> {
         let id = self
             .object_path_id(path)
             .ok_or_else(|| no_such_path(path, "nothing there"))?;

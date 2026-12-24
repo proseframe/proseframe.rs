@@ -33,7 +33,7 @@ use crate::engine::suggest as engine;
 use crate::engine::{
     Command, CommandArgs, CommandSpec, Effect, Granularity, Rejection, Selection, Writes,
 };
-use crate::model::{AttrKind, AttrSpec, AttrValue, Expansion, MarkSpec};
+use crate::model::AttrValue;
 use crate::view::look::{Ink, Inked, Look};
 use crate::view::theme::{Color, Theme};
 
@@ -121,9 +121,7 @@ impl From<SuggestionsFeature> for Feature {
     fn from(built: SuggestionsFeature) -> Feature {
         let mut feature = Feature::new(FEATURE);
         for (kind, make) in &built.kinds {
-            let spec = MarkSpec::with_attr(kind.clone(), AttrSpec::new(ID_ATTR, AttrKind::Str))
-                .expansion(Expansion::None)
-                .inclusive(false);
+            let spec = engine::mark_spec(kind);
             let look = make(author_ink(built.author_ink.clone())).when(recorded);
             feature = feature.mark(spec, look);
         }
@@ -222,7 +220,15 @@ pub fn reject(id: Option<&str>) -> Command {
     engine::reject_command(id)
 }
 
-const OWN_KEYS: [&str; 6] = ["author", "time", "format", "on", "deleted", "inserted"];
+const OWN_KEYS: [&str; 7] = [
+    "author",
+    "time",
+    "format",
+    "on",
+    "deleted",
+    "inserted",
+    "everyLetter",
+];
 
 /// Write the application's own field `key` on suggestion `id`, inside
 /// `edit`: it syncs, merges and undoes with the suggestion, and goes when

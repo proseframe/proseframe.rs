@@ -194,22 +194,23 @@ fn deleting_ones_own_insertion_marks_a_teammates_letters_inside_it_deleted() {
         return;
     }
     let (ed, mut ben) = ab_inserted_with_x_typed_inside();
+    assert_eq!(marked(&ben), "+[a]X+[b]cd", "as soon as it is typed");
     take_in(&ed, &mut ben);
-    assert_eq!(shown(&ed), "+[aXb]cd");
+    assert_eq!(shown(&ed), "+[a]X+[b]cd");
     select(&ed, 1, 4);
     run(&ed, Command::DeleteBackward(Granularity::Grapheme));
-    assert_eq!(shown(&ed), "±[X]cd");
+    assert_eq!(shown(&ed), "-[X]cd");
     give(&ed, &mut ben);
-    assert_eq!(marked(&ben), "±[X]cd");
+    assert_eq!(marked(&ben), "-[X]cd");
 
     let (ed, mut ben) = ab_inserted_with_x_typed_inside();
     give(&ed, &mut ben);
     let other = suggesting(ben, "ann");
     select(&other, 1, 4);
     run(&other, Command::DeleteBackward(Granularity::Grapheme));
-    assert_eq!(shown(&other), "±[X]cd");
+    assert_eq!(shown(&other), "-[X]cd");
     on(&other, |o| take_in(&ed, o.document_mut()));
-    assert_eq!(shown(&ed), "±[X]cd");
+    assert_eq!(shown(&ed), "-[X]cd");
 }
 
 #[test]
@@ -419,6 +420,106 @@ fn undoing_an_accept_with_a_teammates_words_inside_restores_it_and_accepts_again
     assert_eq!(shown(&ed), before);
     run(&ed, accept_command(Some(&id)));
     assert_eq!(shown(&ed), "ZZ world");
+}
+
+#[test]
+fn a_teammates_words_inside_a_suggestion_are_theirs_from_the_moment_they_meet() {
+    if !testing::skip_unless_merge() {
+        return;
+    }
+    type Typed = fn(&mut Document);
+    let inside: Typed = |ben| ben.insert(3, "ZZ").unwrap();
+    let beside_a_letter_then_deleted: Typed = |ben| {
+        ben.insert(2, "ZZ").unwrap();
+        ben.delete(1..2).unwrap();
+    };
+    for (deleting, typed, met, removed) in [
+        (true, inside, "-[he]ZZ-[llo] world", "ZZ world"),
+        (false, inside, "+[he]ZZ+[llo] world", "ZZ world"),
+        (
+            true,
+            beside_a_letter_then_deleted,
+            "ZZ-[ello] world",
+            "ZZ world",
+        ),
+        (
+            false,
+            beside_a_letter_then_deleted,
+            "ZZ+[ello] world",
+            "ZZ world",
+        ),
+    ] {
+        for ed_first in [true, false] {
+            let what = format!("{met}, the suggestion's replica first {ed_first}");
+            let ed = editor(&[if deleting { "hello world" } else { " world" }], "ann");
+            let mut ben = deleting.then(|| fork(&ed));
+            if deleting {
+                select(&ed, 1, 6);
+                run(&ed, Command::DeleteBackward(Granularity::Grapheme));
+            } else {
+                caret(&ed, 1);
+                run(&ed, Command::InsertText("hello".into()));
+            }
+            let mut ben = ben.take().unwrap_or_else(|| fork(&ed));
+            typed(&mut ben);
+            if ed_first {
+                take_in(&ed, &mut ben);
+                give(&ed, &mut ben);
+            } else {
+                give(&ed, &mut ben);
+                take_in(&ed, &mut ben);
+            }
+            assert_eq!(shown(&ed), met, "{what}");
+            assert_eq!(marked(&ben), met, "{what}");
+            let decide = if deleting {
+                accept_command
+            } else {
+                reject_command
+            };
+            run(&ed, decide(None));
+            assert_eq!(shown(&ed), removed, "{what}");
+            run(&ed, Command::Undo);
+            assert_eq!(shown(&ed), met, "{what}: undone");
+            let mut later = on(&ed, |e| {
+                testing::reload_with_schema(e.document_mut(), schema())
+            });
+            let decided = if deleting {
+                suggest::accept_all(&mut later)
+            } else {
+                suggest::reject_all(&mut later)
+            };
+            assert_eq!(decided.unwrap(), 1, "{what}");
+            assert_eq!(marked(&later), removed, "{what}: undone and loaded");
+            give(&ed, &mut ben);
+            assert_eq!(marked(&ben), met, "{what}: the undo, on the other replica");
+        }
+    }
+}
+
+#[test]
+fn a_letter_undo_wrote_again_inside_a_suggestion_is_decided_with_it_after_a_load() {
+    for redo in [false, true] {
+        let ed = editor(&["hello world"], "ann");
+        select(&ed, 1, 6);
+        run(&ed, Command::DeleteBackward(Granularity::Grapheme));
+        on(&ed, |e| {
+            let doc = e.document_mut();
+            doc.close_history();
+            doc.delete(3..4).unwrap();
+        });
+        assert_eq!(shown(&ed), "-[helo] world");
+        run(&ed, Command::Undo);
+        if redo {
+            run(&ed, Command::Redo);
+            run(&ed, Command::Undo);
+        }
+        assert_eq!(shown(&ed), "-[hello] world");
+        let mut later = on(&ed, |e| {
+            testing::reload_with_schema(e.document_mut(), schema())
+        });
+        assert_eq!(suggest::accept_all(&mut later).unwrap(), 1);
+        assert_eq!(marked(&later), " world", "redone {redo}");
+    }
 }
 
 fn hello_inserted_with_zz_typed_inside() -> (Doc, Document) {

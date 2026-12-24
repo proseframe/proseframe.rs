@@ -12,6 +12,7 @@ use crate::model::blocks::Block;
 use crate::model::cursor::{KeptSelection, LiveAnchors, SelectionBookmark};
 use crate::model::document::{Document, Typed};
 use crate::model::error::{ModelError, Result};
+use crate::model::letter_lists::arrived;
 use crate::model::marks::Expansion;
 use crate::model::patches::CacheOp;
 use crate::model::range::Range;
@@ -656,7 +657,11 @@ impl Document {
         if self.undo.group.is_none() {
             self.undo.replacing = None;
         }
-        let out = match out.and_then(|v| self.keep_saved_ranges_current().map(|()| v)) {
+        let out = match out.and_then(|v| {
+            self.keep_saved_ranges_current()?;
+            self.list_letters_written_again()?;
+            Ok(v)
+        }) {
             Ok(v) => v,
             Err(e) => {
                 self.abandon_transaction();
@@ -1364,6 +1369,7 @@ impl Document {
                 }
             })
             .and_then(|()| self.keep_saved_ranges_current())
+            .and_then(|()| self.list_letters_written_again())
         {
             self.abandon_transaction();
             return Err(e);
@@ -1510,13 +1516,21 @@ impl Document {
         self.store.element_at(pos).map(|(_, id)| id)
     }
 
-    fn live_position(&self, target: &ElementId) -> Result<Option<usize>> {
+    pub(crate) fn live_position(&self, target: &ElementId) -> Result<Option<usize>> {
         let pos = self.store.position(&Cursor::after(target))?;
         let live = self
             .store
             .element_at(pos)
             .is_some_and(|(_, at)| at == *target);
         Ok(live.then_some(pos))
+    }
+
+    pub(crate) fn places_written_again(&self) -> Vec<usize> {
+        self.undo
+            .written_again()
+            .map(|id| self.aliased(&ElementId::from(id)))
+            .filter_map(|id| self.live_position(&id).ok().flatten())
+            .collect()
     }
 
     fn live_positions(&self, ids: &[ElementId]) -> Result<Vec<usize>> {
@@ -3505,45 +3519,12 @@ impl Document {
     }
 
     fn note_letters_arrived_marked(&mut self, patches: &[Patch], at: u64) {
-        let marked_names = |marks: &crate::store::MarkSet| -> Vec<String> {
-            marks
-                .iter()
-                .filter(|(name, value)| !value.is_null() && self.is_instance_mark_name(name))
-                .map(|(name, _)| name.clone())
-                .collect()
-        };
-        let carries = |patch: &Patch| {
-            patch.obj == self.content
-                && matches!(&patch.action, PatchAction::SpliceText { marks, .. } if !marked_names(marks).is_empty())
-        };
-        let Some(first) = patches.iter().position(carries) else {
-            return;
-        };
-        let mut arrived: Vec<(usize, String)> = Vec::new();
-        let shift = |arrived: &mut Vec<(usize, String)>, from: usize, by: usize| {
-            for (at, _) in arrived.iter_mut().filter(|(at, _)| *at >= from) {
-                *at += by;
-            }
-        };
-        for patch in patches[first..].iter().filter(|p| p.obj == self.content) {
-            match &patch.action {
-                PatchAction::SpliceText { index, text, marks } => {
-                    let n = text.chars().count();
-                    shift(&mut arrived, *index, n);
-                    for name in marked_names(marks) {
-                        arrived.extend((*index..*index + n).map(|at| (at, name.clone())));
-                    }
-                }
-                PatchAction::Insert { index, values } => shift(&mut arrived, *index, values.len()),
-                PatchAction::DeleteSeq { index, len } => {
-                    arrived.retain(|(at, _)| !(*index..*index + *len).contains(at));
-                    for (at, _) in arrived.iter_mut().filter(|(at, _)| *at >= *index + *len) {
-                        *at -= *len;
-                    }
-                }
-                _ => {}
-            }
-        }
+        let arrived = arrived(
+            patches,
+            |patch| patch.obj == self.content,
+            |name| self.is_instance_mark_name(name),
+            false,
+        );
         for (pos, name) in arrived {
             if let Some(id) = self.element_at(pos) {
                 self.undo

@@ -11,6 +11,7 @@ use crate::store::Scalar;
 use crate::model::content::ContentMatch;
 use crate::model::content::{self, ContentExpr, ContentTypes};
 use crate::model::instances::{InstanceId, InstanceKind, TokenRole};
+use crate::model::letter_lists::LetterList;
 use crate::model::marks::Expansion;
 
 macro_rules! setters {
@@ -575,6 +576,7 @@ pub struct MarkSpec {
     /// an inline container's content expression may name in its place
     /// ([`crate::model::content`]). Only an atom family may have any.
     pub groups: Vec<String>,
+    pub(crate) letters_in: Option<LetterList>,
 }
 
 impl MarkSpec {
@@ -594,6 +596,7 @@ impl MarkSpec {
             atomic: false,
             inline_container: false,
             groups: Vec::new(),
+            letters_in: None,
         }
     }
 

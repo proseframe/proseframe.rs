@@ -209,6 +209,7 @@ pub struct Document {
     pub(crate) inserted: bool,
     pub(crate) typed: Vec<Typed>,
     pub(crate) merged_marks: BTreeSet<String>,
+    pub(crate) listed_letters_arrived: Vec<(ElementId, String)>,
     pub(crate) checked: Option<ChangeMark>,
     pub(crate) repaired: Option<(ChangeMark, usize)>,
     merged_version: Option<Version>,
@@ -400,6 +401,7 @@ impl Document {
             inserted: false,
             typed: Vec::new(),
             merged_marks: BTreeSet::new(),
+            listed_letters_arrived: Vec::new(),
             checked: None,
             repaired: None,
             merged_version: None,
@@ -484,6 +486,7 @@ impl Document {
                 inserted: false,
                 typed: Vec::new(),
                 merged_marks: BTreeSet::new(),
+                listed_letters_arrived: Vec::new(),
                 checked: None,
                 repaired: None,
                 merged_version: self.merged_version.clone(),
@@ -681,6 +684,7 @@ impl Document {
         merged?;
         self.undo.merges += 1;
         self.separate_restored_copies();
+        self.take_marks_off_letters_not_listed();
         self.repair_merged_structure(self.scope_to_check(), true);
         Ok(())
     }
@@ -747,6 +751,7 @@ impl Document {
                 let cleared = cleared.map_or_else(Vec::new, |store| store.marks_cleared());
                 self.note_merged_writes(&patches, cleared);
                 self.note_merged_marks(&patches);
+                self.note_listed_letters_arrived(&patches);
             }
             if let Some(snapshot) = self.snapshot.take() {
                 self.cache = snapshot;
@@ -1164,7 +1169,10 @@ impl Document {
             }
             self.check_text_allowed(pos.saturating_sub(1))?;
             self.check_text_edit(Range::new(pos, pos), s)?;
-            self.record(|d| d.p_insert_text(pos, s))
+            self.record(|d| {
+                d.p_insert_text(pos, s)?;
+                d.take_typed_letters_off_lists(pos, n)
+            })
         }
     }
 
@@ -1201,7 +1209,8 @@ impl Document {
                 };
                 d.p_delete(range.start, range.len())?;
                 d.expect_replacement(range.start, gone);
-                d.p_insert_text(range.start, s)
+                d.p_insert_text(range.start, s)?;
+                d.take_typed_letters_off_lists(range.start, s.chars().count())
             })
         }
     }
