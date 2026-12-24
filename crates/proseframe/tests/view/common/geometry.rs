@@ -107,7 +107,7 @@ pub fn caret_round_trip(
     let caret = layout.bounds_for_caret(doc, pos, affinity, shaper);
     let block = layout.caret_row(doc, pos, affinity, shaper).block;
     let place = layout.block_place(block);
-    if caret.x > place.x + place.width + SLACK {
+    if caret.x < place.x - SLACK || caret.x > place.x + place.width + SLACK {
         return Ok(caret);
     }
     let (hit, hit_affinity) = layout.hit_test(doc, caret.x, caret.y + caret.height / 2.0, shaper);

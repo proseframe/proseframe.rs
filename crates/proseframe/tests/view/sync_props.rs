@@ -756,14 +756,76 @@ proptest! {
 }
 
 #[test]
-fn a_session_it_once_failed_on_keeps_the_layout_the_one_built_from_scratch() {
-    let steps = [
-        Step::Paste(0),
-        Step::Engine(command(4, 27997)),
-        Step::Paste(3),
-        Step::Key(20),
+fn sessions_it_once_failed_on_keep_the_layout_the_one_built_from_scratch() {
+    let table = Command::InsertTable {
+        rows: 2,
+        cols: 2,
+        header_row: false,
+    };
+    let wide = Step::Frame {
+        width: 2,
+        scroll: 0,
+    };
+    let narrow = Step::Frame {
+        width: 0,
+        scroll: 0,
+    };
+    let across = |from: (u16, u16), to: (u16, u16)| Step::Drag { from, to };
+    let click = Step::Click {
+        x: 65,
+        y: 578,
+        count: 1,
+        shift: false,
+    };
+    let compose = Step::Compose {
+        updates: vec![0],
+        peer: None,
+        finish: 0,
+    };
+    let ordered = Command::ToggleList(builtin::ORDERED_ITEM.into());
+    let sessions: [(Vec<Step>, bool); 4] = [
+        (
+            vec![
+                Step::Paste(0),
+                Step::Engine(command(4, 27997)),
+                Step::Paste(3),
+                Step::Key(20),
+            ],
+            false,
+        ),
+        (
+            vec![
+                wide,
+                Step::Engine(Op::Run(table)),
+                across((0, 0), (200, 0)),
+                Step::Type(5),
+                Step::Type(9),
+            ],
+            true,
+        ),
+        (
+            vec![
+                Step::Direct(2227, 0),
+                Step::Check,
+                click,
+                Step::Type(5),
+                compose,
+            ],
+            true,
+        ),
+        (
+            vec![
+                narrow,
+                across((65, 498), (0, 498)),
+                Step::Engine(Op::Run(ordered)),
+                Step::Type(5),
+            ],
+            true,
+        ),
     ];
-    if let Err(e) = run(&steps, false, 0) {
-        panic!("{e}");
-    }
+    let failed: Vec<String> = sessions
+        .iter()
+        .filter_map(|(steps, visual)| run(steps, *visual, 0).err())
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

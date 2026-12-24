@@ -107,9 +107,9 @@ impl Shaper for VisualOrderShaper {
                 reason = "a float cast saturates; nothing here is negative"
             )]
             let per_row = ((request.wrap_width / advance).floor() as usize).max(1);
-            let boundaries: Vec<usize> = order
-                .iter()
-                .copied()
+            let boundaries: Vec<usize> = line
+                .char_indices()
+                .map(|(byte, _)| byte)
                 .skip(per_row)
                 .step_by(per_row)
                 .collect();
