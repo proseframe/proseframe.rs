@@ -39,6 +39,12 @@ fn clocks_of(content: &ItemContent) -> Option<u32> {
     u32::try_from(clocks).ok()
 }
 
+const MOST_CLOCKS: u32 = 1 << 31;
+
+fn end_of(clock: u32, len: u32) -> Option<u32> {
+    clock.checked_add(len).filter(|end| *end < MOST_CLOCKS)
+}
+
 pub(super) struct Block {
     pub client: ClientID,
     pub start: u32,
@@ -131,7 +137,7 @@ fn blocks_and_deletes(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
                 len,
                 item,
             });
-            clock = clock.checked_add(len)?;
+            clock = end_of(clock, len)?;
         }
     }
     let deletes_at = bytes.len() - decoder.read_to_end().ok()?.len();
@@ -143,7 +149,7 @@ fn blocks_and_deletes(bytes: &[u8]) -> Option<(Vec<Block>, usize)> {
         for _ in 0..ranges {
             let clock: u32 = decoder.read_var().ok()?;
             let len: u32 = decoder.read_var().ok()?;
-            clock.checked_add(len)?;
+            end_of(clock, len)?;
         }
     }
     Some((out, deletes_at))

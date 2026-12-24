@@ -306,6 +306,10 @@ fn yrs_updates_a_fuzz_target_crashed_on_are_refused() {
             "0101010008010161017dffffffffffffffffffffff0100",
         ),
         (
+            "a clock near the most there can be",
+            "030000010400938100000307000001040093000104001a0001000100f9ffffffffe501000000a904000300",
+        ),
+        (
             "text that overlaps what fills a gap",
             "0201000b000101000b0021010000000143a28e06000300280104bbc2c2c20a726f6f740234006f",
         ),
@@ -353,7 +357,7 @@ fn damaged_changes_a_fuzz_target_crashed_on_leave_the_document_as_its_store_is()
 }
 
 #[test]
-fn a_document_saves_and_opens_again_whatever_damaged_change_it_was_sent() {
+fn a_document_sent_a_damaged_change_still_saves_and_opens_again() {
     let base = note();
     let mut peer = Document::open(
         Box::new(by(3, AutomergeStore::load(&base).unwrap())),
