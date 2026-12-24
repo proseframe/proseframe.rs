@@ -217,7 +217,13 @@ pub(crate) trait TextSource {
                 hsla(request.ink),
                 request.marks,
             );
-            self.place(&mut run, styled.position, piece, request.font_size);
+            let size = self
+                .typography()
+                .run_size(styled, request.font_size, request.mono);
+            if size != request.font_size {
+                run_fields().set_size(&mut run, px(size), px(0.0));
+            }
+            self.place(&mut run, styled.position, piece, size);
             match styled.small_caps {
                 Some(scale) => {
                     self.small_capitals(

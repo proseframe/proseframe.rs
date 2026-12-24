@@ -1,5 +1,5 @@
 //! **The GPUI front end asks the host's run fields for what upstream GPUI
-//! cannot do.** Letter and word spacing, the size and rise of a
+//! cannot do.** Letter and word spacing, the size of inline code, the size and rise of a
 //! superscript or subscript the face has no glyphs for, and capitals
 //! scaled down for small capitals all go through the host's
 //! `proseframe::gpui::runs::RunFields`; with none installed the text still
@@ -161,6 +161,41 @@ fn scripts_the_face_cannot_draw_take_their_size_and_rise_from_the_host() {
             rise: script.rise(t.body_size),
         };
         assert_eq!(sized, [want(2), want(1)], "{mark}");
+    }
+}
+
+#[test]
+fn inline_code_takes_its_size_from_the_host() {
+    let _one = installed(true);
+    let code = |code_size| {
+        let mut t = mono();
+        t.code_size = code_size;
+        t
+    };
+    let t = code(0.9);
+    let small = 0.9 * t.body_size;
+    let size = |len, size, rise| Asked::Size { len, size, rise };
+    let raised = size(2, t.superscript.size(small), t.superscript.rise(small));
+    for (t, marks, want) in [
+        (code(1.0), vec![(1..3, builtin::CODE)], vec![]),
+        (
+            t.clone(),
+            vec![(1..3, builtin::CODE)],
+            vec![size(2, small, 0.0)],
+        ),
+        (
+            t.clone(),
+            vec![(1..3, builtin::CODE), (1..3, builtin::SUPERSCRIPT)],
+            vec![size(2, small, 0.0), raised],
+        ),
+    ] {
+        ASKED.lock().unwrap().clear();
+        carets(&document("x12 y3", &marks), &t);
+        let sized: Vec<Asked> = asked()
+            .into_iter()
+            .filter(|a| matches!(a, Asked::Size { .. }))
+            .collect();
+        assert_eq!(sized, want, "{marks:?} at {}", t.code_size);
     }
 }
 

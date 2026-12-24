@@ -49,6 +49,8 @@ The egui adapter sets text in Noto Serif, with four font styles embedded in the 
 
 A `Typography` has the body size and line height, a size and line height for each of the six heading levels, the gap after a block, the list indent, the quote inset, the column padding and measure, and the code, table, caret and decoration styles. Pass one to `with_typography` at creation, or to `set_typography` later, which lays every block out again.
 
+`code_size` is the size of code as a fraction of the text around it, for code blocks and for inline code. Zed's GPUI shapes a line at one size, so on GPUI inline code follows it only when your GPUI's text runs take a size of their own and you install `RunFields::set_size` ([superscript](#superscript-and-subscript) needs the same); code blocks follow it everywhere.
+
 ## Scrolling during a drag
 
 Drag a selection past the edge of the page and the page scrolls by itself, faster the further out the pointer is. The speed is in pixels a second, so it is the same on every display. `Typography`'s `autoscroll_speed` scales it: 1 by default, 2 for twice as fast.

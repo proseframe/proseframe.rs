@@ -336,9 +336,13 @@ impl Shaper for CosmicShaper {
                     request.marks,
                     i,
                 );
-                let mut size = request.font_size;
+                let mut size = self
+                    .typography
+                    .run_size(run, request.font_size, request.mono);
                 if let Some(script) = run.position.script() {
-                    size = script.size(request.font_size);
+                    size = script.size(size);
+                }
+                if size != request.font_size {
                     attrs = attrs.metrics(Metrics::new(size, request.line_height.max(1.0)));
                 }
                 spans.push((
@@ -508,6 +512,7 @@ impl Shaper for CosmicShaper {
         bold: bool,
         mono: bool,
     ) -> f32 {
+        let font_size = self.typography.run_size(run, font_size, mono);
         let attrs = AttrsOwned::new(&self.attrs(
             &StyledRun {
                 len: text.len(),

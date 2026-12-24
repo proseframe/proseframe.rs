@@ -22,8 +22,9 @@ pub trait RunFields: Sync {
         None
     }
 
-    /// Give `run` a size and a baseline shift of its own (superscript and
-    /// subscript drawn by scaling, when the face has no glyphs for them).
+    /// Give `run` a size and a baseline shift of its own (inline code set
+    /// smaller than the text around it, and superscript and subscript drawn
+    /// by scaling, when the face has no glyphs for them).
     fn set_size(&self, _run: &mut TextRun, _font_size: Pixels, _baseline_shift: Pixels) {}
 
     /// Space the letters of `run` apart by `letter_spacing` pixels.

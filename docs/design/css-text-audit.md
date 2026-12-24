@@ -581,10 +581,10 @@ Vertical writing is not used in research writing.
 
 ## Side findings
 
-- **Inline code size differs between front ends.** `Typography::code_size` scales code blocks
-  everywhere. For inline code, egui scales the run (`crates/proseframe/src/egui/shaper.rs:291`),
-  and GPUI cannot, since it shapes the line at one size. Meaning sets `code_size` to 0.9
-  (`crates/editor-look/src/lib.rs:198`), so inline code in the app draws at body size.
+- **Inline code size differed between front ends.** `Typography::code_size` scaled code blocks
+  everywhere, but only egui scaled inline code. Fixed: egui and the cosmic renderer scale it, and
+  GPUI does where the host installs `RunFields::set_size`. Upstream GPUI shapes a line at one
+  size, so without the host's fields inline code stays at the size of the text around it.
 - **The reference list loses three kinds of formatting the citation crate makes.** Small caps,
   superscript and subscript (items 2 and 3), and its hanging indent (item 1).
 - **Paste keeps fewer heading levels than it reads.** `<h4>` to `<h6>` arrive as levels 4 to 6

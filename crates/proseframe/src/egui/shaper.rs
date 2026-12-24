@@ -203,11 +203,9 @@ impl EguiShaper {
     ) -> TextFormat {
         let face = self.face_of(run, request.bold, request.mono);
         let ink = run.ink(face == MONO, color, request.marks);
-        let size = if face == MONO && !request.mono {
-            request.font_size * self.typography.code_size
-        } else {
-            request.font_size
-        };
+        let size = self
+            .typography
+            .run_size(run, request.font_size, request.mono);
         let (size, valign) = match run.position {
             RunPosition::Baseline => (size, Align::TOP),
             RunPosition::Super(script) => (script.size(size), Align::TOP),
@@ -497,11 +495,7 @@ impl Shaper for EguiShaper {
         mono: bool,
     ) -> f32 {
         let face = self.face_of(run, bold, mono);
-        let size = if face == MONO && !mono {
-            font_size * self.typography.code_size
-        } else {
-            font_size
-        };
+        let size = self.typography.run_size(run, font_size, mono);
         self.one_line(text, face, size, ViewColor::rgb(0))
             .galley
             .rect

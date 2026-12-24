@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::model::{Block, ListMarker, ListStyle, Schema, builtin};
 
 use crate::view::fonts::{MONO_FAMILY, READING_FAMILY};
-use crate::view::shaper::Script;
+use crate::view::shaper::{Script, StyledRun};
 
 /// A length that follows the space it sits in: `base * fraction`,
 /// clamped to `min..=max`. What the base is depends on the field that
@@ -587,7 +587,9 @@ pub struct Typography {
     /// [`crate::view::fonts::typography_for`] replaces it with the first of
     /// [`crate::view::fonts::MONO_FAMILIES`] the platform actually has.
     pub mono_family: String,
-    /// Code font size as a fraction of the surrounding size.
+    /// Code font size as a fraction of the surrounding size. GPUI sets
+    /// inline code at it through the host's `RunFields::set_size`; without
+    /// one it draws inline code at the surrounding size.
     pub code_size: f32,
     /// How far the quad behind an inline code run is grown horizontally
     /// past the run's glyphs. It is *padding around* the ink: the glyphs
@@ -765,6 +767,19 @@ impl Typography {
             family: family.into(),
             bold_family,
             ..Typography::default()
+        }
+    }
+
+    /// The size a run is set at in text of `font_size`, before a
+    /// superscript or subscript scales it: [`Typography::code_size`] of it
+    /// for inline code, `font_size` for every other run. `block_mono` says
+    /// the block is a code block, whose own size already counts the
+    /// fraction.
+    pub fn run_size(&self, run: &StyledRun, font_size: f32, block_mono: bool) -> f32 {
+        if run.code && !block_mono {
+            font_size * self.code_size
+        } else {
+            font_size
         }
     }
 
