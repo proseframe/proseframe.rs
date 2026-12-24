@@ -177,6 +177,11 @@ impl Document {
         }
     }
 
+    pub(crate) fn saved_value_as_put(&self, key: &str, stored: &str) -> Option<String> {
+        let (start, end) = self.stands_for(key, stored)?;
+        Some(value_of(&start, &end))
+    }
+
     pub(crate) fn kept_saved_value(&self, key: &str, stored: &str) -> Option<String> {
         let (start, end) = self.stands_for(key, stored)?;
         Some(value_of(&self.kept(&start), &self.kept(&end)))
@@ -190,6 +195,7 @@ impl Document {
     ) -> Result<()> {
         let value = value_of(&self.kept(&start), &self.kept(&end));
         self.p_put(root, key, Scalar::Str(value.clone()))?;
+        self.journal_wrote(Scalar::Str(value_of(&start, &end)));
         self.undo
             .saved_ranges
             .insert(key.to_owned(), StandsFor { value, start, end });

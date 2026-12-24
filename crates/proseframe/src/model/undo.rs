@@ -1756,6 +1756,12 @@ impl Document {
         Ok(())
     }
 
+    pub(crate) fn journal_wrote(&mut self, value: Scalar) {
+        if let Some(Step::Put { wrote, .. }) = self.journal.last_mut() {
+            *wrote = Some(Entry::Scalar(value));
+        }
+    }
+
     pub(crate) fn p_put_object(
         &mut self,
         obj: &ObjectId,
@@ -1899,6 +1905,10 @@ impl Document {
     fn old_value(&self, obj: &ObjectId, key: &str) -> Result<(Option<Value>, Option<IdTree>)> {
         Ok(match self.store.get(obj, At::Key(key)) {
             None => (None, None),
+            Some(Entry::Scalar(Scalar::Str(s))) if self.is_saved_range(obj, key) => {
+                let saved = self.saved_value_as_put(key, &s).unwrap_or(s);
+                (Some(Value::Scalar(Scalar::Str(saved))), None)
+            }
             Some(Entry::Scalar(s)) => (Some(Value::Scalar(s)), None),
             Some(Entry::Object(id, _)) => {
                 let value = self.store.hydrate(&id)?;
