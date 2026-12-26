@@ -10,6 +10,7 @@ use gpui::{
 };
 #[cfg(feature = "gpui")]
 use proseframe::adapter::front_end::ViewFrontEnd;
+use proseframe::adapter::front_end::ScrollAnchor;
 use proseframe::document::Feature;
 use proseframe::engine::{Command, SurfaceConfig};
 use proseframe::extension::{Extension, Frame};
@@ -230,6 +231,41 @@ fn a_view_scrolled_before_it_is_first_drawn_opens_there_with_focus(cx: &mut Test
         !seen.is_empty() && seen.iter().all(|y| *y == 700.0),
         "{seen:?}"
     );
+}
+
+fn uneven_document() -> Document {
+    let lines: Vec<String> = (0..80)
+        .map(|i| format!("paragraph {i} of uneven length ").repeat(1 + i * 7 % 9))
+        .collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    paragraphs(&refs)
+}
+
+#[gpui::test]
+fn a_document_reopened_at_its_anchor_shows_the_same_text_every_time(cx: &mut TestAppContext) {
+    let doc = handle(uneven_document());
+    for (block, offset, exact) in [(40, 13.0, true), (0, 0.0, true), (79, 5000.0, false)] {
+        let mut place = ScrollAnchor { block, offset };
+        let mut lands = exact.then_some(place);
+        for reopening in 0..4 {
+            let mounted = doc.clone();
+            let (host, cx) = cx.add_window_view(move |_, cx| {
+                let editor = cx.new(|cx| {
+                    let mut view = view_over(&mounted, cx);
+                    view.set_scroll_anchor(place);
+                    view
+                });
+                Host { editor }
+            });
+            let editor = cx.update(|_, cx| host.read(cx).editor.clone());
+            let shown = editor.update(cx, |view, _| view.scroll_anchor());
+            let lands = *lands.get_or_insert(shown);
+            assert_eq!(shown, lands, "reopening {reopening} at {block}");
+            frames(cx, 3);
+            place = editor.update(cx, |view, _| view.scroll_anchor());
+            assert_eq!(place, lands, "settled, reopening {reopening} at {block}");
+        }
+    }
 }
 
 #[gpui::test]

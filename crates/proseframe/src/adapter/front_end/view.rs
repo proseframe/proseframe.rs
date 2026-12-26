@@ -9,6 +9,7 @@ use crate::view::layout::DocumentLayout;
 use crate::view::seam::Seam;
 use crate::view::typography::Typography;
 
+pub use crate::view::layout::Anchor as ScrollAnchor;
 pub use crate::view::seam::{
     A11yAction, Accessible, Area, BlockText, ClipContent, ClipKinds, Clipboard, Event, Framed,
     GlyphPlace, Glyphs, ImeAnswer, ImeEvent, ImeQuery, Label, PartKey, Platform, Pointer, Response,
@@ -131,6 +132,23 @@ impl View {
                 again,
             }
         })
+    }
+
+    /// What is at the top of the view: the block there, and how far past
+    /// its top the view is scrolled. A scroll offset counts the heights of
+    /// every block above, which are estimates until each is laid out, so
+    /// the same offset can show other text in another view of the document;
+    /// a block and an offset within it show the same text in both.
+    pub fn scroll_anchor(&mut self) -> ScrollAnchor {
+        self.core.state.scroll_anchor(&mut self.layout)
+    }
+
+    /// Scroll `anchor` ([`View::scroll_anchor`]) to the top of the view, or
+    /// as near it as the document's end allows. Set before the first frame,
+    /// it is where that frame opens. A block past the document's last is
+    /// its last.
+    pub fn set_scroll_anchor(&mut self, anchor: ScrollAnchor) {
+        self.core.state.set_scroll_anchor(anchor, &mut self.layout);
     }
 
     /// One step of the platform's input method ([`ImeEvent`]).
