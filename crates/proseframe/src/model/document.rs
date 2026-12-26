@@ -334,7 +334,10 @@ impl Document {
     }
 
     pub(crate) fn wrap_like(&self, store: Box<dyn Store>) -> Result<Document> {
-        let mut d = Document::wrap(store, Arc::clone(&self.schema))?;
+        self.like(Document::wrap(store, Arc::clone(&self.schema))?)
+    }
+
+    fn like(&self, mut d: Document) -> Result<Document> {
         d.expansion = self.expansion.clone();
         d.group_window_ms = self.group_window_ms;
         d.history_depth = self.history_depth;
@@ -342,7 +345,15 @@ impl Document {
         Ok(d)
     }
 
-    pub(crate) fn wrap(mut store: Box<dyn Store>, schema: Arc<Schema>) -> Result<Document> {
+    pub(crate) fn wrap(store: Box<dyn Store>, schema: Arc<Schema>) -> Result<Document> {
+        Document::wrap_with(store, schema, None)
+    }
+
+    fn wrap_with(
+        mut store: Box<dyn Store>,
+        schema: Arc<Schema>,
+        cache: Option<SpanCache>,
+    ) -> Result<Document> {
         let root = ObjectId::root();
         let id = match store.get(&root, At::Key("id")) {
             Some(Entry::Scalar(Scalar::Str(s))) => DocumentId::from_string(s),
@@ -364,10 +375,14 @@ impl Document {
                 "text attributes; this document's store has no field_texts capability",
             ));
         }
-        if give_leading_text_a_block(store.as_mut(), &schema)? {
+        let gave = give_leading_text_a_block(store.as_mut(), &schema)?;
+        if gave {
             store.commit();
         }
-        let cache = SpanCache::rebuild(store.as_ref(), &schema)?;
+        let cache = match cache {
+            Some(cache) if !gave => cache,
+            _ => SpanCache::rebuild(store.as_ref(), &schema)?,
+        };
         let mut document = Document {
             store,
             content,
@@ -444,8 +459,14 @@ impl Document {
                     "forking a replica; this document's store has no merge capability",
                 ));
             }
+            self.ensure_mirrored();
             let store = self.store.replicated()?.fork()?;
-            let mut d = self.wrap_like(store)?;
+            let copy = Document::wrap_with(
+                store,
+                Arc::clone(&self.schema),
+                Some(self.cache.clone()),
+            )?;
+            let mut d = self.like(copy)?;
             d.undo.off = self.undo.off;
             Ok(d)
         }
