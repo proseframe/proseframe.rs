@@ -50,11 +50,11 @@ pub(crate) fn check_marker_depth(map: &Map) -> crate::store::Result<()> {
 }
 
 pub(crate) fn value_of(store: &dyn Store, entry: &Entry) -> Option<Value> {
-    value_read(store, entry, true)
+    value_read(store, entry, true, MAX_NESTING)
 }
 
 pub(crate) fn value_without_texts(store: &dyn Store, entry: &Entry) -> Option<Value> {
-    value_read(store, entry, false)
+    value_read(store, entry, false, MAX_NESTING)
 }
 
 pub(crate) fn hydrate<S: Store + ?Sized>(
@@ -71,14 +71,22 @@ pub(crate) fn hydrate<S: Store + ?Sized>(
             ))
         }
         Kind::Text => store.text_object_read(obj).map(Value::Text),
-        Kind::Map | Kind::List => value_read(store, &Entry::Object(obj.clone(), kind), true)
-            .ok_or_else(|| crate::store::StoreError::NoSuchObject(obj.clone())),
+        Kind::Map | Kind::List => {
+            value_read(store, &Entry::Object(obj.clone(), kind), true, MAX_NESTING)
+                .ok_or_else(|| crate::store::StoreError::NoSuchObject(obj.clone()))
+        }
     }
 }
 
-fn value_read<S: Store + ?Sized>(store: &S, entry: &Entry, texts: bool) -> Option<Value> {
+fn value_read<S: Store + ?Sized>(
+    store: &S,
+    entry: &Entry,
+    texts: bool,
+    levels: usize,
+) -> Option<Value> {
     match entry {
         Entry::Scalar(s) => Some(Value::Scalar(s.clone())),
+        Entry::Object(..) if levels == 0 => None,
         Entry::Object(id, Kind::Text) if texts => store.text_object_read(id).ok().map(Value::Text),
         Entry::Object(_, Kind::Text) => None,
         Entry::Object(id, Kind::Map) => Some(Value::Map(
@@ -86,7 +94,7 @@ fn value_read<S: Store + ?Sized>(store: &S, entry: &Entry, texts: bool) -> Optio
                 .keys(id)
                 .into_iter()
                 .filter_map(|k| {
-                    let value = value_read(store, &store.get(id, At::Key(&k))?, texts)?;
+                    let value = value_read(store, &store.get(id, At::Key(&k))?, texts, levels - 1)?;
                     Some((k, value))
                 })
                 .collect(),
@@ -96,7 +104,7 @@ fn value_read<S: Store + ?Sized>(store: &S, entry: &Entry, texts: bool) -> Optio
                 .filter_map(|i| store.get(id, At::Index(i)))
                 .filter_map(|item| match item {
                     Entry::Object(_, Kind::Text) => None,
-                    item => value_read(store, &item, texts),
+                    item => value_read(store, &item, texts, levels - 1),
                 })
                 .collect(),
         )),

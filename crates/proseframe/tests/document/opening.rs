@@ -121,3 +121,33 @@ fn an_automerge_document_opens_from_its_autocommit() {
     .unwrap();
     assert_eq!(texts_of(&opened), ["ferry pier"]);
 }
+
+#[cfg(feature = "automerge")]
+#[test]
+fn a_copy_of_the_destinations_document_owes_it_nothing_and_writes_beside_it() {
+    use proseframe::document::{Automerge, Initial};
+    let session = || session().0;
+    let initial = Initial::new().content(super::paragraphs_of(&["ferry pier"]));
+    let profile = || profile(Schema::builtin());
+    let made = Document::create(Automerge, profile(), session(), initial).unwrap();
+    let mut held = made.with_native(automerge::AutoCommit::clone).unwrap();
+    let opened = Document::open(
+        Automerge,
+        profile(),
+        session(),
+        Opening::copy_from_destination(held.clone()),
+    )
+    .unwrap();
+    assert_eq!(texts_of(&opened), ["ferry pier"]);
+    assert!(!opened.unsent());
+    let native = opened.with_native(automerge::AutoCommit::clone).unwrap();
+    assert_ne!(native.get_actor(), held.get_actor());
+    opened
+        .execute(proseframe::engine::Command::InsertText("the ".into()))
+        .unwrap();
+    assert!(opened.unsent());
+    let mut written = opened.with_native(automerge::AutoCommit::clone).unwrap();
+    held.merge(&mut written).unwrap();
+    let merged = Document::open(Automerge, profile(), session(), held).unwrap();
+    assert_eq!(texts_of(&merged), ["the ferry pier"]);
+}
