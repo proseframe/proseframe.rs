@@ -137,5 +137,5 @@ pub use crate::view::layout::CellPosition;
 pub use view::{
     A11yAction, Accessible, Area, BlockText, ClipContent, ClipKinds, Clipboard, Event, Framed,
     GlyphPlace, Glyphs, ImeAnswer, ImeEvent, ImeQuery, Label, PartKey, Platform, Pointer, Response,
-    Surface, Toolkit, View,
+    ScrollAnchor, Surface, Toolkit, View,
 };

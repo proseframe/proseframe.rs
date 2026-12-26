@@ -18,8 +18,8 @@ use gpui::{
 
 #[cfg(feature = "gpui")]
 use crate::adapter::front_end::{
-    Accessible, Area, Event, Framed, ImeAnswer, ImeEvent, ImeQuery, Pointer, Response, Toolkit,
-    View,
+    Accessible, Area, Event, Framed, ImeAnswer, ImeEvent, ImeQuery, Pointer, Response,
+    ScrollAnchor, Toolkit, View,
 };
 use crate::gpui::a11y;
 use crate::gpui::compat;
@@ -601,6 +601,20 @@ impl EditorView {
     /// ([`FrameState::set_scroll_y`](crate::adapter::front_end::FrameState::set_scroll_y)).
     pub fn set_scroll_y(&mut self, y: f32) {
         self.view.front_end_mut().frame_state_mut().set_scroll_y(y);
+    }
+
+    /// The block at the top of the view and how far past its top the view
+    /// is scrolled: the place to remember for another view of the document
+    /// ([`View::scroll_anchor`](crate::adapter::front_end::View::scroll_anchor)).
+    pub fn scroll_anchor(&mut self) -> ScrollAnchor {
+        self.view.scroll_anchor()
+    }
+
+    /// Scroll a remembered place to the top of the view. Set before the
+    /// first frame, it is where that frame opens
+    /// ([`View::set_scroll_anchor`](crate::adapter::front_end::View::set_scroll_anchor)).
+    pub fn set_scroll_anchor(&mut self, anchor: ScrollAnchor) {
+        self.view.set_scroll_anchor(anchor);
     }
 
     /// The element's bounds in window coordinates as of the last frame:

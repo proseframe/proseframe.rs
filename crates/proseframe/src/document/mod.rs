@@ -21,6 +21,7 @@ mod edit;
 mod feature;
 mod field;
 mod history;
+mod loading;
 pub(crate) mod mount;
 mod observe;
 mod plugin;
@@ -48,6 +49,7 @@ pub use edit::{
 pub use feature::{Feature, FeatureError, Kit};
 pub use field::Field;
 pub use history::{HistoryEntry, HistoryPage, HistoryQuery, Revision};
+pub use loading::{Loaded, Loader};
 pub use observe::{Changed, Notice, Subscription, Watch, What};
 pub use plugin::{Plugin, PluginKey};
 pub use session::{Initial, Profile, Session};
@@ -225,7 +227,7 @@ impl<B: Backend> Document<B> {
         let mut store = backend.create_store()?;
         session::give_store(&mut *store, &session);
         let now = session.sample();
-        let created = context(&session, ChangeKind::Create, None, now);
+        let created = context(session.author(), ChangeKind::Create, None, now);
         store.set_commit_context(Some(&created));
         let (id, meta, content) = initial.into_parts();
         let mut doc = model::Document::create(store, profile.schema.clone(), id, &meta)?;
@@ -713,7 +715,7 @@ impl<B: Backend> Document<B> {
         let now = shared.session.sample();
         editor.set_time_ms(now);
         let before = Seen::of(&editor);
-        let context = context(&shared.session, kind, reason, now);
+        let context = context(shared.session.author(), kind, reason, now);
         editor.doc.set_commit_context(Some(&context));
         let out = f(&mut editor);
         editor.doc.set_commit_context(None);
@@ -802,7 +804,8 @@ impl<B: Persistent> Document<B> {
     /// The document `opening` holds, saved by a store of `backend`'s,
     /// opened under `profile` for `session`'s author: a store's own saved
     /// bytes, or a [`Checkpoint`], whose batches no upload confirmed go out
-    /// again ([`Opening`]).
+    /// again ([`Opening`]). A [`Loader`] does the slow part of this on
+    /// another thread.
     ///
     /// # Errors
     ///
@@ -815,21 +818,15 @@ impl<B: Persistent> Document<B> {
         session: Session,
         opening: impl Into<Opening<'a, B>>,
     ) -> Result<Document<B>, Error> {
-        let (mut store, start) = sync::load(&backend, profile.format(), opening.into())?;
-        session::give_store(&mut *store, &session);
-        let loaded = store.version();
-        let now = session.sample();
-        store.set_commit_context(Some(&context(&session, ChangeKind::Repair, None, now)));
-        let mut doc = model::Document::wrap(store, profile.schema.clone())?;
-        doc.set_commit_context(None);
-        let sync = Document::<B>::opening_queue(&mut doc, &loaded, start);
-        Document::wrap(backend, profile, session, doc, now, sync)
+        Loader::new(backend, &profile, &session)
+            .load(opening)?
+            .open(profile, session)
     }
 }
 
-fn context(session: &Session, kind: ChangeKind, reason: Option<&str>, now: u64) -> ChangeContext {
+fn context(author: &str, kind: ChangeKind, reason: Option<&str>, now: u64) -> ChangeContext {
     ChangeContext {
-        author: Some(session.author().to_owned()),
+        author: Some(author.to_owned()),
         kind: Some(kind),
         reason: reason.map(str::to_owned),
         time_ms: i64::try_from(now).ok(),

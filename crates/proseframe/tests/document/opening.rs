@@ -1,7 +1,7 @@
 use proseframe::Document;
 use proseframe::adapter::store::{Persistent, Store};
 use proseframe::document::testing::Chosen;
-use proseframe::document::{Access, Backend, Opening};
+use proseframe::document::{Access, Backend, Loader, Opening};
 use proseframe::model::{ModelError, Schema, testing};
 use proseframe::store::StoreError;
 
@@ -63,6 +63,40 @@ fn a_store_in_memory_opens_as_it_is_with_nothing_saved_or_loaded_under_a_backend
             StoreError::Mismatch(_)
         )))
     ));
+}
+
+#[test]
+fn a_document_loaded_on_another_thread_opens_as_one_opened_here() {
+    if !testing::skip_unless_persist() {
+        return;
+    }
+    let (writer, _clock) = handle(&["the first", "the second"]);
+    let bytes = writer.checkpoint().unwrap().snapshot().to_vec();
+    let profile = || profile(Schema::builtin());
+    for from_destination in [false, true] {
+        let opening = |bytes| match from_destination {
+            true => Opening::FromDestination(bytes),
+            false => Opening::Saved(bytes),
+        };
+        let session = session().0;
+        let here = Document::open(Chosen, profile(), session.clone(), opening(&bytes)).unwrap();
+        let loader = Loader::new(Chosen, &profile(), &session);
+        let loaded = std::thread::scope(|scope| {
+            let load = scope.spawn(|| loader.load(opening(&bytes)));
+            load.join().unwrap().unwrap()
+        });
+        let opened = loaded.open(profile(), session).unwrap();
+        assert_eq!(texts_of(&opened), texts_of(&here));
+        assert_eq!(opened.unsent(), here.unsent(), "{from_destination}");
+    }
+    let loader = Loader::new(Chosen, &profile(), &session().0);
+    let loaded = loader.load(Opening::Saved(&bytes)).unwrap();
+    let other = proseframe::document::Profile::new(
+        "another format",
+        Schema::builtin(),
+        profile().config().clone(),
+    );
+    assert!(loaded.open(other, session().0).is_err());
 }
 
 #[cfg(feature = "automerge")]

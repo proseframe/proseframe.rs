@@ -13,7 +13,7 @@ use crate::view::extension::{
 };
 use crate::view::fit::{self, Fitted, Sizing};
 use crate::view::inline::{ExposedInline, InlineHover};
-use crate::view::layout::{BlockLayout, DocumentLayout, LayoutPass, RangeRow, Rect};
+use crate::view::layout::{Anchor, BlockLayout, DocumentLayout, LayoutPass, RangeRow, Rect};
 use crate::view::paint::{self, merge_rects};
 use crate::view::reveal::Reveal;
 use crate::view::shaper::Shaper;
@@ -84,6 +84,7 @@ pub struct FrameState {
     scroll_y: f32,
     max_scroll: f32,
     opened: bool,
+    opens_at: Option<Anchor>,
     overscan: f32,
     viewport: Option<Viewport>,
     frames: u64,
@@ -109,7 +110,9 @@ struct CaretLooks {
 impl FrameState {
     /// Current scroll offset (document-space y at the top of the viewport,
     /// with the top padding folded in: 0 shows the top of the page). Before
-    /// the first frame, the offset that frame was asked to open at.
+    /// the first frame, the offset that frame was asked to open at, and 0
+    /// when it was asked to open at a block
+    /// ([`crate::adapter::front_end::View::set_scroll_anchor`]).
     pub fn scroll_y(&self) -> f32 {
         self.scroll_y
     }
@@ -141,12 +144,32 @@ impl FrameState {
             f32::MAX
         };
         self.scroll_y = y.clamp(0.0, end);
+        self.opens_at = None;
     }
 
     /// Scroll by `dy` pixels (positive scrolls down), clamped as
     /// [`FrameState::set_scroll_y`] clamps.
     pub fn scroll_by(&mut self, dy: f32) {
-        self.set_scroll_y(self.scroll_y + dy);
+        match &mut self.opens_at {
+            Some(anchor) => anchor.offset += dy,
+            None => self.set_scroll_y(self.scroll_y + dy),
+        }
+    }
+
+    pub(crate) fn scroll_anchor(&self, layout: &mut DocumentLayout) -> Anchor {
+        match self.opens_at {
+            Some(anchor) => anchor,
+            None => layout.anchor_for(self.scroll_y),
+        }
+    }
+
+    pub(crate) fn set_scroll_anchor(&mut self, anchor: Anchor, layout: &mut DocumentLayout) {
+        if self.opened {
+            self.set_scroll_y(layout.scroll_for(anchor));
+        } else {
+            self.scroll_y = 0.0;
+            self.opens_at = Some(anchor);
+        }
     }
 
     /// Blocks beyond the viewport, in pixels, that are laid out ahead.
@@ -215,12 +238,22 @@ impl FrameState {
         height: f32,
         lay_out_at: impl Fn(&mut DocumentLayout, f32) -> LayoutPass,
     ) -> LayoutPass {
-        let wanted = std::mem::take(&mut self.scroll_y);
+        let offset = std::mem::take(&mut self.scroll_y);
+        let anchor = self.opens_at;
+        let wanted_in = |layout: &mut DocumentLayout| match anchor {
+            Some(anchor) => layout.scroll_for(anchor).max(0.0),
+            None => offset,
+        };
+        if anchor.is_some() {
+            self.max_scroll = furthest_scroll(layout, height);
+            self.scroll_y = wanted_in(layout).min(self.max_scroll);
+        }
         let mut pass = LayoutPass::default();
         for _ in 0..SCROLL_SETTLE_ROUNDS {
             let laid_at = self.scroll_y;
             pass.count(&lay_out_at(layout, laid_at));
             self.max_scroll = furthest_scroll(layout, height);
+            let wanted = wanted_in(layout);
             self.scroll_y = wanted.min(self.max_scroll);
             if wanted <= self.max_scroll || (self.scroll_y - laid_at).abs() < 0.01 {
                 break;
@@ -516,7 +549,7 @@ pub(crate) fn prepare_on(
     let has_room = width > 0.0 && height > 0.0;
     let kept = (!state.opened && !has_room).then(|| std::mem::take(&mut state.scroll_y));
     let mut opening = LayoutPass::default();
-    if !state.opened && state.scroll_y > 0.0 {
+    if !state.opened && has_room && (state.scroll_y > 0.0 || state.opens_at.is_some()) {
         if accepts_input {
             edit.caret_rect(editor, layout, shaper);
         }
@@ -657,6 +690,9 @@ pub(crate) fn prepare_on(
         && (revealed.scroll_y - scroll_before).abs() < 0.01;
     state.scroll_y = revealed.scroll_y;
     state.opened |= has_room || revealed.target.is_some();
+    if state.opened {
+        state.opens_at = None;
+    }
     let host_reveal = fitted
         .and(revealed.target)
         .map(|r| r.translated((width - content_width) / 2.0, padding - state.scroll_y));

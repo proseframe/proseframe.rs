@@ -105,7 +105,11 @@ impl Session {
 }
 
 pub(crate) fn give_store(store: &mut dyn Store, session: &Session) {
-    store.set_store_author(session.store_author());
+    give_store_author(store, session.store_author());
+}
+
+pub(crate) fn give_store_author(store: &mut dyn Store, author: Option<&[u8]>) {
+    store.set_store_author(author);
     #[cfg(all(any(test, feature = "testing"), feature = "automerge"))]
     super::testing::pin_store_actor(store);
 }
