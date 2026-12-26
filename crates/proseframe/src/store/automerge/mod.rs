@@ -33,7 +33,7 @@ use automerge::{
 
 use crate::store::common;
 use crate::store::read::MAX_NESTING;
-use convert::{element_id, entry, exid, object_id};
+use convert::{element_id, element_ids_from, entry, exid, object_id};
 
 const SCAN_THRESHOLD: usize = 1024;
 
@@ -460,6 +460,7 @@ impl Store for AutomergeStore {
         if end - range.start <= SCAN_THRESHOLD {
             return self.ids_in(seq, range.start..end);
         }
+        seek::walked();
         let mut out = Vec::with_capacity(end - range.start);
         let mut index = 0;
         for (value, id) in self.doc.values(seq) {
@@ -486,7 +487,8 @@ impl Store for AutomergeStore {
         let seq = self.seq()?.clone();
         self.before_write();
         self.doc.splice_text(&seq, pos, 0, text).map_err(Self::am)?;
-        Ok(self.element_ids(pos..pos + n))
+        let first = self.doc.get(&seq, pos).map_err(Self::am)?;
+        Ok(first.map_or_else(Vec::new, |(_, first)| element_ids_from(first, n)))
     }
 
     fn delete(&mut self, pos: usize, len: usize) -> Result<()> {
