@@ -36,6 +36,7 @@ use crate::store::read::MAX_NESTING;
 use convert::{element_id, element_ids_from, entry, exid, object_id};
 
 const SCAN_THRESHOLD: usize = 1024;
+const LOOKUP_COST: usize = 25;
 
 const CONTENT: &str = "content";
 
@@ -457,7 +458,8 @@ impl Store for AutomergeStore {
         if range.start >= end {
             return Vec::new();
         }
-        if end - range.start <= SCAN_THRESHOLD {
+        let wanted = end - range.start;
+        if wanted <= SCAN_THRESHOLD || wanted.saturating_mul(LOOKUP_COST) < end {
             return self.ids_in(seq, range.start..end);
         }
         seek::walked();

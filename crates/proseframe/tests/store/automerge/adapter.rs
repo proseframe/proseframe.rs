@@ -389,6 +389,19 @@ fn a_long_run_is_scanned_and_agrees_with_one_get_each() {
 }
 
 #[test]
+fn a_long_run_far_into_a_text_agrees_with_one_get_each() {
+    let mut store = AutomergeStore::new();
+    layout(&mut store);
+    store.insert_text(1, &"abcdefghij".repeat(6000)).unwrap();
+    let far = store.len() - 1500..store.len();
+    let one_by_one: Vec<_> = far
+        .clone()
+        .map(|p| store.element_at(p).unwrap().1)
+        .collect();
+    assert_eq!(store.element_ids(far), one_by_one);
+}
+
+#[test]
 fn the_model_fixture_reads_through_the_socket() {
     let bytes = std::fs::read(format!(
         "{}/../../fixtures/documents/article.automerge",
