@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::support::paragraphs;
 use gpui::EntityInputHandler;
 use gpui::{
@@ -7,7 +10,9 @@ use gpui::{
 };
 #[cfg(feature = "gpui")]
 use proseframe::adapter::front_end::ViewFrontEnd;
+use proseframe::document::Feature;
 use proseframe::engine::{Command, SurfaceConfig};
+use proseframe::extension::{Extension, Frame};
 use proseframe::gpui::EditorView;
 use proseframe::model::{Document, Mark, builtin};
 use proseframe::view::clock::ManualClock;
@@ -190,6 +195,41 @@ fn frames(cx: &mut VisualTestContext, n: usize) {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
     }
+}
+
+#[derive(Clone, Default)]
+struct Offsets(Rc<RefCell<Vec<f32>>>);
+
+impl Extension for Offsets {
+    fn prepaint(&mut self, frame: &Frame, _host: &mut proseframe::extension::Host<'_>) {
+        self.0.borrow_mut().push(frame.scroll_y);
+    }
+}
+
+#[gpui::test]
+fn a_view_scrolled_before_it_is_first_drawn_opens_there_with_focus(cx: &mut TestAppContext) {
+    let doc = handle(long_document());
+    let seen = Offsets::default();
+    let extension = seen.clone();
+    doc.add_feature(Feature::new("offsets").extension(move || extension.clone()))
+        .unwrap();
+    let (host, cx) = cx.add_window_view(move |window, cx| {
+        let editor = cx.new(|cx| {
+            let mut view = view_over(&doc, cx);
+            view.set_scroll_y(700.0);
+            view
+        });
+        focus(&editor.focus_handle(cx), window, cx);
+        Host { editor }
+    });
+    cx.run_until_parked();
+    let scroll = cx.update(|_, cx| host.read(cx).editor.read(cx).scroll_y());
+    assert_eq!(scroll, 700.0);
+    let seen = seen.0.borrow();
+    assert!(
+        !seen.is_empty() && seen.iter().all(|y| *y == 700.0),
+        "{seen:?}"
+    );
 }
 
 #[gpui::test]
