@@ -374,6 +374,27 @@ pub enum Opening<'a, B> {
     /// for [`Self::Saved`], the first delivery hands on the whole
     /// document.
     InMemory(Box<dyn Store>),
+    /// A store already in memory whose document the destination holds: as
+    /// [`Self::InMemory`] nothing is saved or loaded, and as for
+    /// [`Self::FromDestination`] only what opening repairs goes out. The
+    /// document writes with a store actor of its own, so the store may be
+    /// a copy of one still in use.
+    InMemoryFromDestination(Box<dyn Store>),
+}
+
+#[cfg(feature = "automerge")]
+#[cfg_attr(docsrs, doc(cfg(feature = "automerge")))]
+impl Opening<'_, crate::document::Automerge> {
+    /// [`Self::InMemoryFromDestination`] for a copy of the destination's
+    /// own Automerge document.
+    pub fn copy_from_destination(doc: automerge::AutoCommit) -> Self {
+        Opening::InMemoryFromDestination(Box::new(
+            crate::store::automerge::AutomergeStore::from_autocommit(
+                doc.with_author(None)
+                    .with_actor(automerge::ActorId::random()),
+            ),
+        ))
+    }
 }
 
 impl<B> fmt::Debug for Opening<'_, B> {
@@ -388,6 +409,9 @@ impl<B> fmt::Debug for Opening<'_, B> {
                 f.debug_tuple("Checkpoint").field(checkpoint).finish()
             }
             Opening::InMemory(_) => f.debug_tuple("InMemory").finish_non_exhaustive(),
+            Opening::InMemoryFromDestination(_) => f
+                .debug_tuple("InMemoryFromDestination")
+                .finish_non_exhaustive(),
         }
     }
 }
@@ -989,17 +1013,9 @@ pub(super) fn load<B: Persistent>(
         Opening::FromDestination(bytes) => {
             Ok((backend.load_store(bytes)?, QueueStart::FromDestination))
         }
-        Opening::InMemory(store) => {
-            let made = backend.create_store()?;
-            let kept: &dyn std::any::Any = store.as_ref();
-            let wanted: &dyn std::any::Any = made.as_ref();
-            if kept.type_id() != wanted.type_id() {
-                return Err(StoreError::Mismatch(
-                    "a store opened in memory of another kind than its backend makes".into(),
-                )
-                .into());
-            }
-            Ok((store, QueueStart::Saved))
+        Opening::InMemory(store) => Ok((of_backend(backend, store)?, QueueStart::Saved)),
+        Opening::InMemoryFromDestination(store) => {
+            Ok((of_backend(backend, store)?, QueueStart::FromDestination))
         }
         Opening::Checkpoint(checkpoint) => {
             if checkpoint.format != format {
@@ -1025,6 +1041,21 @@ pub(super) fn load<B: Persistent>(
             ))
         }
     }
+}
+
+fn of_backend<B: Persistent>(
+    backend: &B,
+    store: Box<dyn Store>,
+) -> Result<Box<dyn Store>, StoreError> {
+    let made = backend.create_store()?;
+    let kept: &dyn std::any::Any = store.as_ref();
+    let wanted: &dyn std::any::Any = made.as_ref();
+    if kept.type_id() != wanted.type_id() {
+        return Err(StoreError::Mismatch(
+            "a store opened in memory of another kind than its backend makes".into(),
+        ));
+    }
+    Ok(store)
 }
 
 struct Slot<T> {
