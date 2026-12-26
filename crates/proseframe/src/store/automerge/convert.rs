@@ -12,6 +12,18 @@ pub(crate) fn element_id(id: &ExId) -> ElementId {
     with_id_str(id, |s: &str| ElementId::from(s))
 }
 
+pub(crate) fn element_ids_from(mut first: ExId, n: usize) -> Vec<ElementId> {
+    (0..n)
+        .map(|_| {
+            let id = element_id(&first);
+            if let ExId::Id(ctr, ..) = &mut first {
+                *ctr += 1;
+            }
+            id
+        })
+        .collect()
+}
+
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn with_id_str<T>(id: &ExId, make: impl FnOnce(&str) -> T) -> T {

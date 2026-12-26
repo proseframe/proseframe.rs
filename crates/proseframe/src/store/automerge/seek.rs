@@ -294,12 +294,12 @@ pub(super) fn copied() {
 pub(super) fn copied() {}
 
 #[cfg(any(test, feature = "testing"))]
-fn walked() {
+pub(super) fn walked() {
     count(&SEQUENCE_WALKS);
 }
 
 #[cfg(not(any(test, feature = "testing")))]
-fn walked() {}
+pub(super) fn walked() {}
 
 #[cfg(any(test, feature = "testing"))]
 fn probed() {

@@ -377,6 +377,14 @@ pub fn text_is_one_element_per_code_point(store: &mut dyn Store) {
         "appending at len()"
     );
     assert_eq!(text(store), "\u{fffc}héllo😀!");
+    let long = "né😀 ".repeat(400);
+    let ids = store.insert_text(3, &long).unwrap();
+    assert_eq!(ids.len(), 1600);
+    assert_eq!(
+        store.element_ids(3..1603),
+        ids,
+        "a long insert in the middle"
+    );
 }
 
 /// An element keeps its identity however its neighbors move.

@@ -159,3 +159,12 @@ fn typing_over_a_word_copies_no_document_and_searches_for_no_letter() {
         assert_eq!((slow_reads, copies), (0, 0), "the word in block {block}");
     }
 }
+
+#[test]
+fn a_long_insert_into_a_long_document_reads_nothing_from_the_start_of_its_text() {
+    let mut doc = long_formatted(500);
+    let end = doc.len();
+    take_lookup_passes();
+    doc.insert(end, &"a long paragraph ".repeat(200)).unwrap();
+    assert_eq!(take_lookup_passes().walks, 0);
+}
