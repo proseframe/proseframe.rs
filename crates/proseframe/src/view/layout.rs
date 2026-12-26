@@ -2116,6 +2116,13 @@ pub struct LayoutPass {
     pub end_block: usize,
 }
 
+impl LayoutPass {
+    pub(crate) fn count(&mut self, other: &LayoutPass) {
+        self.blocks_laid_out += other.blocks_laid_out;
+        self.no_break_violations += other.no_break_violations;
+    }
+}
+
 /// The per-block height cache and layout driver for one document.
 #[derive(Debug)]
 pub struct DocumentLayout {

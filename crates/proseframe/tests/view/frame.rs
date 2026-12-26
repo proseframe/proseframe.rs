@@ -1,4 +1,4 @@
-use crate::view::view_rig::docs::{numbered, paragraphs};
+use crate::view::view_rig::docs::{document, numbered, paragraphs};
 use crate::view::view_rig::{SHAPER, WIDTH, host_unlaid, typography};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -787,5 +787,114 @@ fn a_band_that_draws_its_own_selection_gets_no_fill() {
                 .any(|p| p.band && p.placeholder.draws_own_selection == own_selection),
             "{placeholders:?}"
         );
+    }
+}
+
+fn mixed_heights(blocks: usize) -> Document {
+    let wide = "a".repeat(21);
+    let rows: Vec<String> = (0..blocks)
+        .map(|i| vec![wide.as_str(); 1 + i * 7 % 5].join(" "))
+        .collect();
+    let blocks: Vec<(BlockType, &str)> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, text)| match i % 4 {
+            0 => (BlockType::Heading { level: 1 }, text.as_str()),
+            _ => (BlockType::Paragraph, text.as_str()),
+        })
+        .collect();
+    document(&blocks)
+}
+
+type Placed = (f32, f32, Vec<(usize, (f32, f32))>);
+
+fn placed(host: &mut TestHost) -> Placed {
+    let prepared = host.prepare();
+    let state = host.frame_state();
+    (
+        state.scroll_y(),
+        state.max_scroll(),
+        prepared.blocks.iter().map(|(i, at, _)| (*i, *at)).collect(),
+    )
+}
+
+#[test]
+fn an_offset_set_before_the_first_frame_is_where_that_frame_opens() {
+    enum Lands {
+        WhereDrawingThenScrollingDoes,
+        AtTheEnd,
+        AtTheTop,
+    }
+    use Lands::*;
+    let cases = [
+        (200, 0.0, None, 45.0, WhereDrawingThenScrollingDoes),
+        (200, 0.0, None, 3000.0, WhereDrawingThenScrollingDoes),
+        (200, 400.0, None, 3000.0, WhereDrawingThenScrollingDoes),
+        (200, 400.0, Some(20), 3000.0, WhereDrawingThenScrollingDoes),
+        (200, 0.0, Some(150), 3000.0, WhereDrawingThenScrollingDoes),
+        (200, 0.0, None, 1_000_000.0, AtTheEnd),
+        (200, 400.0, None, f32::MAX, AtTheEnd),
+        (200, 0.0, None, -50.0, AtTheTop),
+        (1, 0.0, None, 300.0, AtTheTop),
+    ];
+    for (blocks, overscan, caret, y, lands) in cases {
+        let case = format!("{blocks} blocks, overscan {overscan}, caret in {caret:?}, at {y}");
+        let open = || {
+            let mut host = unlaid(mixed_heights(blocks));
+            host.frame_state_mut().set_overscan(overscan);
+            if let Some(block) = caret {
+                let at = host.block_start(block).unwrap();
+                host.select(at, at);
+            }
+            host
+        };
+        let mut host = open();
+        host.frame_state_mut().set_scroll_y(y);
+        assert_eq!(host.frame_state().scroll_y(), y.max(0.0), "{case}");
+        let first = placed(&mut host);
+        match lands {
+            WhereDrawingThenScrollingDoes => {
+                let mut scrolled = open();
+                scrolled.prepare();
+                scrolled.frame_state_mut().set_scroll_y(y);
+                assert_eq!(first, placed(&mut scrolled), "{case}");
+            }
+            AtTheEnd => {
+                assert_eq!(first.0, first.1, "{case}");
+                assert_eq!(first.2.last().unwrap().0, blocks - 1, "{case}");
+            }
+            AtTheTop => assert_eq!(first.0, 0.0, "{case}"),
+        }
+        assert_eq!(placed(&mut host), first, "{case}: a later frame moves it");
+    }
+}
+
+#[test]
+fn scrolling_before_the_first_frame_adds_up_and_a_frame_with_no_room_keeps_it() {
+    let mut host = unlaid(numbered(50));
+    host.frame_state_mut().set_scroll_y(400.0);
+    host.frame_state_mut().scroll_by(50.0);
+    for size in [(0.0, 0.0), (WIDTH, 0.0), (0.0, HEIGHT)] {
+        host.size = size;
+        assert!(host.prepare().scroll_settled, "{size:?}");
+        assert_eq!(host.frame_state().scroll_y(), 450.0, "{size:?}");
+    }
+    host.size = (WIDTH, HEIGHT);
+    assert_eq!(exposed(&mut host), vec![15, 16, 17, 18]);
+    assert_eq!(host.frame_state().scroll_y(), 450.0);
+    host.frame_state_mut().scroll_by(10_000.0);
+    assert_eq!(host.frame_state().scroll_y(), 1400.0);
+}
+
+#[test]
+fn a_reveal_asked_for_before_the_first_frame_wins_over_the_offset_it_opens_at() {
+    for size in [(WIDTH, HEIGHT), (WIDTH, 0.0)] {
+        let mut host = unlaid(numbered(50));
+        host.size = size;
+        host.frame_state_mut().set_scroll_y(900.0);
+        host.reveal_caret();
+        host.prepare();
+        host.size = (WIDTH, HEIGHT);
+        assert_eq!(exposed(&mut host).first(), Some(&0), "{size:?}");
     }
 }

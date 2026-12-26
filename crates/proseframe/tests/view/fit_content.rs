@@ -161,6 +161,21 @@ fn at_the_maximum_the_height_stops_and_the_content_scrolls_with_the_caret_in_vie
 }
 
 #[test]
+fn an_offset_set_before_the_first_frame_scrolls_only_a_view_at_its_maximum() {
+    let texts = ["one two three four five six seven eight nine ten eleven twelve"; 20];
+    for (max, scroll) in [(None, 0.0), (Some(300.0), 150.0)] {
+        let fit = match max {
+            Some(max) => FitContent::new().max_height(max),
+            None => FitContent::new(),
+        };
+        let mut host = fitted(&texts, 250.0, fit);
+        host.frame_state_mut().set_scroll_y(150.0);
+        host.prepare();
+        assert_eq!(host.frame_state().scroll_y(), scroll, "{max:?}");
+    }
+}
+
+#[test]
 fn the_minimum_holds_an_empty_note_open_and_wins_over_the_maximum() {
     let mut host = fitted(&[""], 500.0, FitContent::new().min_height(150.0));
     assert_eq!(host.prepare().fitted.unwrap().height, 150.0);

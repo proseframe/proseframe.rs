@@ -67,6 +67,16 @@ fn the_widget_paints_every_fixture() {
 }
 
 #[test]
+fn a_widget_scrolled_before_its_first_pass_opens_there() {
+    let ctx = context();
+    let mut widget = widget_over(&ctx, article(), Theme::light());
+    widget.front_end_mut().frame_state_mut().set_scroll_y(300.0);
+    frame(&ctx, &mut widget, SIZE);
+    assert_eq!(widget.front_end().frame_state().stats().frame, 1);
+    assert_eq!(widget.front_end().frame_state().scroll_y(), 300.0);
+}
+
+#[test]
 fn the_wheel_scrolls_within_the_document() {
     let ctx = context();
     let mut widget = widget_over(&ctx, article(), Theme::light());

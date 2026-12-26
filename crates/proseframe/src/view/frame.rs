@@ -13,7 +13,7 @@ use crate::view::extension::{
 };
 use crate::view::fit::{self, Fitted, Sizing};
 use crate::view::inline::{ExposedInline, InlineHover};
-use crate::view::layout::{BlockLayout, DocumentLayout, RangeRow, Rect};
+use crate::view::layout::{BlockLayout, DocumentLayout, LayoutPass, RangeRow, Rect};
 use crate::view::paint::{self, merge_rects};
 use crate::view::reveal::Reveal;
 use crate::view::shaper::Shaper;
@@ -83,6 +83,7 @@ impl MeasuredAnnotation {
 pub struct FrameState {
     scroll_y: f32,
     max_scroll: f32,
+    opened: bool,
     overscan: f32,
     viewport: Option<Viewport>,
     frames: u64,
@@ -107,7 +108,8 @@ struct CaretLooks {
 
 impl FrameState {
     /// Current scroll offset (document-space y at the top of the viewport,
-    /// with the top padding folded in: 0 shows the top of the page).
+    /// with the top padding folded in: 0 shows the top of the page). Before
+    /// the first frame, the offset that frame was asked to open at.
     pub fn scroll_y(&self) -> f32 {
         self.scroll_y
     }
@@ -125,11 +127,24 @@ impl FrameState {
     }
 
     /// Set the scroll offset, clamped to the last known range.
+    ///
+    /// Before the first frame there is no range yet: the offset is kept as
+    /// it is (a negative one is 0), and the first frame opens there, or at
+    /// the end of a document that ends before it. A frame with no width or
+    /// no height keeps it for the next one. A reveal asked for before that
+    /// frame ([`crate::adapter::front_end::FrontEnd::reveal_caret`]) starts
+    /// from the offset and scrolls as far as it needs to.
     pub fn set_scroll_y(&mut self, y: f32) {
-        self.scroll_y = y.clamp(0.0, self.max_scroll.max(0.0));
+        let end = if self.opened {
+            self.max_scroll.max(0.0)
+        } else {
+            f32::MAX
+        };
+        self.scroll_y = y.clamp(0.0, end);
     }
 
-    /// Scroll by `dy` pixels (positive scrolls down), clamped.
+    /// Scroll by `dy` pixels (positive scrolls down), clamped as
+    /// [`FrameState::set_scroll_y`] clamps.
     pub fn scroll_by(&mut self, dy: f32) {
         self.set_scroll_y(self.scroll_y + dy);
     }
@@ -194,6 +209,26 @@ impl FrameState {
         true
     }
 
+    fn open(
+        &mut self,
+        layout: &mut DocumentLayout,
+        height: f32,
+        lay_out_at: impl Fn(&mut DocumentLayout, f32) -> LayoutPass,
+    ) -> LayoutPass {
+        let wanted = std::mem::take(&mut self.scroll_y);
+        let mut pass = LayoutPass::default();
+        for _ in 0..SCROLL_SETTLE_ROUNDS {
+            let laid_at = self.scroll_y;
+            pass.count(&lay_out_at(layout, laid_at));
+            self.max_scroll = furthest_scroll(layout, height);
+            self.scroll_y = wanted.min(self.max_scroll);
+            if wanted <= self.max_scroll || (self.scroll_y - laid_at).abs() < 0.01 {
+                break;
+            }
+        }
+        pass
+    }
+
     fn observe_caret_looks(&mut self, layout: &mut DocumentLayout) {
         for node in std::mem::take(&mut self.watched_inline) {
             let Some(digest) = node.digest.get() else {
@@ -217,6 +252,10 @@ impl FrameState {
             }
         }
     }
+}
+
+fn furthest_scroll(layout: &mut DocumentLayout, height: f32) -> f32 {
+    (layout.total_height() + 2.0 * layout.typography().padding - height).max(0.0)
 }
 
 /// The parts of a view one frame borrows. They are separate fields
@@ -469,19 +508,31 @@ pub(crate) fn prepare_on(
     );
     let padding = layout.typography().padding;
 
+    let overscan = state.overscan;
+    let viewport_at = move |y: f32| (y - padding)..(y - padding + height);
+    let lay_out_at = |layout: &mut DocumentLayout, doc: &crate::model::Document, y: f32| {
+        layout.layout_visible(doc, viewport_at(y), overscan, shaper)
+    };
+    let has_room = width > 0.0 && height > 0.0;
+    let kept = (!state.opened && !has_room).then(|| std::mem::take(&mut state.scroll_y));
+    let mut opening = LayoutPass::default();
+    if !state.opened && state.scroll_y > 0.0 {
+        if accepts_input {
+            edit.caret_rect(editor, layout, shaper);
+        }
+        let doc = editor.document();
+        opening = state.open(layout, height, |layout, y| lay_out_at(layout, doc, y));
+    }
+
     let scroll_before = state.scroll_y;
     let anchor = layout.anchor_for(state.scroll_y);
     let doc = editor.document();
     if state.blocks_to_ask {
         layout.ask_more(doc, BLOCKS_ASKED_A_FRAME);
     }
-    let overscan = state.overscan;
-    let viewport_at = move |y: f32| (y - padding)..(y - padding + height);
-    let lay_out_at = |layout: &mut DocumentLayout, doc: &crate::model::Document, y: f32| {
-        layout.layout_visible(doc, viewport_at(y), overscan, shaper)
-    };
     let viewport = viewport_at(state.scroll_y);
     let mut pass = lay_out_at(layout, doc, state.scroll_y);
+    pass.count(&opening);
     if state.pending_layout_all {
         state.pending_layout_all = false;
         layout.invalidate_all();
@@ -552,8 +603,7 @@ pub(crate) fn prepare_on(
     }
     if layout.invalidations() != invalidations {
         let again = lay_out_at(layout, editor.document(), frame.scroll_y);
-        pass.blocks_laid_out += again.blocks_laid_out;
-        pass.no_break_violations += again.no_break_violations;
+        pass.count(&again);
     }
 
     let caret_rect = accepts_input.then(|| edit.caret_rect(editor, layout, shaper));
@@ -585,12 +635,11 @@ pub(crate) fn prepare_on(
             }
             laid_at = state.scroll_y;
             let again = lay_out_at(layout, editor.document(), laid_at);
-            pass.blocks_laid_out += again.blocks_laid_out;
-            pass.no_break_violations += again.no_break_violations;
+            pass.count(&again);
             if again.blocks_laid_out == 0 {
                 break;
             }
-            state.max_scroll = (layout.total_height() + 2.0 * padding - height).max(0.0);
+            state.max_scroll = furthest_scroll(layout, height);
             state.scroll_y = layout.scroll_for(anchor).clamp(0.0, state.max_scroll);
         }
     }
@@ -607,6 +656,7 @@ pub(crate) fn prepare_on(
         && (state.scroll_y - revealed.scroll_y).abs() < 0.01
         && (revealed.scroll_y - scroll_before).abs() < 0.01;
     state.scroll_y = revealed.scroll_y;
+    state.opened |= has_room || revealed.target.is_some();
     let host_reveal = fitted
         .and(revealed.target)
         .map(|r| r.translated((width - content_width) / 2.0, padding - state.scroll_y));
@@ -614,7 +664,7 @@ pub(crate) fn prepare_on(
         lay_out_at(layout, editor.document(), state.scroll_y);
         if fitted.is_none() {
             for _ in 0..REVEAL_ROUNDS {
-                state.max_scroll = (layout.total_height() + 2.0 * padding - height).max(0.0);
+                state.max_scroll = furthest_scroll(layout, height);
                 let caret = caret_rect.map(|_| edit.caret_rect(editor, layout, shaper));
                 let scroll = crate::view::reveal::Scroll {
                     y: state.scroll_y,
@@ -930,6 +980,9 @@ pub(crate) fn prepare_on(
     state.blocks_to_ask = layout.has_blocks_to_ask();
     effects.animate |= state.blocks_to_ask;
     state.frames += 1;
+    if let Some(kept) = kept.filter(|_| !state.opened) {
+        state.scroll_y = kept;
+    }
     let layout_time = started.elapsed();
     if state.first_layout.is_none() {
         state.first_layout = Some(layout_time);

@@ -590,12 +590,15 @@ impl EditorView {
         self.view.front_end().frame_state().scroll_y()
     }
 
-    /// Scroll by `dy` pixels (positive scrolls down), clamped.
+    /// Scroll by `dy` pixels (positive scrolls down), clamped as
+    /// [`EditorView::set_scroll_y`] clamps.
     pub fn scroll_by(&mut self, dy: f32) {
         self.view.front_end_mut().frame_state_mut().scroll_by(dy);
     }
 
-    /// Set the scroll offset, clamped to the last known range.
+    /// Set the scroll offset, clamped to the last known range. Set before
+    /// the first frame, it is where that frame opens
+    /// ([`FrameState::set_scroll_y`](crate::adapter::front_end::FrameState::set_scroll_y)).
     pub fn set_scroll_y(&mut self, y: f32) {
         self.view.front_end_mut().frame_state_mut().set_scroll_y(y);
     }
