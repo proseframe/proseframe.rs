@@ -1692,8 +1692,10 @@ impl Schema {
         self.instanced.get(family)
     }
 
-    /// Every instanced mark family.
-    #[cfg(feature = "internals")]
+    /// Every instanced mark family, by name: comments and other marks laid
+    /// over a range ([`MarkSpec::annotated`]), inline atoms
+    /// ([`MarkSpec::atomic`]) and inline containers
+    /// ([`MarkSpec::inline_container`]).
     pub fn instanced_marks(&self) -> impl Iterator<Item = &MarkSpec> {
         self.instanced.values()
     }
