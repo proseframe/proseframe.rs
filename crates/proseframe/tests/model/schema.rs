@@ -516,6 +516,10 @@ fn instance_of_reads_every_instanced_family_and_its_kind() {
         .unwrap();
 
     assert_eq!(
+        Vec::from_iter(schema.instanced_marks().map(|spec| spec.name.as_str())),
+        ["citation", "comment"]
+    );
+    assert_eq!(
         schema.instance_of("citation:abc"),
         Some(("citation", "abc", InstanceKind::Atomic))
     );
