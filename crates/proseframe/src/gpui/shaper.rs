@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Font, FontFeatures, Hsla, LineLayout, Pixels, ShapedGlyphs, SharedString, TextRun, Window,
+    Font, FontFeatureTag, FontFeatures, Hsla, LineLayout, Pixels, ShapedGlyphs, SharedString, TextRun, Window,
     WindowTextSystem, WrapBoundary, WrappedLine, WrappedLineLayout, font, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -192,7 +192,8 @@ pub(crate) trait TextSource {
     }
 
     fn place(&self, run: &mut TextRun, position: RunPosition, text: &str, font_size: f32) {
-        let (Some(feature), Some(script)) = (position.feature(), position.script()) else {
+        let feature = position.feature().and_then(|tag| tag.parse().ok());
+        let (Some(feature), Some(script)) = (feature, position.script()) else {
             return;
         };
         let featured = with_feature(&run.font, feature);
@@ -256,7 +257,7 @@ pub(crate) trait TextSource {
         text: &mut String,
         runs: &mut Vec<TextRun>,
     ) {
-        let featured = with_feature(&run.font, "smcp");
+        let featured = with_feature(&run.font, FontFeatureTag::expect_valid(*b"smcp"));
         let lower = |ch: char| ch.is_lowercase();
         let sized = run_fields().scaled(&run, px(font_size), scale);
         if self.face_draws_where(&run.font, &featured, piece, font_size, &lower) {
@@ -391,34 +392,30 @@ fn with_features(font: Font, features: crate::view::typography::FontFeatures) ->
     if settings.peek().is_none() {
         return font;
     }
-    let settings: Vec<(String, u32)> = settings
-        .filter_map(|(tag, value)| Some((std::str::from_utf8(&tag).ok()?.to_owned(), value)))
+    let settings: Vec<(FontFeatureTag, u32)> = settings
+        .filter_map(|(tag, value)| Some((FontFeatureTag::new(tag)?, value)))
         .collect();
-    let mut merged: Vec<(String, u32)> = font
+    let kept = font
         .features
-        .0
+        .tag_value_list()
         .iter()
         .filter(|(tag, _)| !settings.iter().any(|(own, _)| own == tag))
-        .cloned()
-        .collect();
-    merged.extend(settings);
+        .copied();
     Font {
-        features: FontFeatures(Arc::new(merged)),
+        features: FontFeatures::new(kept.chain(settings.iter().copied())),
         ..font
     }
 }
 
-fn with_feature(font: &Font, feature: &str) -> Font {
-    let mut features: Vec<(String, u32)> = font
+fn with_feature(font: &Font, feature: FontFeatureTag) -> Font {
+    let kept = font
         .features
-        .0
+        .tag_value_list()
         .iter()
-        .filter(|(tag, _)| tag != feature)
-        .cloned()
-        .collect();
-    features.push((feature.to_owned(), 1));
+        .filter(|(tag, _)| *tag != feature)
+        .copied();
     Font {
-        features: FontFeatures(Arc::new(features)),
+        features: FontFeatures::new(kept.chain([(feature, 1)])),
         ..font.clone()
     }
 }

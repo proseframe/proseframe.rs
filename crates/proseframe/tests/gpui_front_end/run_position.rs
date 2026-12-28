@@ -41,9 +41,9 @@ impl Superiors {
 
 fn has(font: &Font, feature: &str) -> bool {
     font.features
-        .0
+        .tag_value_list()
         .iter()
-        .any(|(tag, on)| tag == feature && *on == 1)
+        .any(|(tag, on)| tag.as_ref() == feature && *on == 1)
 }
 
 impl PlatformTextSystem for Superiors {
@@ -195,9 +195,9 @@ fn run_of(shaped: &[(String, FontRun)], piece: &str) -> FontRun {
 fn features_of(font: &Font) -> Vec<(&str, u32)> {
     let mut features: Vec<(&str, u32)> = font
         .features
-        .0
+        .tag_value_list()
         .iter()
-        .map(|(tag, value)| (tag.as_str(), *value))
+        .map(|(tag, value)| (tag.as_ref(), *value))
         .collect();
     features.sort_unstable();
     features
