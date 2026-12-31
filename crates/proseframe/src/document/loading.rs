@@ -132,6 +132,13 @@ impl<B: Persistent> Loaded<B> {
             .into());
         }
         let sync = Document::<B>::opening_queue(&mut self.document, &self.version, self.start);
-        Document::wrap(self.backend, profile, session, self.document, self.now, sync)
+        Document::wrap(
+            self.backend,
+            profile,
+            session,
+            self.document,
+            self.now,
+            sync,
+        )
     }
 }
