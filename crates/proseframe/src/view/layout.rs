@@ -240,6 +240,9 @@ pub struct LaidOutPlaceholder {
     pub placeholder: Placeholder,
     /// How many placeholder characters the room was shaped as.
     pub placeholders: usize,
+    /// How much of the room is its [`Placeholder::lead`]: 0 where it
+    /// starts a line.
+    pub lead: f32,
 }
 
 /// A placeholder on screen: room the layout held in place of hidden text
@@ -256,6 +259,9 @@ pub struct PlaceholderBox {
     pub block: usize,
     /// True for a band in place of blocks, false for room on a line.
     pub band: bool,
+    /// How much of the room, at its start, is its [`Placeholder::lead`]:
+    /// 0 where it starts a line.
+    pub lead: f32,
     /// What the application asked for, its label and key included.
     pub placeholder: Placeholder,
 }
@@ -6608,7 +6614,8 @@ impl DocumentLayout {
             let placeholders = (width / unit).round() as usize;
             atom.placeholders = placeholders.clamp(1, max_placeholders);
         }
-        let placeholders: Vec<LaidOutPlaceholder> = hiding
+        let mut lead_at: HashMap<usize, usize> = HashMap::new();
+        let mut placeholders: Vec<LaidOutPlaceholder> = hiding
             .inline
             .iter()
             .map(|(offset, placeholder)| {
@@ -6617,7 +6624,16 @@ impl DocumentLayout {
                     clippy::cast_sign_loss,
                     reason = "a float cast saturates: a negative width is 0"
                 )]
-                let n = (placeholder.extent() / unit).round() as usize;
+                let whole = |width: f32| (width / unit).round() as usize;
+                let n = whole(placeholder.extent()).min(max_placeholders(unit));
+                let lead = if placeholder.breaks.before() {
+                    whole(placeholder.lead.max(0.0)).min(n.saturating_sub(1))
+                } else {
+                    0
+                };
+                if lead > 0 {
+                    lead_at.insert(*offset, lead);
+                }
                 let span = hiding
                     .spans
                     .iter()
@@ -6628,10 +6644,12 @@ impl DocumentLayout {
                     offset: *offset,
                     span,
                     placeholder: placeholder.clone(),
-                    placeholders: n.min(max_placeholders(unit)),
+                    placeholders: n,
+                    lead: lead as f32 * unit,
                 }
             })
             .collect();
+        let mut leads: Vec<(usize, usize)> = Vec::new();
         for token in &mut tokens {
             let unit = unit_of(&run_at(token.offset));
             token.unit = unit;
@@ -6701,6 +6719,17 @@ impl DocumentLayout {
             sub_byte_of_real.push(substituted.len());
             match width_of(i, ch) {
                 Some(n) => {
+                    let lead = lead_at.get(&i).copied().unwrap_or(0);
+                    let opens = substituted.is_empty() || substituted.ends_with('\n');
+                    let held = if opens { 0 } else { lead };
+                    for _ in 0..held {
+                        atom_bytes.push(substituted.len(), None);
+                        substituted.push(' ');
+                    }
+                    if lead > 0 {
+                        leads.push((i, sub_index + held));
+                    }
+                    let n = n - lead;
                     let from = substituted.len();
                     let space = n > 0 && ends_in_space(i);
                     for k in 0..n {
@@ -6719,7 +6748,7 @@ impl DocumentLayout {
                         openings.extend(breaks.before().then_some(from));
                         openings.extend(breaks.after().then_some(glue_end));
                     }
-                    sub_index += n;
+                    sub_index += held + n;
                 }
                 None => {
                     let mut one = [0u8; 4];
@@ -6784,6 +6813,15 @@ impl DocumentLayout {
             (indent, setting.with_soft(&soft, &glued, &openings)),
         );
         let violations = crate::view::shaper::no_break_violations(&shaped, &no_break);
+        for (offset, after) in leads {
+            if !shaped.fragments.iter().any(|f| f.char_range.start == after) {
+                continue;
+            }
+            sub_of_real[offset] = after;
+            if let Some(laid) = placeholders.iter_mut().find(|p| p.offset == offset) {
+                laid.lead = 0.0;
+            }
+        }
         shaped.fragments = real_fragments(&shaped.fragments, text, &sub_of_real);
         let mut visual = bidi::real_rows(visual, &shaped.fragments, &sub_of_real);
         if !soft.is_empty() {
@@ -7025,6 +7063,7 @@ impl DocumentLayout {
                         range,
                         block: index,
                         band: true,
+                        lead: 0.0,
                         placeholder: band.clone(),
                     });
                 }
@@ -7054,6 +7093,7 @@ impl DocumentLayout {
                     range,
                     block: index,
                     band: false,
+                    lead: laid.lead,
                     placeholder: laid.placeholder.clone(),
                 });
             }
