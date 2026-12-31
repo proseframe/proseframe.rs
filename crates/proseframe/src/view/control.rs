@@ -176,21 +176,6 @@ pub struct Posture {
     pub mac: bool,
 }
 
-impl Posture {
-    /// A view that owns input and is editable, in the light theme, with
-    /// motion not reduced; `mac` picks the Mac's line-edge convention.
-    pub fn new(mac: bool) -> Posture {
-        Posture {
-            input: InputOwner::View,
-            theme: Theme::light(),
-            reduced_motion: false,
-            accepts_input: true,
-            editable: true,
-            mac,
-        }
-    }
-}
-
 /// What the adapter must do once a handler has returned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
