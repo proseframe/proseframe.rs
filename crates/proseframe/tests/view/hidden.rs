@@ -536,6 +536,41 @@ fn a_line_breaks_beside_an_inline_placeholders_room_only_where_it_says() {
 }
 
 #[test]
+fn a_rooms_lead_is_dropped_where_the_room_starts_a_line() {
+    use PlaceholderBreaks::{Before, Neither};
+    let said = "the hoses._Okay then";
+    let cases = [
+        (said, Before, 300.0, (0, 100.0, 40.0, 20.0)),
+        (said, Before, 150.0, (1, 0.0, 20.0, 0.0)),
+        ("_Okay then", Before, 300.0, (0, 0.0, 20.0, 0.0)),
+        (said, Neither, 300.0, (0, 100.0, 40.0, 0.0)),
+    ];
+    for (text, breaks, width, room) in cases {
+        for wrap in [TextWrap::Auto, TextWrap::Balance, TextWrap::Pretty] {
+            let at = text.find('_').expect("the hidden character");
+            let mut editor = Editor::with_document(paragraph(text), config());
+            let place = Placeholder::inline(40.0, "gap")
+                .with_breaks(breaks)
+                .with_lead(20.0);
+            let hidden = HiddenRange::omitted(at + 1..at + 2).with_placeholder(place);
+            editor.set_hidden_text("gap", Rc::new(Fixed(vec![hidden])));
+            let mut typography = typography();
+            typography.body_wrap = wrap;
+            let mut layout = DocumentLayout::new(typography);
+            layout.set_width(width);
+            layout.set_hiding(Some(editor.hiding().clone()));
+            layout.sync(editor.document());
+            layout.layout_all(editor.document(), &SHAPER);
+            let block = layout.block_layout(0).expect("laid out");
+            let (on, x0, x1) = block.atom_box(at).expect("the room");
+            let boxes = layout.placeholders_in(0.0..1000.0);
+            let laid = (on, x0, x1 - x0, boxes[0].lead);
+            assert_eq!(laid, room, "{text:?} {breaks:?} at {width}, {wrap:?}");
+        }
+    }
+}
+
+#[test]
 fn a_paragraph_all_hidden_keeps_a_line_for_its_inline_placeholder() {
     let doc = document_of(
         schema(),

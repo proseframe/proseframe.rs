@@ -38,7 +38,8 @@ pub enum PlaceholderBreaks {
     /// no-break space would.
     #[default]
     Neither,
-    /// Before the room, which then starts the next line at its full width.
+    /// Before the room, which then starts the next line at its full width,
+    /// less any [`Placeholder::lead`].
     Before,
     /// After the room, so what follows it can start the next line.
     After,
@@ -75,6 +76,10 @@ pub struct Placeholder {
     pub draws_own_selection: bool,
     /// Room on a line only: where the line may break beside it.
     pub breaks: PlaceholderBreaks,
+    /// Room on a line only: how much of its width, at its start, only
+    /// parts it from what is before it on the line, and is dropped when
+    /// the room starts a line.
+    pub lead: f32,
 }
 
 impl Placeholder {
@@ -86,6 +91,7 @@ impl Placeholder {
             key: 0,
             draws_own_selection: false,
             breaks: PlaceholderBreaks::Neither,
+            lead: 0.0,
         }
     }
 
@@ -98,6 +104,7 @@ impl Placeholder {
             key: 0,
             draws_own_selection: false,
             breaks: PlaceholderBreaks::Neither,
+            lead: 0.0,
         }
     }
 
@@ -121,6 +128,18 @@ impl Placeholder {
     #[must_use]
     pub fn with_breaks(mut self, breaks: PlaceholderBreaks) -> Placeholder {
         self.breaks = breaks;
+        self
+    }
+
+    /// This room with the first `lead` of its width dropped when it starts
+    /// a line, as a space there would be: for a label or a chip that lines
+    /// up with the text's edge. It counts only where the line may break
+    /// before the room ([`Self::with_breaks`]), and
+    /// [`crate::extension::layout::PlaceholderBox::lead`] says how much
+    /// was laid out.
+    #[must_use]
+    pub fn with_lead(mut self, lead: f32) -> Placeholder {
+        self.lead = lead;
         self
     }
 
