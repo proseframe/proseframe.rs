@@ -31,7 +31,7 @@ Pick the guide for the framework you have, and check two prerequisites. Every ne
 
 Sections: Which guide to read; Before you start.
 
-One sentence per guide saying when to pick it (GPUI, egui, no window yet, another framework). Rust versions from `crates/proseframe/Cargo.toml`: 1.90 for the defaults, 1.95 for `egui` and `yrs`, 1.100 for `gpui`. Used on macOS, untested elsewhere. The draft's "1.85" and its draft note go.
+One sentence per guide saying when to pick it (GPUI, egui, no window yet, another framework). The Rust version from `crates/proseframe/Cargo.toml`: 1.100. Used on macOS, untested elsewhere. The draft's "1.85" and its draft note go.
 
 One `sh` line with `cargo add`. Verified against the manifest.
 
@@ -389,7 +389,7 @@ No samples. Links: the two license files.
 
 Nothing below is published without a check on the day of writing.
 
-- Rust versions: 1.90 default, 1.88 without default features, 1.95 for `egui`, `yrs`, 1.100 for `gpui` (`crates/check-msrv.sh`).
+- Rust version: 1.100, with every feature (`crates/check-msrv.sh`).
 - "Experimental" applies to `yrs` and `egui` only; `reflow` is off by default but not experimental.
 - Platform claims: the accessibility forwarder and the HTML pasteboard are macOS-only (the `cfg(target_os = "macos")` dependencies); right-to-left text is unsupported in both front ends; nothing beyond macOS has been run.
 - egui: plain-text clipboard only; fonts fixed to the embedded Noto Serif; any 0.36 release.

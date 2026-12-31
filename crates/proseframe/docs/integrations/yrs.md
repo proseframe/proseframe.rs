@@ -10,7 +10,7 @@ The Yrs store is experimental. We built it to test the store trait with another 
 
 ## Turn it on
 
-The `yrs` feature is off by default and needs Rust 1.95. Open a new document with `with_store`, and a saved one with the store's `load` and `Document::open`.
+The `yrs` feature is off by default. Open a new document with `with_store`, and a saved one with the store's `load` and `Document::open`.
 
 ```toml
 [dependencies]

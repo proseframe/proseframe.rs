@@ -7,10 +7,6 @@ target="${CARGO_TARGET_DIR:-$repo/target}"
 case "$target" in /*) ;; *) target="$repo/$target" ;; esac
 work="${MSRV_TARGET_DIR:-$target/msrv}"
 
-FEATURE_RUST="1.95"
-FEATURE_SET="yrs,egui"
-GPUI_RUST="1.100"
-
 meta="$(cargo metadata --manifest-path "$here/proseframe/Cargo.toml" --no-deps --format-version 1)"
 read -r version msrv < <(printf '%s' "$meta" | python3 -c '
 import json, sys
@@ -46,22 +42,18 @@ pkg="$work/pkg/proseframe-$version"
 printf '\n[workspace]\n' >>"$pkg/Cargo.toml"
 
 check() {
-  local toolchain="$1"
-  shift
   echo
-  echo "==> cargo +$toolchain check --lib --locked $*"
+  echo "==> cargo +$msrv check --lib --locked $*"
   (
     cd /
-    CARGO_TARGET_DIR="$work/target-$toolchain" cargo "+$toolchain" check --manifest-path "$pkg/Cargo.toml" --lib --locked "$@"
+    CARGO_TARGET_DIR="$work/target-$msrv" cargo "+$msrv" check --manifest-path "$pkg/Cargo.toml" --lib --locked "$@"
   )
 }
 
 ensure_toolchain "$msrv"
-check "$msrv" --no-default-features
-check "$msrv" --features automerge
-ensure_toolchain "$FEATURE_RUST"
-check "$FEATURE_RUST" --features "$FEATURE_SET"
-ensure_toolchain "$GPUI_RUST"
-check "$GPUI_RUST" --features gpui
+check --no-default-features
+check --features automerge
+check --features yrs,egui
+check --features gpui
 echo
-echo "ok: proseframe $version builds on Rust $msrv (none, automerge), $FEATURE_RUST ($FEATURE_SET) and $GPUI_RUST (gpui)"
+echo "ok: proseframe $version builds on Rust $msrv (none; automerge; yrs,egui; gpui)"

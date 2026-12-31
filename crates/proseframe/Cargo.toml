@@ -2,7 +2,7 @@
 name = "proseframe"
 version = "0.3.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.100"
 description = "A pluggable rich text editor for native Rust apps: bring your own document store (Automerge, in-memory, Yrs) and GUI framework (GPUI, egui). Pre-release; the API is unstable."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/proseframe/proseframe.rs"

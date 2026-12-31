@@ -9,7 +9,7 @@ impl Fenwick {
         tree.extend(values);
         let n = tree.len() - 1;
         for i in 1..=n {
-            let j = i + (i & i.wrapping_neg());
+            let j = i + i.isolate_lowest_one();
             if j <= n {
                 tree[j] += tree[i];
             }
@@ -26,7 +26,7 @@ impl Fenwick {
         let mut k = i + 1;
         while k <= n {
             self.tree[k] = self.tree[k].wrapping_add_signed(delta);
-            k += k & k.wrapping_neg();
+            k += k.isolate_lowest_one();
         }
     }
 
@@ -35,7 +35,7 @@ impl Fenwick {
         let mut sum = 0;
         while k > 0 {
             sum += self.tree[k];
-            k -= k & k.wrapping_neg();
+            k -= k.isolate_lowest_one();
         }
         sum
     }

@@ -13,7 +13,7 @@ Proseframe is one crate, `proseframe`, with a feature for each front-end adapter
 
 ## Before you start
 
-Rust 1.90 or newer builds the crate with no feature on, and with `automerge`. The `egui` and `yrs` features need Rust 1.95 and the `gpui` feature needs Rust 1.100, because the releases they build on do. GPUI follows the latest stable Rust.
+Proseframe needs Rust 1.100 or newer. GPUI follows the latest stable Rust, so expect this to rise with it.
 
 Proseframe is developed on macOS, and its test suites run on macOS and Linux. Nobody has tried it on Windows yet.
 
