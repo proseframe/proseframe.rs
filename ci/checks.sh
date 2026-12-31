@@ -72,7 +72,7 @@ if [ -n "$host_triple" ] && [ -z "${CHECKS_NO_TEST_LIMIT-}" ]; then
 fi
 
 CRATES=(proseframe proseframe-cosmic proseframe-review)
-WINDOW_CRATES=(proseframe-examples)
+WINDOW_CRATES=(proseframe-examples proseframe-docs-tests)
 PROSEFRAME_FAMILY="proseframe proseframe-cosmic proseframe-review proseframe-docs-tests"
 
 FEATURES=(automerge yrs gpui egui hyphenation reflow skip-ink)
@@ -409,9 +409,9 @@ step_clippy() {
   fi
 
   local ours
-  ours='^warning: `(proseframe|proseframe-cosmic|proseframe-review|proseframe-examples)`'
-  ours+='|^crates/(proseframe|proseframe-cosmic|proseframe-review|proseframe-examples)/[^ ]*:[0-9]+:[0-9]+: (warning|error)'
-  ours+='|^ *--> crates/(proseframe|proseframe-cosmic|proseframe-review|proseframe-examples)/'
+  ours='^warning: `(proseframe|proseframe-cosmic|proseframe-review|proseframe-examples|proseframe-docs-tests)`'
+  ours+='|^crates/(proseframe|proseframe-cosmic|proseframe-review|proseframe-examples|proseframe-docs-tests)/[^ ]*:[0-9]+:[0-9]+: (warning|error)'
+  ours+='|^ *--> crates/(proseframe|proseframe-cosmic|proseframe-review|proseframe-examples|proseframe-docs-tests)/'
   if grep -nE "$ours" "$log"; then
     echo
     echo "clippy: the lines above are warnings in our crates; fix them." >&2

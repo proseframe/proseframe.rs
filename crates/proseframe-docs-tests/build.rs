@@ -1,4 +1,7 @@
-use std::{env, fs, path::{Path, PathBuf}};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -30,5 +33,9 @@ fn main() {
             page.display()
         ));
     }
-    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("pages.rs"), src).unwrap();
+    fs::write(
+        Path::new(&env::var("OUT_DIR").unwrap()).join("pages.rs"),
+        src,
+    )
+    .unwrap();
 }

@@ -21,3 +21,6 @@ gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit"] }
 egui = "0.36"
 eframe = "0.36"
+
+[lints.cargo]
+unused_dependencies = "allow"
