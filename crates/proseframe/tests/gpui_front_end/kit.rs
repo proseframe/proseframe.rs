@@ -1,16 +1,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[cfg(feature = "gpui")]
 use gpui::ScrollEvent;
 use gpui::{
     AppContext, Context, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
     MouseButton, ParentElement, Pixels, Point, Render, ScrollDelta, Styled, TestAppContext,
     VisualTestContext, Window, div, point, px,
 };
-#[cfg(not(feature = "gpui"))]
-#[allow(deprecated)]
-type ScrollEvent = gpui::ScrollWheelEvent;
 use proseframe::adapter::front_end::FrontEnd;
 use proseframe::adapter::front_end::ViewFrontEnd;
 use proseframe::document::Feature;

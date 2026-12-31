@@ -1,5 +1,3 @@
-#![cfg(feature = "gpui")]
-
 use std::time::Duration;
 
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, px, size};

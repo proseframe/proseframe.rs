@@ -82,15 +82,6 @@ struct Slot {
     child: AnyElement,
 }
 
-#[cfg(not(feature = "gpui"))]
-impl gpui::IntoElement for Slot {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Slot {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -138,7 +129,6 @@ impl Element for Slot {
         self.child.paint(window, cx);
     }
 
-    #[cfg(feature = "gpui")]
     fn a11y_role(&self) -> Option<gpui::accesskit::Role> {
         Some(gpui::accesskit::Role::GenericContainer)
     }

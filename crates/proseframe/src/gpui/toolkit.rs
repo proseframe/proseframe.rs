@@ -2,11 +2,11 @@ use std::any::Any;
 use std::time::Duration;
 
 use gpui::{
-    App, BorderStyle, Bounds, ClipboardItem, PathBuilder, PathStyle, Pixels, SharedString, Window,
-    point, px, quad, size,
+    App, BorderStyle, Bounds, ClipboardItem, PathBuilder, PathStyle, Pixels, Point, ShapedLine,
+    SharedString, StrokeOptions, TextAlign, Window, point, px, quad, size,
 };
 
-use crate::gpui::compat::{content_mask, paint_layer, paint_line, stroke_options, text_run};
+use crate::gpui::compat::{content_mask, text_run};
 use crate::gpui::convert::{hsla, rgba};
 use crate::gpui::glyphs::{
     paint_block_glyphs, paint_block_shadow, paint_block_text, paint_line_glyphs,
@@ -30,7 +30,6 @@ fn bounds(r: Rect) -> Bounds<Pixels> {
 
 pub(crate) struct GpuiSurface<'a> {
     painter: GpuiPainter<'a>,
-    layer: Bounds<Pixels>,
     theme: Theme,
     typography: &'a Typography,
     opacity: f32,
@@ -41,12 +40,10 @@ impl<'a> GpuiSurface<'a> {
         window: &'a mut Window,
         cx: &'a mut App,
         (frame, origin): (Frame, (f32, f32)),
-        layer: Bounds<Pixels>,
         typography: &'a Typography,
     ) -> GpuiSurface<'a> {
         GpuiSurface {
             painter: GpuiPainter::new(window, cx, frame, origin),
-            layer,
             theme: frame.theme,
             typography,
             opacity: 1.0,
@@ -81,11 +78,10 @@ impl<'a> GpuiSurface<'a> {
         paint: &mut dyn FnMut(&mut dyn Surface),
     ) {
         let (placed, scale) = (self.painter.placed(), self.painter.scale());
-        let (layer, typography, opacity) = (self.layer, self.typography, self.opacity);
+        let (typography, opacity) = (self.typography, self.opacity);
         let (window, cx) = self.painter.window_and_app();
         scope(window, &mut |window| {
-            let mut inner =
-                GpuiSurface::new(window, &mut *cx, placed, layer, typography).scaled(scale);
+            let mut inner = GpuiSurface::new(window, &mut *cx, placed, typography).scaled(scale);
             inner.opacity = opacity;
             paint(&mut inner);
         });
@@ -181,6 +177,16 @@ impl<'a> GpuiSurface<'a> {
     }
 }
 
+fn paint_line(
+    line: &ShapedLine,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+}
+
 impl Surface for GpuiSurface<'_> {
     fn fill_rect(&mut self, rect: Rect, radius: f32, color: Color) {
         self.fill_bordered_rect(rect, radius, color, 0.0, Color::TRANSPARENT);
@@ -216,10 +222,11 @@ impl Surface for GpuiSurface<'_> {
             return;
         }
         let scale = self.painter.scale();
-        let mut builder = PathBuilder::default().with_style(PathStyle::Stroke(stroke_options(
-            width * scale,
-            MITER_LIMIT,
-        )));
+        let mut builder = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+            line_width: width * scale,
+            miter_limit: MITER_LIMIT,
+            ..StrokeOptions::default()
+        }));
         let mut points = points.iter().map(|&p| {
             let (x, y) = self.at(p);
             point(px(x), px(y))
@@ -321,8 +328,7 @@ impl Surface for GpuiSurface<'_> {
             paint(self);
             return;
         }
-        let layer = self.layer;
-        self.inside(|window, body| paint_layer(window, layer, body), paint);
+        self.inside(|window, body| window.paint_layer(body), paint);
     }
 
     fn set_opacity(&mut self, opacity: f32) {

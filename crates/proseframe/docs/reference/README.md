@@ -6,10 +6,10 @@ The crate's rustdoc is the reference for every public item. These pages group co
 
 ## The API on docs.rs
 
-Find the API at [docs.rs/proseframe](https://docs.rs/proseframe). docs.rs builds it with the `automerge`, `gpui-crates`, `egui`, `yrs` and `reflow` features, and not `gpui`, which needs GPUI from Zed's repository through a patch docs.rs cannot add. Build the same locally:
+Find the API at [docs.rs/proseframe](https://docs.rs/proseframe). docs.rs builds it with the `automerge`, `gpui`, `egui`, `yrs`, `reflow` and `skip-ink` features. Build the same locally:
 
 ```sh
-cargo doc -p proseframe --open --features automerge,gpui-crates,egui,yrs,reflow
+cargo doc -p proseframe --open --features automerge,gpui,egui,yrs,reflow,skip-ink
 ```
 
 | Module | What it holds |
@@ -18,7 +18,7 @@ cargo doc -p proseframe --open --features automerge,gpui-crates,egui,yrs,reflow
 | `proseframe::engine` | `Editor`, `Command`, `Selection`, `SurfaceConfig`, `Keymap`, input rules, plugins, HTML |
 | `proseframe::store` | `Store`, `Capabilities`, `MemoryStore`, the Automerge and Yrs stores, `store::testing` |
 | `proseframe::view` | `DocumentLayout`, `Shaper`, `FrontEnd`, extensions, theme, typography, `test_host` |
-| `proseframe::gpui` | `EditorView` and its events, with `gpui` or `gpui-crates` |
+| `proseframe::gpui` | `EditorView` and its events, with `gpui` |
 | `proseframe::egui` | `EditorWidget`, with `egui` |
 
 ## Tables in these docs
@@ -31,8 +31,7 @@ cargo doc -p proseframe --open --features automerge,gpui-crates,egui,yrs,reflow
 |---|---|---|
 | `automerge` | no | the Automerge store, `Document::new`, `Document::load` and `Editor::new` |
 | `yrs` | no | the Yrs store (experimental) |
-| `gpui` | no | the GPUI adapter for GPUI from Zed's repository, with the accessibility tree |
-| `gpui-crates` | no | the GPUI adapter, for GPUI 0.2 from crates.io |
+| `gpui` | no | the GPUI adapter, for GPUI 0.3, with the accessibility tree |
 | `egui` | no | the egui adapter (experimental) |
 | `reflow` | no | animated reflow when hidden text changes |
 | `testing` | no | `store::testing`, `model::testing`'s store choice, `Document::press` and `Document::compose`, and the headless frame, for tests |

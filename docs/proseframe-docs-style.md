@@ -72,8 +72,8 @@ Each page has one job. The modes below are a guide, not a template. Sections don
 
   ```text
   > [!TIP]
-  > Keep `version = "0.2"` on the patch line. Zed's repository also holds a
-  > lint fixture named `gpui`, and without the version Cargo finds two.
+  > Your app and Proseframe must use the same GPUI. If yours comes from
+  > GPUI's repository, patch the crates.io name to the same commit.
   ```
 
   Use `[!NOTE]` for background, `[!TIP]` for help, and `[!WARNING]` for something that loses data or breaks a build. Keep asides rare, at most one or two a page.
@@ -132,7 +132,7 @@ These rules keep every sample true, and they stay strict.
 - **Name the file** in a first-line comment of a complete sample (`// src/main.rs`).
 - **Comment the surprise, not the syntax.**
 - **Synthetic content.** Sample text is plain English about neutral things like a trip or a meeting note. Never use anything from `fixtures/transcripts/`, which holds private research data.
-- **Placeholders** use angle brackets and say where the value comes from: `rev = "<the Zed commit your app uses>"`.
+- **Placeholders** use angle brackets and say where the value comes from: `rev = "<the GPUI commit your app uses>"`.
 - **Link a public item** to docs.rs the first time a page mentions it. Don't paste type signatures into prose.
 - **Keep anchors working.** Other pages link to headings. If you rename a heading, fix every link to it.
 

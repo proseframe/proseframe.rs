@@ -44,7 +44,7 @@ pub(crate) fn font_id(id: gpui::FontId) -> FontId {
 }
 
 pub(crate) fn glyph_id(id: gpui::GlyphId) -> GlyphId {
-    GlyphId(crate::gpui::compat::glyph_number(id))
+    GlyphId(id.0)
 }
 
 pub(crate) fn font_weight(weight: gpui::FontWeight) -> FontWeight {

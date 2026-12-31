@@ -1,5 +1,3 @@
-#![cfg(feature = "gpui")]
-
 use crate::support::paragraphs;
 use crate::view_common::geometry;
 use crate::view_common::right_to_left;

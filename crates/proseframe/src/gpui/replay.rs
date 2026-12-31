@@ -64,7 +64,6 @@ pub(crate) struct Job {
     painting: Rc<Painting>,
     extensions: Vec<Box<dyn Extension>>,
     typography: Typography,
-    bounds: Bounds<Pixels>,
     painted: Vec<bool>,
     animate: bool,
 }
@@ -132,14 +131,12 @@ impl Replay {
     pub(crate) fn start(
         cell: &RefCell<Option<Job>>,
         (painting, extensions, typography): (Rc<Painting>, Vec<Box<dyn Extension>>, Typography),
-        bounds: Bounds<Pixels>,
     ) {
         *cell.borrow_mut() = Some(Job {
             painted: vec![false; painting.pieces.len()],
             painting,
             extensions,
             typography,
-            bounds,
             animate: false,
         });
     }
@@ -207,15 +204,6 @@ struct PartElement {
     part: usize,
 }
 
-#[cfg(not(feature = "gpui"))]
-impl gpui::IntoElement for PartElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for PartElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -267,7 +255,6 @@ impl Element for PartElement {
             painting,
             extensions,
             typography,
-            bounds,
             painted,
             animate,
         }) = job.as_mut()
@@ -275,13 +262,8 @@ impl Element for PartElement {
             return;
         };
         let shaper = PaintShaper::of(window, typography.clone());
-        let mut surface = GpuiSurface::new(
-            window,
-            cx,
-            (painting.frame, painting.origin),
-            *bounds,
-            typography,
-        );
+        let mut surface =
+            GpuiSurface::new(window, cx, (painting.frame, painting.origin), typography);
         *animate |= painting.paint_piece(self.part, extensions, typography, &shaper, &mut surface);
         if let Some(fresh) = painted.get_mut(self.part) {
             *fresh = true;

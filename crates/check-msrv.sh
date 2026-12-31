@@ -9,6 +9,7 @@ work="${MSRV_TARGET_DIR:-$target/msrv}"
 
 FEATURE_RUST="1.95"
 FEATURE_SET="yrs,egui"
+GPUI_RUST="1.100"
 
 meta="$(cargo metadata --manifest-path "$here/proseframe/Cargo.toml" --no-deps --format-version 1)"
 read -r version msrv < <(printf '%s' "$meta" | python3 -c '
@@ -58,8 +59,9 @@ check() {
 ensure_toolchain "$msrv"
 check "$msrv" --no-default-features
 check "$msrv" --features automerge
-check "$msrv" --features gpui-crates
 ensure_toolchain "$FEATURE_RUST"
 check "$FEATURE_RUST" --features "$FEATURE_SET"
+ensure_toolchain "$GPUI_RUST"
+check "$GPUI_RUST" --features gpui
 echo
-echo "ok: proseframe $version builds on Rust $msrv (none, automerge, gpui-crates) and $FEATURE_RUST ($FEATURE_SET)"
+echo "ok: proseframe $version builds on Rust $msrv (none, automerge), $FEATURE_RUST ($FEATURE_SET) and $GPUI_RUST (gpui)"

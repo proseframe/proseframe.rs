@@ -31,7 +31,7 @@ Pick the guide for the framework you have, and check two prerequisites. Every ne
 
 Sections: Which guide to read; Before you start.
 
-One sentence per guide saying when to pick it (GPUI, egui, no window yet, another framework). Rust versions from `crates/proseframe/Cargo.toml`: 1.90 for the defaults, 1.95 for `gpui-git`, `egui` and `yrs`. Used on macOS, untested elsewhere. The draft's "1.85" and its draft note go.
+One sentence per guide saying when to pick it (GPUI, egui, no window yet, another framework). Rust versions from `crates/proseframe/Cargo.toml`: 1.90 for the defaults, 1.95 for `egui` and `yrs`, 1.100 for `gpui`. Used on macOS, untested elsewhere. The draft's "1.85" and its draft note go.
 
 One `sh` line with `cargo add`. Verified against the manifest.
 
@@ -53,11 +53,11 @@ No GPUI or egui types. Links: both framework guides, `concepts/documents.md`, `c
 
 Put a working editor in your GPUI app: a document you can type into, format and save. GPUI developers. 800 words, 90 lines.
 
-Sections: Which GPUI are you using; Create or open a document; Create the editor view; Put it in your layout; Save the document; Add a toolbar; Make it yours; What is next.
+Sections: Add the dependencies; Create or open a document; Create the editor view; Put it in your layout; Save the document; Add a toolbar; Make it yours; What is next.
 
-Keep the draft's compatibility table (Zed repository with `gpui-git`, crates.io 0.2 with `gpui`; screen readers and reduced motion only with `gpui-git`), the `[patch.crates-io]` line with `version = "0.2"` and why (manifest comment on the `gpui` dependency), and the "tested with" commit taken from the manifest. The complete view file follows the dependency block, before any fragment. Re-check each fact kept from the draft: fonts inherit from the surrounding element (`gpui/fonts.rs`, `examples/inherited_fonts.rs`); `EditorEvent::Changed` once per change, never for selection, focus, scrolling or styling, and `Failed`, `HeightChanged`, `Reveal` named in a sentence each (`gpui/view.rs`); `view.execute` then `cx.notify()`; `with_document_mut(|doc| doc.save())` is a `Result`; history is not saved; `set_themes`, `with_typography`, `set_typography`; read-only is `set_editable(false)` (the draft's field assignment is stale; `docs/audits/proseframe-audit-2026-10-01/API-CHANGES-0.2.md`, "Docs that show the old API"). Imports use module paths.
+One dependency block: GPUI 0.3 and `gpui_platform` from crates.io, and Proseframe with `gpui`. A `[patch.crates-io]` line covers an app that builds GPUI from its repository. The complete view file follows the dependency block, before any fragment. Re-check each fact kept from the draft: fonts inherit from the surrounding element (`gpui/fonts.rs`, `examples/inherited_fonts.rs`); `EditorEvent::Changed` once per change, never for selection, focus, scrolling or styling, and `Failed`, `HeightChanged`, `Reveal` named in a sentence each (`gpui/view.rs`); `view.execute` then `cx.notify()`; `with_document_mut(|doc| doc.save())` is a `Result`; history is not saved; `set_themes`, `with_typography`, `set_typography`; read-only is `set_editable(false)` (the draft's field assignment is stale; `docs/audits/proseframe-audit-2026-10-01/API-CHANGES-0.2.md`, "Docs that show the old API"). Imports use module paths.
 
-`toml` blocks; the complete view file is `rust,no_run` under `gpui-git`; fragments needing a `Window` or `Context` are `rust,ignore` excerpts of that file or of `examples/note_boxes.rs`, named before each.
+`toml` blocks; the complete view file is `rust,no_run` under `gpui`; fragments needing a `Window` or `Context` are `rust,ignore` excerpts of that file or of `examples/note_boxes.rs`, named before each.
 
 One clause each on positions, stores and commands, no more. Links: `getting-started/README.md`, `concepts/stores.md`, `concepts/editor-and-commands.md#surface-configuration`, `how-to/build-a-toolbar.md`, `how-to/style.md`, `how-to/save-load-and-merge.md`, `reference/commands.md`.
 
@@ -343,7 +343,7 @@ Find the API on docs.rs and the tables that are easier to read than rustdoc. Eve
 
 Sections: The API on docs.rs; Tables in these docs; Feature flags.
 
-The docs.rs URL pattern; docs.rs builds with `gpui`, `egui`, `yrs` and `reflow` but not `gpui-git` (`Cargo.toml`, `[package.metadata.docs.rs]`); the module map in one table; links to the three tables.
+The docs.rs URL pattern; docs.rs builds with `automerge`, `gpui`, `egui`, `yrs`, `reflow` and `skip-ink` (`Cargo.toml`, `[package.metadata.docs.rs]`); the module map in one table; links to the three tables.
 
 One `sh` line for `cargo doc --open --features ...`.
 
@@ -389,8 +389,7 @@ No samples. Links: the two license files.
 
 Nothing below is published without a check on the day of writing.
 
-- The Zed commit "tested with": `crates/proseframe/Cargo.toml` says `0a514d7ef59c6357878a244fdf8365d03c504767`, `crates/proseframe-examples/Cargo.toml` pins `0a514d7ef59c6357878a244fdf8365d03c504767`. Run `crates/check-gpui-versions.sh` or ask the owner.
-- Rust versions: 1.90 default, 1.88 without default features, 1.95 for `gpui-git`, `egui`, `yrs` (`crates/check-msrv.sh`).
+- Rust versions: 1.90 default, 1.88 without default features, 1.95 for `egui`, `yrs`, 1.100 for `gpui` (`crates/check-msrv.sh`).
 - "Experimental" applies to `yrs` and `egui` only; `reflow` is off by default but not experimental.
 - Platform claims: the accessibility forwarder and the HTML pasteboard are macOS-only (the `cfg(target_os = "macos")` dependencies); right-to-left text is unsupported in both front ends; nothing beyond macOS has been run.
 - egui: plain-text clipboard only; fonts fixed to the embedded Noto Serif; any 0.36 release.
@@ -422,7 +421,7 @@ Batch A, the model: `concepts/README.md`, `concepts/documents.md`, `concepts/sch
 
 Batch B, the engine and reference: `concepts/editor-and-commands.md`, `concepts/undo-and-merging.md`, `concepts/stores.md`, `concepts/view-and-front-ends.md`, `reference/README.md`, `reference/commands.md`, `reference/keymap-and-input-rules.md`. Depends on A's anchors. Generates the two tables from the code.
 
-Batch C, getting started and app how-tos: `getting-started/README.md`, `getting-started/headless.md`, `getting-started/gpui.md`, `getting-started/egui.md`, `how-to/build-a-toolbar.md`, `how-to/save-load-and-merge.md`, `how-to/style.md`, `how-to/fit-to-content.md`, `how-to/hide-text.md`. Depends on A and B anchors. Does not touch `other-frameworks.md`. Settles the Zed commit question before the GPUI guide.
+Batch C, getting started and app how-tos: `getting-started/README.md`, `getting-started/headless.md`, `getting-started/gpui.md`, `getting-started/egui.md`, `how-to/build-a-toolbar.md`, `how-to/save-load-and-merge.md`, `how-to/style.md`, `how-to/fit-to-content.md`, `how-to/hide-text.md`. Depends on A and B anchors. Does not touch `other-frameworks.md`.
 
 Batch D, extending and integrating: `how-to/custom-blocks-and-atoms.md`, `how-to/formatting-and-shortcuts.md`, `how-to/annotations-extension.md`, `integrations/write-a-front-end.md` (the `git mv`), `integrations/automerge.md`, `integrations/yrs.md`, `integrations/write-a-store.md`. Depends on A and B anchors.
 
@@ -430,7 +429,6 @@ Until A's harness crate is on master, B to D verify with the style sheet's `/tmp
 
 ## Open questions for the owner
 
-- Which Zed commit the GPUI guide names as tested.
 - Root re-exports (README proposal 2) or a changed sample.
 - Whether `CONTRIBUTING.md` exists before the docs publish.
 - Whether the harness crate joins `ci/checks.sh`.

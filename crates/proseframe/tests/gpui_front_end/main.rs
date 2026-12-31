@@ -1,13 +1,9 @@
 //! proseframe's integration tests: the GPUI front end's suites, as one
-//! test binary (`gpui-crates` feature, and `gpui`, which builds on it).
+//! test binary (`gpui` feature).
 //! Run one with `cargo test -p proseframe --features gpui --test gpui_front_end <module>::`.
 //!
-//! Every suite builds on crates.io GPUI 0.2 as well as on Zed's
-//! (crates/check-gpui-versions.sh builds `--test 'gpui_*'` on both). The
-//! few that need Zed's API compile to nothing without `gpui`
-//! (`caret_blink`, `right_to_left`, which needs GPUI's headless window
-//! over a text system of the test's own) or pick the API they call by
-//! it; `reflow` needs the `reflow` feature.
+//! `reflow` needs the `reflow` feature. crates/check-packaged-gpui.sh runs
+//! the suites again on the packaged crate and a fresh lock.
 //!
 //! The suites share one process and run on parallel threads, so none may
 //! set process-wide state (an environment variable, a global setting, the

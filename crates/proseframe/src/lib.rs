@@ -8,30 +8,30 @@ pub mod document;
 pub mod egui;
 pub mod engine;
 pub mod extension;
-#[cfg(feature = "gpui-crates")]
-#[cfg_attr(docsrs, doc(cfg(feature = "gpui-crates")))]
+#[cfg(feature = "gpui")]
+#[cfg_attr(docsrs, doc(cfg(feature = "gpui")))]
 pub mod gpui;
 pub mod model;
 pub mod store;
 pub mod view;
 
-#[cfg(any(feature = "egui", feature = "gpui-crates"))]
+#[cfg(any(feature = "egui", feature = "gpui"))]
 #[path = "adapter/front_end/view_adapters.rs"]
 mod view_adapters;
 
-#[cfg(any(feature = "egui", feature = "gpui-crates"))]
+#[cfg(any(feature = "egui", feature = "gpui"))]
 #[path = "adapter/front_end/tree.rs"]
 mod tree;
 
 mod front_end_tree {
-    #[cfg(any(feature = "egui", feature = "gpui-crates"))]
-    #[cfg_attr(docsrs, doc(cfg(any(feature = "egui", feature = "gpui-crates"))))]
+    #[cfg(any(feature = "egui", feature = "gpui"))]
+    #[cfg_attr(docsrs, doc(cfg(any(feature = "egui", feature = "gpui"))))]
     pub use crate::tree::{Tree, TreeNode};
 }
 
 mod gpui_extension {
-    #[cfg(feature = "gpui-crates")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "gpui-crates")))]
+    #[cfg(feature = "gpui")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gpui")))]
     pub use crate::gpui::{
         doors::ViewGeometry,
         image::{ImagePrepaint, NodeImageElement},
@@ -41,9 +41,9 @@ mod gpui_extension {
 }
 
 mod gpui_front_end {
-    #[cfg(all(feature = "gpui-crates", feature = "testing"))]
+    #[cfg(all(feature = "gpui", feature = "testing"))]
     pub use crate::gpui::doors::ViewFrontEnd;
-    #[cfg(all(feature = "gpui-crates", not(feature = "testing")))]
+    #[cfg(all(feature = "gpui", not(feature = "testing")))]
     #[allow(unused_imports, reason = "only a build with testing reaches the trait")]
     pub(crate) use crate::gpui::doors::ViewFrontEnd;
 }

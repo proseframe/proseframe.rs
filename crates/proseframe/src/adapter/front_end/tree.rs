@@ -296,7 +296,7 @@ impl View {
 
 impl Accessible {
     /// The tree for this snapshot, as [`View::accessibility`] builds it.
-    /// With `egui` or `gpui-crates`.
+    /// With `egui` or `gpui`.
     pub fn tree(&self, label: &str, scale: f32, id: &dyn Fn(u64) -> NodeId) -> Tree {
         tree(
             &self.snapshot,

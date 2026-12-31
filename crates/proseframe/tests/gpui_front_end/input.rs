@@ -8,9 +8,8 @@ use gpui::{
     MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, TestAppContext,
     VisualTestContext, Window, div, point, px,
 };
-#[cfg(feature = "gpui")]
-use proseframe::adapter::front_end::ViewFrontEnd;
 use proseframe::adapter::front_end::ScrollAnchor;
+use proseframe::adapter::front_end::ViewFrontEnd;
 use proseframe::document::Feature;
 use proseframe::engine::{Command, SurfaceConfig};
 use proseframe::extension::{Extension, Frame};
@@ -160,7 +159,6 @@ fn a_view_that_is_not_interactive_leaves_a_press_to_its_host_and_takes_no_focus(
     }
 }
 
-#[cfg(feature = "gpui")]
 #[gpui::test]
 fn tab_reaches_the_view_once_its_host_makes_it_a_stop(cx: &mut TestAppContext) {
     for stop in [false, true] {
@@ -301,7 +299,6 @@ fn a_drag_that_leaves_the_view_keeps_selecting_and_autoscrolls(cx: &mut TestAppC
     );
 }
 
-#[cfg(feature = "gpui")]
 #[gpui::test]
 fn a_drag_held_past_the_view_asks_for_frames_until_the_documents_end(cx: &mut TestAppContext) {
     let (view, cx, _doc) = open(cx, long_document(), false);
@@ -465,7 +462,6 @@ fn the_input_method_s_geometry_is_in_window_coordinates(cx: &mut TestAppContext)
     assert_eq!(offset, Some(2));
 }
 
-#[cfg(feature = "gpui")]
 mod accessibility {
     use super::*;
     use gpui::accesskit::{Action, ActionData};

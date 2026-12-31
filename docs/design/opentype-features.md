@@ -67,7 +67,7 @@ Checked in the code on this branch.
 | Store adapters (memory, Automerge, Yrs) | none: style, not document data |
 | `MonoShaper` (`view/shaper.rs`) | none: features change no advance it draws |
 | GPUI shaper (`gpui/shaper.rs:155`, `with_features` at `:308`) | merges the settings into the run's `Font::features` before the `smcp`/`sups` check |
-| GPUI fork | none: `Font::features` is in the fork, in Zed's GPUI and in crates.io GPUI 0.2 (`gpui-0.2.2/src/text_system/font_features.rs:8`) |
+| GPUI fork | none: `Font::features` is in the fork and in crates.io GPUI 0.3 (`gpui-0.3.0/src/text_system/font_features.rs`) |
 | cosmic shaper (`proseframe-cosmic/src/shaper.rs:174`) | `Attrs::font_features`, which cosmic-text hands to harfrust (`cosmic-text-0.19.0/src/shape.rs:159`) |
 | egui shaper | none, and it can't: see below |
 | GPUI, egui and cosmic painters | none |

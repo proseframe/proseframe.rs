@@ -6,24 +6,21 @@ use std::time::{Duration, Instant};
 use crate::document::Backend;
 use crate::engine::{Command, Editor, Outcome};
 use crate::model::{Place, TextRange};
-#[cfg(feature = "gpui")]
-use gpui::{A11ySubtreeBuilder, Role};
 use gpui::{
-    App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Rgba, Size, Style, Task,
-    UTF16Selection, Window, div, prelude::*, px, relative,
+    A11ySubtreeBuilder, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    Rgba, Role, ScrollEvent, Size, Style, Task, UTF16Selection, Window, div, prelude::*, px,
+    relative,
 };
 
-#[cfg(feature = "gpui")]
 use crate::adapter::front_end::{
     Accessible, Area, Event, Framed, ImeAnswer, ImeEvent, ImeQuery, Pointer, Response,
     ScrollAnchor, Toolkit, View,
 };
 use crate::gpui::a11y;
 use crate::gpui::compat;
-use crate::gpui::compat::ScrollEvent;
 use crate::gpui::convert::{
     cursor_style as to_cursor_style, modifiers as to_modifiers, pointer_button, to_point,
 };
@@ -172,11 +169,8 @@ pub struct EditorView {
     pub(super) interactive: bool,
     blink_task: Option<Task<()>>,
     cursor: CursorIcon,
-    #[cfg_attr(not(feature = "gpui"), allow(dead_code))]
     a11y_frame: Rc<RefCell<Option<Accessible>>>,
-    #[cfg(feature = "gpui")]
     a11y_nodes: Rc<RefCell<Vec<(gpui::accesskit::NodeId, u64)>>>,
-    #[cfg_attr(not(feature = "gpui"), allow(dead_code))]
     pub(super) a11y_hosted: Rc<RefCell<Vec<(usize, usize)>>>,
     a11y_active: bool,
 
@@ -258,7 +252,6 @@ impl EditorView {
             blink_task: None,
             cursor: CursorIcon::IBeam,
             a11y_frame: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "gpui")]
             a11y_nodes: Rc::new(RefCell::new(Vec::new())),
             a11y_hosted: Rc::new(RefCell::new(Vec::new())),
             a11y_active: false,
@@ -449,7 +442,7 @@ impl EditorView {
         self.announce(response, cx);
         if platform.focus {
             let handle = self.focus_handle(cx);
-            compat::focus(window, &handle, cx);
+            window.focus(&handle, cx);
         }
         if let Some(cursor) = platform.cursor {
             self.cursor = cursor;
@@ -741,7 +734,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let handle = self.focus_handle(cx);
-        compat::focus(window, &handle, cx);
+        window.focus(&handle, cx);
         let pointer = Pointer {
             kind: PointerKind::Down,
             at: to_point(event.position),
@@ -795,7 +788,6 @@ impl EditorView {
         self.deliver(Event::Pointer(pointer), window, cx);
     }
 
-    #[cfg(feature = "gpui")]
     fn act(
         &mut self,
         action: gpui::accesskit::Action,
@@ -827,7 +819,6 @@ impl EditorView {
     /// One AccessKit action aimed at the view's node: what its action
     /// listeners call, and what a test without a screen reader can call
     /// in their place. Answers whether the view took the action.
-    #[cfg(feature = "gpui")]
     pub fn a11y_action(
         &mut self,
         action: gpui::accesskit::Action,
@@ -841,7 +832,6 @@ impl EditorView {
     /// which the Windows adapter sends for a text range's `ScrollIntoView`
     /// to the run the range starts or ends in
     /// ([`crate::view::accessible::A11yRequest::ScrollIntoView`]).
-    #[cfg(feature = "gpui")]
     pub fn a11y_scroll_into_view(
         &mut self,
         node: gpui::accesskit::NodeId,
@@ -1198,7 +1188,7 @@ impl EditorView {
             return false;
         }
         let handle = self.focus_handle(cx);
-        compat::focus(window, &handle, cx);
+        window.focus(&handle, cx);
         cx.notify();
         true
     }
@@ -1235,7 +1225,7 @@ impl EditorView {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         a11y::install_macos_focus_forwarder();
-        self.platform_reduced_motion = compat::reduce_motion(cx);
+        self.platform_reduced_motion = cx.reduce_motion();
         let reduced = self.reduced_motion();
         self.view.front_end_mut().set_reduced_motion(reduced);
         self.view
@@ -1261,7 +1251,6 @@ impl Render for EditorView {
         } else {
             root
         };
-        #[cfg(feature = "gpui")]
         let root = {
             let label = self.a11y_label.clone();
             self.accessible(root, &label, window, cx)
@@ -1270,7 +1259,6 @@ impl Render for EditorView {
     }
 }
 
-#[cfg(feature = "gpui")]
 impl EditorView {
     fn accessible(
         &mut self,
@@ -1315,7 +1303,6 @@ impl EditorView {
     }
 }
 
-#[cfg(feature = "gpui")]
 fn push_tree(
     builder: &mut A11ySubtreeBuilder<'_>,
     accessible: &Accessible,
@@ -1390,15 +1377,6 @@ pub(crate) struct Drawing {
     line_height: f32,
 }
 
-#[cfg(not(feature = "gpui"))]
-impl IntoElement for EditorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for EditorElement {
     type RequestLayoutState = ();
     type PrepaintState = Drawing;
@@ -1468,7 +1446,7 @@ impl Element for EditorElement {
         let host = |framed: &Framed, window: &mut Window, cx: &mut App| {
             super::node::host(&view, &framed.nodes, framed.origin, bounds, window, cx)
         };
-        let hosted = if framing.framed.again() || compat::a11y_active(window) {
+        let hosted = if framing.framed.again() || window.is_a11y_active() {
             host(&framing.framed, window, cx)
         } else {
             let first = window.transact(|window| {
@@ -1560,9 +1538,8 @@ impl Element for EditorElement {
                 )
             });
         if drawing.platform.focus {
-            compat::focus(window, &focus_handle, cx);
+            window.focus(&focus_handle, cx);
         }
-        #[cfg(feature = "gpui")]
         if window.is_a11y_active() {
             let nodes = self.view.read(cx).a11y_nodes.borrow().clone();
             for (node, _) in nodes {
@@ -1581,7 +1558,6 @@ impl Element for EditorElement {
                     super::replay::Replay::start(
                         &cell,
                         (painting, std::mem::take(&mut extensions), typography),
-                        bounds,
                     );
                     super::replay::Replay::paint_planned(planned, bounds, window, cx);
                     let (painted, back) = self.view.update(cx, |view, _| view.replay.finish());
@@ -1595,7 +1571,6 @@ impl Element for EditorElement {
                             window,
                             cx,
                             (painting.frame, painting.origin),
-                            bounds,
                             &typography,
                         );
                         let walked =

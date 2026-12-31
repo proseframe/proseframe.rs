@@ -1,9 +1,8 @@
 //! proseframe's repository-only examples, in `examples/`: the GPUI windows
 //! (`gpui` feature), the egui window (`egui` feature) and the scripted
 //! session; and `src/bin/document_text`, which the private-data guard runs.
-//! Not published: a GPUI window needs `gpui_platform`, which is not on
-//! crates.io, and the others read the repository's fixtures or host its
-//! test crates, none of which the published crate can depend on.
+//! Not published: they read the repository's fixtures or host its test
+//! crates, none of which the published crate can depend on.
 //!
 //! What the GPUI windows share is the repository's Noto faces, which
 //! `document_view --noto` sets the document in so its numbers and

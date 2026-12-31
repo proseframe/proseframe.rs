@@ -3,16 +3,12 @@ use crate::support::schema_with_aside;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-#[cfg(feature = "gpui")]
 use gpui::ScrollEvent;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement,
     IntoElement, Modifiers, MouseButton, ParentElement, Pixels, Render, ScrollDelta, Styled,
     TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px,
 };
-#[cfg(not(feature = "gpui"))]
-#[allow(deprecated)]
-type ScrollEvent = gpui::ScrollWheelEvent;
 use proseframe::adapter::front_end::ViewFrontEnd;
 use proseframe::document::Feature;
 use proseframe::engine::{NodeRef, SurfaceConfig};

@@ -14,7 +14,7 @@ Add the `automerge` feature. This manifest also enables GPUI; the program saves 
 
 ```toml
 [dependencies]
-proseframe = { version = "0.2", features = ["automerge", "gpui"] }
+proseframe = { version = "0.3", features = ["automerge", "gpui"] }
 ```
 
 This sample shows an earlier API and will be rewritten for 0.3.

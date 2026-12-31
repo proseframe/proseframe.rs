@@ -54,9 +54,7 @@ Kept, each by a rule (the names --stats counts):
                      test-clock (`// wall-clock:`) and test-quality
                      (`// test-quality:`) markers, the PDF writer's
                      `// stage4-only:begin` and `// stage4-only:end` lines
-                     (that line alone; crates/pdf-prep/build.rs reads them),
-                     and proseframe's `# Tested with GPUI <rev>.` line that
-                     crates/check-gpui-versions.sh reads
+                     (that line alone; crates/pdf-prep/build.rs reads them)
   script-help        the header comment block of a shell script that
                      prints its own lines as help (reads "$0")
 
@@ -669,8 +667,6 @@ def decide_hash(path, text, comments, kind):
         elif kind == "python" and (PY_PRAGMA.search(raw) or (li < 2 and PY_CODING.match(raw))):
             c.keep = "directive"
         elif kind == "shell" and re.match(r"#\s*shellcheck\s", raw):
-            c.keep = "directive"
-        elif kind == "toml" and re.match(r"#\s*Tested with GPUI [0-9a-f]{40}\.", raw):
             c.keep = "directive"
     for block in blocks_of(text, comments, starts):
         mark_attribution(text, block)

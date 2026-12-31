@@ -18,14 +18,13 @@
 #               merge base with main, or on CI
 #   worker      static, proseframe-tests, doc and clippy
 #   proseframe  the same as worker
-#   release     the published package: gpui-versions, msrv, package
+#   release     the published package: packaged-gpui, msrv, package
 #   linux-lint, linux-docs, linux-stores
 #               CI's three Linux jobs; together they are every step but
 #               the release group
 #
-# GPUI here is upstream Zed at the revision crates/proseframe/Cargo.toml
-# names ("Tested with Zed"), unpatched. FEATURES_ALL below is every
-# feature, and stands in for --all-features.
+# GPUI here is the release on crates.io, unpatched. FEATURES_ALL below is
+# every feature, and stands in for --all-features.
 #
 # Every test binary cargo runs goes through ci/test-limit.py (cargo's runner
 # setting): a test running over 10 minutes (CHECKS_TEST_LIMIT seconds) fails
@@ -37,8 +36,8 @@
 # (AUTOMERGE_CHECKED, a per-package profile setting): only Automerge and the
 # crates above it build a second time, beside the dev build in target/debug.
 #
-# With CI=true (as on GitHub's runners), gpui-versions and msrv delete the
-# target folders of their own (target/gpui-versions, target/msrv) when they
+# With CI=true (as on GitHub's runners), packaged-gpui and msrv delete the
+# target folders of their own (target/packaged-gpui, target/msrv) when they
 # finish, since a runner's disk cannot hold them and the rest of the run.
 #
 # Steps keep going after a failure and the summary at the end lists every
@@ -77,7 +76,7 @@ WINDOW_CRATES=(proseframe-examples)
 PROSEFRAME_FAMILY="proseframe proseframe-cosmic proseframe-review proseframe-docs-tests"
 
 FEATURES=(automerge yrs gpui egui hyphenation reflow skip-ink)
-FEATURES_ALL="automerge,yrs,gpui,gpui-crates,egui,hyphenation,reflow,skip-ink,testing,internals"
+FEATURES_ALL="automerge,yrs,gpui,egui,hyphenation,reflow,skip-ink,testing,internals"
 FAMILY_FEATURES="proseframe/$(printf '%s' "$FEATURES_ALL" | sed 's#,#,proseframe/#g'),proseframe-cosmic/render-png,proseframe-cosmic/skip-ink"
 WINDOW_FEATURES="$FAMILY_FEATURES,proseframe-examples/gpui,proseframe-examples/egui,proseframe-examples/reflow"
 
@@ -91,7 +90,7 @@ LINT_TOOLCHAIN="$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)"
 
 AUTOMERGE_CHECKED=(--config 'profile.dev.package.automerge.debug-assertions=true')
 
-STEPS=(deps private-data vocabulary comments guide-features features store-conformance test-headless test-gpui gpui-versions doctests doc docs package msrv clippy fmt)
+STEPS=(deps private-data vocabulary comments guide-features features store-conformance test-headless test-gpui packaged-gpui doctests doc docs package msrv clippy fmt)
 
 EXTRA_STEPS=(proseframe-tests it-debug-automerge)
 
@@ -105,7 +104,7 @@ group_members() {
   case "$1" in
     static) echo "$GROUP_static" ;;
     worker | proseframe) echo "$GROUP_static proseframe-tests doc clippy" ;;
-    release) echo "gpui-versions msrv package" ;;
+    release) echo "packaged-gpui msrv package" ;;
     linux) echo "$GROUP_linux_lint $GROUP_linux_docs $GROUP_linux_stores" ;;
     linux-lint) echo "$GROUP_linux_lint" ;;
     linux-docs) echo "$GROUP_linux_docs" ;;
@@ -126,7 +125,7 @@ ci_groups_cover_steps() {
   return 1
 }
 
-METAL_STEPS=" features test-gpui gpui-versions doctests doc msrv clippy docs proseframe-tests "
+METAL_STEPS=" features test-gpui packaged-gpui doctests doc msrv clippy docs proseframe-tests "
 
 failed=()
 
@@ -335,11 +334,11 @@ own_target_dir() {
   printf '%s/%s\n' "$target" "$1"
 }
 
-step_gpui_versions() {
+step_packaged_gpui() {
   ensure_lint_toolchain || return 1
   local status=0
-  RUSTUP_TOOLCHAIN="$LINT_TOOLCHAIN" crates/check-gpui-versions.sh || status=$?
-  drop_work_dir_on_ci "$(own_target_dir gpui-versions)"
+  RUSTUP_TOOLCHAIN="$LINT_TOOLCHAIN" crates/check-packaged-gpui.sh || status=$?
+  drop_work_dir_on_ci "$(own_target_dir packaged-gpui)"
   return "$status"
 }
 
@@ -493,7 +492,7 @@ for step in "${selected[@]}"; do
     store-conformance) run_step "$step" step_store_conformance ;;
     test-headless) run_step "$step" step_test_headless ;;
     test-gpui) run_step "$step" step_test_gpui ;;
-    gpui-versions) run_step "$step" step_gpui_versions ;;
+    packaged-gpui) run_step "$step" step_packaged_gpui ;;
     doctests) run_step "$step" step_doctests ;;
     doc) run_step "$step" step_doc ;;
     package) run_step "$step" step_package ;;

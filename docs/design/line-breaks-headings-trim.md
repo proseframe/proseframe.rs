@@ -57,7 +57,7 @@ Checked in the code on this branch.
 | --- | --- |
 | Store adapters (memory, Automerge, Yrs) | none: style and geometry, not document data |
 | `MonoShaper` (`view/shaper.rs`) | answers `cap_height` at 0.7 em |
-| GPUI shaper (`gpui/shaper.rs:641`) | one line: `TextSystem::cap_height`, in the fork, Zed's GPUI and crates.io GPUI 0.2.2 (`text_system.rs:244`) |
+| GPUI shaper (`gpui/shaper.rs:641`) | one line: `TextSystem::cap_height`, in the fork and in crates.io GPUI 0.3 (`text_system.rs:470`) |
 | egui shaper (`egui/shaper.rs`) | `cap_height: None`: epaint reads the face's OS/2 table and keeps it private (`StyledMetrics`, `epaint-0.36.2/src/text/font.rs:780` has the ascent and the row height only). With egui, a trimmed top stops at the glyph box |
 | cosmic shaper (`proseframe-cosmic/src/shaper.rs:237`) | the face's `skrifa` metrics (`Font::metrics().cap_height`), over its units per em |
 | The `Shaper` trait's default `line_metrics` | `cap_height: None` |

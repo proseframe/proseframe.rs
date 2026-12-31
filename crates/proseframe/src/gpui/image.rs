@@ -95,15 +95,6 @@ impl NodeImageElement {
     }
 }
 
-#[cfg(not(feature = "gpui"))]
-impl gpui::IntoElement for NodeImageElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 /// What the element paints: the image and what it is drawn with.
 pub struct ImagePrepaint {
     image: Option<(Rc<NodeImage>, Theme, Typography)>,
@@ -210,8 +201,7 @@ impl Element for NodeImageElement {
         let mut frame = Frame::new(Rect::new(0.0, 0.0, width, height));
         frame.theme = *theme;
         let shaper = PaintShaper::of(window, typography.clone());
-        let mut surface =
-            GpuiSurface::new(window, cx, (frame, origin), bounds, typography).scaled(scale);
+        let mut surface = GpuiSurface::new(window, cx, (frame, origin), typography).scaled(scale);
         let scene = crate::view::seam::Scene {
             frame,
             origin,

@@ -2,44 +2,30 @@
 
 Add an editor to your GPUI app so you can type, format and save a document.
 
-[`EditorView`](https://docs.rs/proseframe/latest/proseframe/gpui/struct.EditorView.html) is a GPUI view over an editor with a document and selection. The example builds a pane that opens a saved note, holds the view, focuses it, saves on every change, and has a Bold button. Two lines differ between the two GPUIs, and the file marks both.
+[`EditorView`](https://docs.rs/proseframe/latest/proseframe/gpui/struct.EditorView.html) is a GPUI view over an editor with a document and selection. The example builds a pane that opens a saved note, holds the view, focuses it, saves on every change, and has a Bold button.
 
-## Which GPUI are you using
+## Add the dependencies
 
-GPUI comes from two places, and Proseframe has a feature for each.
-
-| Your app gets GPUI from | Turn on | Screen readers | Follows the system's reduced-motion setting |
-|---|---|---|---|
-| Zed's repository | `gpui` | Yes | Yes |
-| crates.io (GPUI 0.2) | `gpui-crates` | No | No |
-
-GPUI 0.2 from crates.io has no accessibility tree and does not report the reduced-motion setting, so Proseframe cannot offer either there. Proseframe and your app must use the same GPUI package. Two copies produce incompatible view and window types, so the example does not compile.
-
-For GPUI from Zed's repository, add Proseframe with `gpui` and `automerge` and one patch line that points its `gpui` dependency at your copy:
+Proseframe works with GPUI 0.3 from crates.io. Add GPUI, the crate that connects it to your platform, and Proseframe with `gpui` and `automerge`:
 
 ```toml
 # Cargo.toml
 [dependencies]
-gpui = "0.2"
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "<the Zed commit your app uses>", features = ["font-kit"] }
-proseframe = { version = "0.2", features = ["automerge", "gpui"] }
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }
+proseframe = { version = "0.3", features = ["automerge", "gpui"] }
+```
 
+`font-kit` draws text on macOS, and `wayland` and `x11` open windows on Linux. GPUI's [installation guide](https://gpui.rs/docs/installation/) lists the system packages each platform needs.
+
+Proseframe and your app must use the same GPUI package. Two copies produce incompatible view and window types, so the example does not compile. If your app builds GPUI from its [repository](https://github.com/zed-industries/gpui) instead, point the crates.io name at the same commit, so Proseframe uses your copy too:
+
+```toml
 [patch.crates-io]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "<the Zed commit your app uses>", version = "0.2" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "<the GPUI commit your app uses>" }
 ```
 
-Keep `version = "0.2"` on the patch line. Zed's repository also holds a lint fixture named `gpui`; without the version, Cargo finds two candidates. This guide was tested with Zed commit `0a514d7ef59c6357878a244fdf8365d03c504767`.
-
-For GPUI from crates.io, add these dependencies.
-
-```toml
-# Cargo.toml
-[dependencies]
-gpui = "0.2"
-proseframe = { version = "0.2", features = ["automerge", "gpui-crates"] }
-```
-
-Here is the whole file, written for GPUI from Zed's repository. The two comments give the crates.io form of the line under them; the pane saves to `trip-notes.automerge`.
+Here is the whole file. The pane saves to `trip-notes.automerge`.
 
 This sample shows an earlier API and will be rewritten for 0.3.
 
@@ -52,7 +38,6 @@ use proseframe::gpui::{EditorEvent, EditorView};
 use proseframe::model::{Document, Mark, builtin};
 
 fn main() {
-    // crates.io GPUI: gpui::Application::new().run(|cx: &mut App| {
     gpui_platform::application().run(|cx: &mut App| {
         let pane = |window: &mut Window, cx: &mut App| cx.new(|cx| NotesPane::new(window, cx));
         cx.open_window(WindowOptions::default(), pane).unwrap();
@@ -71,7 +56,6 @@ impl NotesPane {
         };
         let editor = Editor::with_document(document, SurfaceConfig::rich_text());
         let editor_view = cx.new(|_| EditorView::from_editor(editor));
-        // crates.io GPUI: window.focus(&editor_view.focus_handle(cx));
         window.focus(&editor_view.focus_handle(cx), cx);
         cx.subscribe(&editor_view, |this, _, event: &EditorEvent, cx| {
             if *event == EditorEvent::Changed {
@@ -134,10 +118,9 @@ let editor_view = cx.new(|_| EditorView::from_editor(editor));
 
 ## Put it in your layout
 
-`EditorView` is an ordinary view, so it goes wherever a child can. The focus call puts the caret in the editor as soon as the window opens, and it is one of the two lines that differ:
+`EditorView` is an ordinary view, so it goes wherever a child can. The focus call puts the caret in the editor as soon as the window opens:
 
 ```rust,ignore
-// crates.io GPUI: window.focus(&editor_view.focus_handle(cx));
 window.focus(&editor_view.focus_handle(cx), cx);
 ```
 

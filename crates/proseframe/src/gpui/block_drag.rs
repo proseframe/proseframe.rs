@@ -17,8 +17,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Styled, Window, deferred,
-    div, hsla, prelude::*, px,
+    AnyElement, App, BoxShadow, Context, Entity, Hsla, IntoElement, ParentElement, Styled, Window,
+    deferred, div, hsla, prelude::*, px,
 };
 
 use crate::engine::{Command, NodeRef};
@@ -175,12 +175,12 @@ impl BlockDragLook for DefaultLook {
     ) -> Option<AnyElement> {
         let s = lifted.scale;
         let t = lifted.lift.clamp(0.0, 1.0);
-        let shadow = super::compat::drop_shadow(
-            hsla(0.0, 0.0, 0.0, (tuning.shadow_alpha * t).clamp(0.0, 1.0)),
-            tuning.shadow_y_px * t,
-            tuning.shadow_blur_px.max(0.0) * t,
-            tuning.shadow_spread_px * t,
-        );
+        let ink = hsla(0.0, 0.0, 0.0, (tuning.shadow_alpha * t).clamp(0.0, 1.0));
+        let shadow = vec![
+            BoxShadow::new(px(0.0), px(tuning.shadow_y_px * t), ink)
+                .blur_radius(px(tuning.shadow_blur_px.max(0.0) * t / 2.0))
+                .spread_radius(px(tuning.shadow_spread_px * t)),
+        ];
         let (ox, oy) = (self.outset.0 * s, self.outset.1 * s);
         Some(
             div()

@@ -14,15 +14,14 @@ categories = ["text-editors", "gui"]
 include = ["/src/**", "/fonts/**", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/NOTICE"]
 
 [package.metadata.docs.rs]
-features = ["automerge", "gpui-crates", "egui", "yrs", "reflow", "skip-ink"]
+features = ["automerge", "gpui", "egui", "yrs", "reflow", "skip-ink"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
 automerge = ["dep:automerge"]
 yrs = ["dep:yrs"]
-gpui = ["gpui-crates", "dep:accesskit_macos"]
-gpui-crates = ["dep:gpui", "dep:objc2", "dep:objc2-foundation", "dep:accesskit"]
+gpui = ["dep:gpui", "dep:objc2", "dep:objc2-foundation", "dep:accesskit", "dep:accesskit_macos"]
 egui = ["dep:egui", "dep:accesskit"]
 reflow = []
 hyphenation = ["dep:hypher"]
@@ -50,7 +49,6 @@ unicode-segmentation = "1.13"
 skrifa = { version = "0.40", optional = true }
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["std", "hardcoded-data"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
-# Tested with GPUI 531fd5df2f7fb9c6f8406f885c5254dfa5755ba9. This
 gpui = { version = "0.3", optional = true }
 egui = { version = "0.36", optional = true }
 accesskit = { version = "0.24", optional = true }
@@ -89,15 +87,15 @@ required-features = ["automerge"]
 [[test]]
 name = "gpui_front_end"
 path = "tests/gpui_front_end/main.rs"
-required-features = ["gpui-crates"]
+required-features = ["gpui"]
 
 [[test]]
 name = "gpui_font_builder"
-required-features = ["gpui-crates"]
+required-features = ["gpui"]
 
 [[test]]
 name = "gpui_run_fields"
-required-features = ["gpui-crates"]
+required-features = ["gpui"]
 
 [[bench]]
 name = "whole_text"

@@ -16,4 +16,4 @@
 - **Test quality**: A new component gets ≤ 10–15 behavior tests; never test animation choreography or styling constants; prefer table-driven tests over copy-pasted harnesses. `crates/proseframe/tests/engine/editing.rs` is the model for table-driven cases.
 - **Builds & test running**: Never set `CARGO_TARGET_DIR`. Run targeted tests while working (`cargo test -p proseframe --features <the ones you touch>`).
 - **Checks**: Run `ci/checks.sh worker` before finishing a change.
-- **GPUI**: The workspace builds upstream Zed at the revision `crates/proseframe/Cargo.toml` names and depends on no fork. What a forked GPUI's text runs carry beyond upstream's reaches the front end only through `proseframe::gpui::runs::RunFields`, which the host installs.
+- **GPUI**: The workspace builds the GPUI release on crates.io (source: `zed-industries/gpui`) and depends on no git revision or fork of it. What a forked GPUI's text runs carry beyond upstream's reaches the front end only through `proseframe::gpui::runs::RunFields`, which the host installs.

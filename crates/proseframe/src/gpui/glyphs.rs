@@ -42,7 +42,7 @@ pub(crate) fn paint_glyphs(
         }
         let at = point(px(origin.0 + g.x * scale), px(origin.1 + g.y * scale));
         let font = gpui::FontId(g.font.0);
-        let glyph = crate::gpui::compat::glyph_from_number(g.glyph.0);
+        let glyph = gpui::GlyphId(g.glyph.0);
         let size = px(g.font_size * scale);
         if g.is_emoji {
             if g.opacity >= 0.5 {
@@ -67,7 +67,7 @@ pub(crate) fn paint_block_glyphs(
         for g in crate::view::glyphs::row_glyphs_at(layout, block.0, block.1, row) {
             let at = point(px(origin.0 + g.x * scale), px(origin.1 + g.y * scale));
             let font = gpui::FontId(g.font.0);
-            let glyph = crate::gpui::compat::glyph_from_number(g.glyph.0);
+            let glyph = gpui::GlyphId(g.glyph.0);
             let size = px(g.font_size * scale);
             if g.is_emoji {
                 if opacity >= 0.5 {
@@ -98,7 +98,7 @@ pub(crate) fn paint_block_shadow(
                 continue;
             }
             let font = gpui::FontId(g.font.0);
-            let glyph = crate::gpui::compat::glyph_from_number(g.glyph.0);
+            let glyph = gpui::GlyphId(g.glyph.0);
             let size = px(g.font_size * scale);
             for ((dx, dy), color) in &copies {
                 let at = point(

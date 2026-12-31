@@ -1,7 +1,5 @@
-#[cfg(feature = "gpui")]
 use gpui::accesskit;
 
-#[cfg(feature = "gpui")]
 pub(crate) fn reading_order(
     elements: &[accesskit::NodeId],
     hosted: &[(usize, usize)],
@@ -31,7 +29,7 @@ pub(crate) fn reading_order(
     Some(out)
 }
 
-#[cfg(all(target_os = "macos", feature = "gpui"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn install_macos_focus_forwarder() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
@@ -52,10 +50,10 @@ pub(crate) fn install_macos_focus_forwarder() {
     });
 }
 
-#[cfg(not(all(target_os = "macos", feature = "gpui")))]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn install_macos_focus_forwarder() {}
 
-#[cfg(all(test, feature = "gpui"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

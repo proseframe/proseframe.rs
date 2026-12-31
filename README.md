@@ -28,9 +28,9 @@ ci/checks.sh --list         # every step and group
 
 ## GPUI
 
-The workspace builds GPUI from upstream Zed at the revision
-`crates/proseframe/Cargo.toml` names, unpatched, and depends on no fork of
-it. A program on a GPUI whose text runs carry more than upstream's (their
+The workspace builds the GPUI release on crates.io, unpatched, and depends on
+no fork of it. Its source is at
+[zed-industries/gpui](https://github.com/zed-industries/gpui). A program on a GPUI whose text runs carry more than upstream's (their
 own size and baseline shift, letter spacing) reaches those fields through
 `proseframe::gpui::runs::set_run_fields`.
 

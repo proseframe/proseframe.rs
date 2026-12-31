@@ -44,8 +44,7 @@ The store and the front-end adapter you use are features of the one crate; the m
 |---|---|
 | `automerge` | The Automerge store, `proseframe::store::automerge`, and the constructors on it: `Document::new`, `Document::load`, `Document::with_schema` and `Editor::new` |
 | `yrs` | The Yrs store, `proseframe::store::yrs` |
-| `gpui` | The GPUI adapter, `proseframe::gpui`, built against GPUI from Zed's repository, which adds the accessibility tree and the platform's reduced-motion setting |
-| `gpui-crates` | The same adapter built against GPUI 0.2 from crates.io |
+| `gpui` | The GPUI adapter, `proseframe::gpui`, for GPUI 0.3, with the accessibility tree and the platform's reduced-motion setting |
 | `egui` | The egui adapter, `proseframe::egui` |
 | `reflow` | Animated reflow when hidden text changes, `proseframe::view::reflow` |
 | `testing` | Test support: the store conformance cases, the switch that runs a test suite on a named store, and a key, a composition and a headless frame for a test with no window |

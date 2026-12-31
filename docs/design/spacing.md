@@ -70,7 +70,7 @@ Checked in the code on this branch.
 | GPUI fork, macOS | yes | yes | CoreText's kern goes per glyph, as cosmic's does |
 | GPUI fork, Windows | yes (`gpui_windows/src/direct_write.rs:1801`) | yes | not run here |
 | GPUI fork, Linux | no | no | `gpui_wgpu/src/cosmic_text_system.rs` carries `letter_spacing` and never applies it |
-| Zed's GPUI, crates.io GPUI | no | no | `TextRun` has no `letter_spacing`; the published front end cannot name the field, so it's set only through the host's `RunFields` |
+| crates.io GPUI | no | no | `TextRun` has no `letter_spacing`; the published front end cannot name the field, so it's set only through the host's `RunFields` |
 
 ## Tests
 

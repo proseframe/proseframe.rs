@@ -65,15 +65,14 @@ Proseframe is one crate. No feature is on by default. Turn on the store and the 
 
 ```toml
 [dependencies]
-proseframe = { version = "0.2", features = ["automerge", "gpui-crates"] }
+proseframe = { version = "0.3", features = ["automerge", "gpui"] }
 ```
 
 | Feature | What it adds |
 |---|---|
 | `automerge` | Automerge as the document store: save, load, and merge documents, and the `Document::new` and `Editor::new` constructors |
 | `yrs` | Yrs as the document store (experimental) |
-| `gpui` | The GPUI adapter, for GPUI from Zed’s repository, with screen reader support |
-| `gpui-crates` | The GPUI adapter, for GPUI 0.2 from crates.io (no screen reader support) |
+| `gpui` | The GPUI adapter, for GPUI 0.3, with screen reader support |
 | `egui` | The egui adapter (experimental) |
 | `testing` | The store conformance cases (`store::testing`), for testing a store adapter, and the doors an application's tests drive a document through with no window: a key and an input method's composition on the handle, and a frame prepared headless |
 | `internals` | `testing`, and the layers under the handle for Proseframe's own suites: the model document and its writes, the editor, and a front-end adapter with no window (`view::test_host`), for testing a front-end adapter |

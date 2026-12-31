@@ -49,7 +49,7 @@ The egui adapter sets text in Noto Serif, with four font styles embedded in the 
 
 A `Typography` has the body size and line height, a size and line height for each of the six heading levels, the gap after a block, the list indent, the quote inset, the column padding and measure, and the code, table, caret and decoration styles. Pass one to `with_typography` at creation, or to `set_typography` later, which lays every block out again.
 
-`code_size` is the size of code as a fraction of the text around it, for code blocks and for inline code. Zed's GPUI shapes a line at one size, so on GPUI inline code follows it only when your GPUI's text runs take a size of their own and you install `RunFields::set_size` ([superscript](#superscript-and-subscript) needs the same); code blocks follow it everywhere.
+`code_size` is the size of code as a fraction of the text around it, for code blocks and for inline code. GPUI shapes a line at one size, so on GPUI inline code follows it only when your GPUI's text runs take a size of their own and you install `RunFields::set_size` ([superscript](#superscript-and-subscript) needs the same); code blocks follow it everywhere.
 
 ## Scrolling during a drag
 
@@ -171,7 +171,7 @@ typography.subscript.shift = -0.25;
 
 `scale` is the run's size as a fraction of the text around it, and `shift` is how far its baseline moves, as a fraction of that size. The defaults are 70% and a third of the size up for superscript, a fifth down for subscript, close to what browsers do. The line keeps its height, the caret and selection treat the run as part of the line, and clicks land where the smaller letters are.
 
-A front end draws what its text stack can. Zed's GPUI shapes a line at one size, so on GPUI only the face's own glyphs raise a run, unless your GPUI's text runs take a size of their own and you install `RunFields::set_size` with `proseframe::gpui::runs::set_run_fields`; then GPUI sets the smaller size and the shift. egui sets the size and aligns the run to the top or bottom of the line. The cosmic renderer sets both.
+A front end draws what its text stack can. GPUI shapes a line at one size, so on GPUI only the face's own glyphs raise a run, unless your GPUI's text runs take a size of their own and you install `RunFields::set_size` with `proseframe::gpui::runs::set_run_fields`; then GPUI sets the smaller size and the shift. egui sets the size and aligns the run to the top or bottom of the line. The cosmic renderer sets both.
 
 ## Small capitals
 
@@ -373,7 +373,7 @@ assert!(times.draws());
 
 The GPUI front end and the cosmic renderer set the features. egui can't: its text stack shapes every run with the face's defaults. The features are style, not document content: they aren't saved in the document, paste doesn't bring them in, and copy doesn't write them out.
 
-A front end sets what its text stack can. The cosmic renderer sets both. egui sets both, but egui puts the spacing between letters, so the last character of each line has none after it. Zed's GPUI and GPUI from crates.io have no letter spacing in their text runs, so there GPUI sets text with neither. With a GPUI whose `TextRun` has letter spacing, install `RunFields::set_letter_spacing` with `proseframe::gpui::runs::set_run_fields`, and GPUI sets both where its text system spaces letters. Its Linux text system ignores the spacing.
+A front end sets what its text stack can. The cosmic renderer sets both. egui sets both, but egui puts the spacing between letters, so the last character of each line has none after it. GPUI has no letter spacing in its text runs, so there GPUI sets text with neither. With a GPUI whose `TextRun` has letter spacing, install `RunFields::set_letter_spacing` with `proseframe::gpui::runs::set_run_fields`, and GPUI sets both where its text system spaces letters. Its Linux text system ignores the spacing.
 
 ## Balanced and pretty rows
 

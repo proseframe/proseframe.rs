@@ -4,7 +4,7 @@ use crate::proptest_config;
 mod view_rig;
 
 mod a11y_text;
-#[cfg(any(feature = "egui", feature = "gpui-crates"))]
+#[cfg(any(feature = "egui", feature = "gpui"))]
 mod a11y_tree;
 mod alignment;
 mod autoscroll;

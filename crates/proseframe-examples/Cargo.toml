@@ -3,7 +3,7 @@ name = "proseframe-examples"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "proseframe's repository-only examples: the GPUI and egui windows, the scripted session, and the document_text tool the private-data guard uses. Not published: they need gpui_platform (not on crates.io), the repository's fixtures and its test crates, none of which the published crate can depend on."
+description = "proseframe's repository-only examples: the GPUI and egui windows, the scripted session, and the document_text tool the private-data guard uses. Not published: they need the repository's fixtures and its test crates, neither of which the published crate can depend on."
 license = "MIT OR Apache-2.0"
 
 [features]
@@ -25,8 +25,6 @@ reflow = ["proseframe/reflow"]
 # `scripts/check-no-private-data.sh` builds it with `--no-default-features`
 # and pays for no GUI.
 proseframe = { path = "../proseframe", features = ["automerge"] }
-# The GPUI front end on this repository's GPUI (Zed's, through the root
-# manifest's patches).
 gpui = { version = "0.3", optional = true }
 gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }
 # The egui window. `accesskit` is the platform side of the accessibility

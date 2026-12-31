@@ -52,7 +52,7 @@ marks and the typography. Each shaper sets the run as its text stack can:
   `font_size` and a `baseline_shift`. GPUI shapes a line at one size, so that needs the fork
   patch `run-size.patch` (`vendor/zed/crates/gpui/RUN_SIZE.md`): macOS sets each run at its own
   size, and GPUI's core moves the shifted glyphs' `position.y`, which the painter already adds.
-  Zed's GPUI and GPUI 0.2 from crates.io have no per-run size, so without the feature a run the
+  GPUI 0.3 from crates.io has no per-run size, so without the feature a run the
   face does not cover stays on the baseline at full size. The feature is off in the published
   crate and on in Meaning (`editor-look`).
 - **egui.** The run's format gets the smaller size and is aligned to the top of the row

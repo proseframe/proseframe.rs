@@ -42,13 +42,13 @@ print(" ".join(sorted(feats.get("default", []))))
 ')" || fail "cargo metadata for proseframe failed; cannot check its features"
 all_features="$(printf '%s\n' "$features" | sed -n 1p)"
 default_features="$(printf '%s\n' "$features" | sed -n 2p)"
-if [ "$all_features" != "automerge default egui gpui gpui-crates hyphenation internals reflow skip-ink testing yrs" ]; then
-  fail "proseframe's features are '$all_features', not 'automerge default egui gpui gpui-crates hyphenation internals reflow skip-ink testing yrs'"
+if [ "$all_features" != "automerge default egui gpui hyphenation internals reflow skip-ink testing yrs" ]; then
+  fail "proseframe's features are '$all_features', not 'automerge default egui gpui hyphenation internals reflow skip-ink testing yrs'"
 fi
 if [ -n "$default_features" ]; then
   fail "proseframe's default features are '$default_features', not empty"
 fi
-echo "ok: proseframe's features are automerge, yrs, gpui, gpui-crates, egui, hyphenation, reflow, skip-ink, testing and internals, none on by default"
+echo "ok: proseframe's features are automerge, yrs, gpui, egui, hyphenation, reflow, skip-ink, testing and internals, none on by default"
 
 members="$(cd "$here/.." && cargo metadata --format-version 1 --no-deps 2>/dev/null | python3 -c '
 import json, sys
@@ -97,12 +97,12 @@ for fam in $FAMILIES; do
 done
 echo "ok: proseframe without default features has no store and no UI framework in its graph"
 
-for feature in automerge yrs gpui gpui-crates egui hyphenation reflow skip-ink testing internals; do
+for feature in automerge yrs gpui egui hyphenation reflow skip-ink testing internals; do
   with="$(graph "$crate/Cargo.toml" proseframe --no-default-features --features "$feature" -e normal,build)"
   added="$(comm -13 <(printf '%s\n' "$bare") <(printf '%s\n' "$with"))"
   for fam in $FAMILIES; do
     found="$(printf '%s\n' "$added" | grep -E "$(family "$fam")" || true)"
-    if [ "$fam" = "${feature%-crates}" ]; then
+    if [ "$fam" = "$feature" ]; then
       [ -n "$found" ] || fail "the $feature feature does not add $fam to the graph"
     elif [ -n "$found" ]; then
       fail "the $feature feature adds $(printf '%s' "$found" | tr '\n' ' ')"
@@ -142,25 +142,20 @@ yrs_named="$(code_grep 'feature[[:space:]]*=[[:space:]]*"yrs"' "$crate/src" \
 if [ -n "$yrs_named" ]; then
   fail "the yrs feature is named outside src/store and src/model/testing.rs: $(printf '%s' "$yrs_named" | tr '\n' ' ')"
 fi
-for fe in gpui-crates egui; do
+for fe in gpui egui; do
   named="$(code_grep "feature[[:space:]]*=[[:space:]]*\"$fe\"" "$crate/src" \
       | grep -vE '/src/lib\.rs$' || true)"
   if [ -n "$named" ]; then
     fail "the $fe feature is named outside src/lib.rs: $(printf '%s' "$named" | tr '\n' ' ')"
   fi
 done
-named="$(code_grep 'feature[[:space:]]*=[[:space:]]*"gpui"' "$crate/src" \
-    | grep -vE '/src/gpui/' || true)"
-if [ -n "$named" ]; then
-  fail "the gpui feature is named outside src/gpui: $(printf '%s' "$named" | tr '\n' ' ')"
-fi
 if [ -n "$(code_grep '(crate|super)::(super::)*egui\b|\begui::' "$crate/src/gpui")" ]; then
   fail "src/gpui names egui"
 fi
 if [ -n "$(code_grep '(crate|super)::(super::)*gpui\b|\bgpui::' "$crate/src/egui")" ]; then
   fail "src/egui names gpui"
 fi
-echo "ok: no module above the model names an adapter; the front ends are named only by src/lib.rs (gpui only by src/gpui) and never by each other"
+echo "ok: no module above the model names an adapter; the front ends are named only by src/lib.rs and never by each other"
 
 for repo_only in proseframe-cosmic proseframe-review proseframe-examples; do
   manifest="$here/$repo_only/Cargo.toml"
