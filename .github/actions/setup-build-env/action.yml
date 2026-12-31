@@ -1,8 +1,7 @@
 name: Set up the build environment
 description: >-
-  Installs the pinned toolchain, fetches the dependencies (GPUI from Zed at
-  the pinned revision), installs GPUI's system dependencies, and restores
-  the compiled dependencies main saved.
+  Installs the pinned toolchain, fetches the dependencies, installs GPUI's
+  system dependencies, and restores the compiled dependencies main saved.
 
 inputs:
   cache-key:

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Makes a checkout buildable: fetches the workspace's dependencies, GPUI from
-# Zed at the revision the root Cargo.toml pins among them, and with
-# --system-deps installs the system libraries GPUI needs (Zed's own
-# script/linux on Linux; the Metal Toolchain on macOS).
+# Makes a checkout buildable: fetches the workspace's dependencies, and with
+# --system-deps installs the system libraries GPUI needs (its packages on
+# Debian and Ubuntu, from https://gpui.rs/docs/platforms/linux/; the Metal
+# Toolchain on macOS).
 #
 # Usage:
 #   ci/setup.sh                  # fetch, and check that cargo resolves
@@ -27,14 +27,18 @@ cargo fetch
 if [ "$system_deps" -eq 1 ]; then
   case "$(uname -s)" in
     Linux)
-      gpui_manifest="$(cargo metadata --format-version 1 | python3 -I -c '
-import json, sys
-meta = json.load(sys.stdin)
-print(next(p["manifest_path"] for p in meta["packages"] if p["name"] == "gpui"))
-')"
-      zed="$(cd "$(dirname "$gpui_manifest")/../.." && pwd)"
-      echo "==> installing Linux system dependencies via $zed/script/linux"
-      "$zed/script/linux"
+      command -v apt-get >/dev/null || {
+        echo "ci/setup.sh: installs packages with apt-get only; for this system's, see https://gpui.rs/docs/platforms/linux/" >&2
+        exit 1
+      }
+      sudo=()
+      [ "$(id -u)" -eq 0 ] || sudo=(sudo)
+      echo "==> installing GPUI's Linux system dependencies"
+      ${sudo[@]+"${sudo[@]}"} apt-get update
+      ${sudo[@]+"${sudo[@]}"} apt-get install -y --no-install-recommends \
+        build-essential pkg-config libfontconfig-dev libwayland-dev \
+        libx11-xcb-dev libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev \
+        libxkbcommon-dev libxkbcommon-x11-dev libvulkan1
       ;;
     Darwin)
       if xcrun -sdk macosx metal --version >/dev/null 2>&1; then
