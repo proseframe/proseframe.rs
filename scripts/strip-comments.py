@@ -55,7 +55,7 @@ Kept, each by a rule (the names --stats counts):
                      (`// test-quality:`) markers, the PDF writer's
                      `// stage4-only:begin` and `// stage4-only:end` lines
                      (that line alone; crates/pdf-prep/build.rs reads them),
-                     and proseframe's `# Tested with Zed <rev>.` line that
+                     and proseframe's `# Tested with GPUI <rev>.` line that
                      crates/check-gpui-versions.sh reads
   script-help        the header comment block of a shell script that
                      prints its own lines as help (reads "$0")
@@ -670,7 +670,7 @@ def decide_hash(path, text, comments, kind):
             c.keep = "directive"
         elif kind == "shell" and re.match(r"#\s*shellcheck\s", raw):
             c.keep = "directive"
-        elif kind == "toml" and re.match(r"#\s*Tested with Zed [0-9a-f]{40}\.", raw):
+        elif kind == "toml" and re.match(r"#\s*Tested with GPUI [0-9a-f]{40}\.", raw):
             c.keep = "directive"
     for block in blocks_of(text, comments, starts):
         mark_attribution(text, block)

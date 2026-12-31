@@ -140,7 +140,7 @@ pub fn open<V: Render + 'static>(
     title: &'static str,
     origin: (f32, f32),
     extent: (f32, f32),
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) {
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
@@ -163,6 +163,6 @@ pub fn open<V: Render + 'static>(
         },
         build,
     )
-    .unwrap();
+    .detach();
     cx.activate(true);
 }

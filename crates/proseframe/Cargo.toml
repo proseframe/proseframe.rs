@@ -50,8 +50,8 @@ unicode-segmentation = "1.13"
 skrifa = { version = "0.40", optional = true }
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["std", "hardcoded-data"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
-# Tested with Zed 0a514d7ef59c6357878a244fdf8365d03c504767. This
-gpui = { version = "0.2", optional = true }
+# Tested with GPUI 531fd5df2f7fb9c6f8406f885c5254dfa5755ba9. This
+gpui = { version = "0.3", optional = true }
 egui = { version = "0.36", optional = true }
 accesskit = { version = "0.24", optional = true }
 

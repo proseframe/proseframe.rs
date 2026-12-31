@@ -17,7 +17,7 @@ internals = ["testing", "proseframe/internals"]
 
 [dependencies]
 proseframe = { path = "../proseframe" }
-gpui = "0.2"
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "0a514d7ef59c6357878a244fdf8365d03c504767", features = ["font-kit"] }
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit"] }
 egui = "0.36"
 eframe = "0.36"

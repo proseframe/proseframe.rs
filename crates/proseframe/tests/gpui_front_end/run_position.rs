@@ -109,14 +109,19 @@ impl PlatformTextSystem for Superiors {
             starts.push((end, end + run.len, run.font_id));
             end += run.len;
         }
-        for glyph in line.runs.iter_mut().flat_map(|run| run.glyphs.iter_mut()) {
-            let ch = text[glyph.index..].chars().next();
-            let substituted = starts.iter().any(|(start, end, id)| {
-                (*start..*end).contains(&glyph.index) && ch.is_some_and(|ch| self.covers(*id, ch))
-            });
-            if substituted {
-                glyph.id = GlyphId(glyph.id.0 + 1000);
+        for run in &mut line.runs {
+            let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            for glyph in &mut glyphs {
+                let ch = text[glyph.index..].chars().next();
+                let substituted = starts.iter().any(|(start, end, id)| {
+                    (*start..*end).contains(&glyph.index)
+                        && ch.is_some_and(|ch| self.covers(*id, ch))
+                });
+                if substituted {
+                    glyph.id = GlyphId(glyph.id.0 + 1000);
+                }
             }
+            run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
         }
         line
     }
